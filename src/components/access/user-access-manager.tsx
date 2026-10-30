@@ -1,0 +1,421 @@
+"use client"
+
+import { useMemo, useState } from "react"
+import type { ColumnDef } from "@tanstack/react-table"
+import {
+  KeyRound,
+  Mail,
+  ShieldCheck,
+  SlidersHorizontal,
+  UserCheck,
+  Users,
+} from "lucide-react"
+import { toast } from "sonner"
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet"
+import { Switch } from "@/components/ui/switch"
+import { DataTable, SortableHeader } from "@/components/shared/data-table"
+import { PageHeader } from "@/components/shared/page-header"
+import { StatCard } from "@/components/shared/stat-card"
+import { StatusBadge } from "@/components/shared/status-badge"
+import {
+  AccessLevelSelect,
+  TrainerSwitchList,
+} from "@/components/access/access-level"
+import { initials } from "@/lib/format"
+import { users as initialUsers, type MockUser } from "@/lib/mock/users"
+import {
+  defaultMatrix,
+  defaultTrainerSwitches,
+  modules,
+  roles,
+  type AccessLevel,
+  type ModuleKey,
+  type RoleKey,
+  type TrainerPermissionKey,
+} from "@/lib/rbac"
+
+const roleLabel = (key: RoleKey) => roles.find((r) => r.key === key)!.label
+const matrix = defaultMatrix()
+const switchDefaults = defaultTrainerSwitches()
+
+type Row = MockUser & { roleLabel: string; overrideCount: number }
+
+export function UserAccessManager() {
+  const [people, setPeople] = useState(initialUsers)
+  // The id stays set while the sheet animates closed, so its content does not vanish.
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const editing = people.find((u) => u.id === editingId) ?? null
+
+  const rows: Row[] = useMemo(
+    () =>
+      people.map((u) => ({
+        ...u,
+        roleLabel: roleLabel(u.role),
+        overrideCount:
+          Object.keys(u.overrides ?? {}).length +
+          Object.entries(u.switches ?? {}).filter(
+            ([k, v]) => switchDefaults[k as TrainerPermissionKey] !== v,
+          ).length,
+      })),
+    [people],
+  )
+
+  const columns: ColumnDef<Row>[] = useMemo(
+    () => [
+      {
+        accessorKey: "name",
+        header: ({ column }) => (
+          <SortableHeader column={column} title="Person" />
+        ),
+        cell: ({ row }) => (
+          <div className="flex items-center gap-3">
+            <Avatar className="size-8">
+              <AvatarFallback className="bg-wave-100 text-xs font-semibold text-navy-700 dark:bg-wave-400/15 dark:text-wave-400">
+                {initials(row.original.name)}
+              </AvatarFallback>
+            </Avatar>
+            <div className="leading-tight">
+              <p className="font-medium">{row.original.name}</p>
+              <p className="text-xs text-muted-foreground">
+                {row.original.email}
+              </p>
+            </div>
+          </div>
+        ),
+      },
+      { accessorKey: "roleLabel", header: "Role", filterFn: "equalsString" },
+      {
+        accessorKey: "status",
+        header: "Status",
+        filterFn: "equalsString",
+        cell: ({ getValue }) => (
+          <StatusBadge
+            status={getValue<string>()}
+            tone={getValue<string>() === "Invited" ? "info" : undefined}
+          />
+        ),
+      },
+      {
+        accessorKey: "twoFactor",
+        header: "2-step",
+        cell: ({ getValue }) =>
+          getValue<boolean>() ? (
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
+              <ShieldCheck className="size-3.5" /> On
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">Off</span>
+          ),
+      },
+      {
+        accessorKey: "overrideCount",
+        header: "Custom access",
+        cell: ({ getValue }) =>
+          getValue<number>() > 0 ? (
+            <span className="rounded-full bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning">
+              {getValue<number>()} change{getValue<number>() > 1 ? "s" : ""}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">Role default</span>
+          ),
+      },
+      {
+        accessorKey: "lastLogin",
+        header: "Last sign-in",
+        cell: ({ getValue }) => (
+          <span className="text-muted-foreground">{getValue<string>()}</span>
+        ),
+      },
+      {
+        id: "actions",
+        header: "",
+        cell: ({ row }) => (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={row.original.role === "super_admin"}
+            onClick={() => {
+              setEditingId(row.original.id)
+              setSheetOpen(true)
+            }}
+          >
+            <SlidersHorizontal /> Manage
+          </Button>
+        ),
+      },
+    ],
+    [],
+  )
+
+  const staff = people.filter(
+    (u) => !["student", "parent"].includes(u.role),
+  ).length
+
+  return (
+    <>
+      <PageHeader
+        title="User access"
+        description="Give each person exactly the access they need. Changes here override their role."
+      />
+
+      <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Accounts" value={String(people.length)} icon={Users} />
+        <StatCard
+          label="Staff & trainers"
+          value={String(staff)}
+          icon={UserCheck}
+          tone="ocean"
+        />
+        <StatCard
+          label="Pending invites"
+          value={String(people.filter((u) => u.status === "Invited").length)}
+          icon={Mail}
+          tone="warning"
+        />
+        <StatCard
+          label="Custom access"
+          value={String(rows.filter((r) => r.overrideCount > 0).length)}
+          icon={KeyRound}
+          tone="success"
+          hint="people with overrides"
+        />
+      </div>
+
+      <Card className="gap-0 py-0">
+        <CardContent className="p-4">
+          <DataTable
+            columns={columns}
+            data={rows}
+            searchPlaceholder="Search name or email…"
+            filters={[
+              {
+                columnId: "roleLabel",
+                title: "Roles",
+                options: roles.map((r) => r.label),
+              },
+              {
+                columnId: "status",
+                title: "Statuses",
+                options: ["Active", "Invited", "Deactivated"],
+              },
+            ]}
+            exportFileName="user-access"
+          />
+        </CardContent>
+      </Card>
+
+      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+        <SheetContent className="w-full gap-0 sm:max-w-xl">
+          {editing && (
+            <AccessEditor
+              key={editing.id}
+              user={editing}
+              onCancel={() => setSheetOpen(false)}
+              onSave={(updated) => {
+                setPeople((list) =>
+                  list.map((u) => (u.id === updated.id ? updated : u)),
+                )
+                setSheetOpen(false)
+                toast.success(`Access updated for ${updated.name}`, {
+                  description:
+                    "Saved to the audit log. (Demo — not stored yet.)",
+                })
+              }}
+            />
+          )}
+        </SheetContent>
+      </Sheet>
+    </>
+  )
+}
+
+function AccessEditor({
+  user,
+  onSave,
+  onCancel,
+}: {
+  user: MockUser
+  onSave: (u: MockUser) => void
+  onCancel: () => void
+}) {
+  const [draft, setDraft] = useState<MockUser>(user)
+  const switches = { ...switchDefaults, ...draft.switches }
+  const roleItems = roles
+    .filter((r) => r.key !== "super_admin")
+    .map((r) => ({ value: r.key, label: r.label }))
+
+  function setOverride(module: ModuleKey, value: AccessLevel | "default") {
+    setDraft((d) => {
+      const overrides = { ...d.overrides }
+      if (value === "default") delete overrides[module]
+      else overrides[module] = value
+      return { ...d, overrides }
+    })
+  }
+
+  return (
+    <>
+      <SheetHeader className="border-b">
+        <SheetTitle>{user.name}</SheetTitle>
+        <SheetDescription>
+          {user.email} · {user.phone}
+        </SheetDescription>
+      </SheetHeader>
+
+      <div className="grid flex-1 gap-6 overflow-y-auto p-4">
+        <section className="grid gap-3">
+          <h3 className="text-sm font-semibold">Account</h3>
+          <div className="grid gap-3 rounded-xl border bg-card p-4">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium">Role</p>
+                <p className="text-xs text-muted-foreground">
+                  Sets the default permissions.
+                </p>
+              </div>
+              <Select
+                value={draft.role}
+                items={roleItems}
+                onValueChange={(v) =>
+                  v &&
+                  setDraft((d) => ({ ...d, role: v as RoleKey, overrides: {} }))
+                }
+              >
+                <SelectTrigger aria-label="Role" className="min-w-44">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {roleItems.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <ToggleRow
+              id="active"
+              label="Account active"
+              hint="Deactivated people cannot sign in."
+              checked={draft.status !== "Deactivated"}
+              onChange={(on) =>
+                setDraft((d) => ({
+                  ...d,
+                  status: on
+                    ? d.lastLogin === "Never"
+                      ? "Invited"
+                      : "Active"
+                    : "Deactivated",
+                }))
+              }
+            />
+            <ToggleRow
+              id="2fa"
+              label="Require two-step sign-in"
+              hint="Recommended for all staff."
+              checked={draft.twoFactor}
+              onChange={(on) => setDraft((d) => ({ ...d, twoFactor: on }))}
+            />
+          </div>
+        </section>
+
+        {draft.role === "trainer" && (
+          <section className="grid gap-3">
+            <div>
+              <h3 className="text-sm font-semibold">Trainer permissions</h3>
+              <p className="text-xs text-muted-foreground">
+                Applies only to:{" "}
+                {draft.batches?.join(", ") || "no batches assigned yet"}
+              </p>
+            </div>
+            <TrainerSwitchList
+              values={switches}
+              onChange={(key, value) =>
+                setDraft((d) => ({
+                  ...d,
+                  switches: { ...d.switches, [key]: value },
+                }))
+              }
+            />
+          </section>
+        )}
+
+        <section className="grid gap-3">
+          <div>
+            <h3 className="text-sm font-semibold">Module access</h3>
+            <p className="text-xs text-muted-foreground">
+              Leave on “Default” to follow the {roleLabel(draft.role)} role.
+            </p>
+          </div>
+          <ul className="divide-y rounded-xl border bg-card">
+            {modules.map((m) => (
+              <li
+                key={m.key}
+                className="flex items-center justify-between gap-3 px-4 py-2"
+              >
+                <span className="text-sm">{m.label}</span>
+                <AccessLevelSelect
+                  label={m.label}
+                  roleDefault={matrix[draft.role][m.key]}
+                  value={draft.overrides?.[m.key] ?? "default"}
+                  onChange={(v) => setOverride(m.key, v)}
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+
+      <SheetFooter className="flex-row justify-end border-t">
+        <Button variant="outline" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button onClick={() => onSave(draft)}>Save access</Button>
+      </SheetFooter>
+    </>
+  )
+}
+
+function ToggleRow({
+  id,
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  id: string
+  label: string
+  hint: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <div>
+        <label htmlFor={id} className="text-sm font-medium">
+          {label}
+        </label>
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      </div>
+      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+    </div>
+  )
+}

@@ -1,0 +1,220 @@
+import type { Metadata } from "next"
+import { Award, BookCheck, Globe2, Percent } from "lucide-react"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { GroupedBarChart } from "@/components/charts"
+import { PageHeader } from "@/components/shared/page-header"
+import { StatCard } from "@/components/shared/stat-card"
+import { ReportExport } from "@/components/reports/report-export"
+import { batchById, programmeOf, programmes } from "@/lib/mock/academics"
+import {
+  externalExams,
+  gradeRules,
+  resultSheets,
+  sheetRows,
+} from "@/lib/mock/exams"
+import { formatDate } from "@/lib/time"
+import { cn } from "@/lib/utils"
+
+export const metadata: Metadata = { title: "Academic report" }
+
+const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0)
+
+export default function AcademicReportPage() {
+  const published = resultSheets.filter((s) => s.status === "Published")
+  const sheets = published.map((s) => {
+    const rows = sheetRows(s)
+    return {
+      sheet: s,
+      batch: batchById(s.batchId),
+      rows,
+      pass: rows.filter((r) => r.passing).length,
+      avg: rows.length
+        ? Math.round(rows.reduce((n, r) => n + r.final, 0) / rows.length)
+        : 0,
+    }
+  })
+  const all = sheets.flatMap((s) => s.rows)
+  const grades = gradeRules.map((g) => g.grade)
+
+  const byProgramme = programmes
+    .map((p) => {
+      const rows = sheets
+        .filter((s) => programmeOf(s.batch.courseId).id === p.id)
+        .flatMap((s) => s.rows)
+      return {
+        programme: p.short,
+        total: rows.length,
+        ...Object.fromEntries(
+          grades.map((g) => [g, rows.filter((r) => r.grade === g).length]),
+        ),
+      }
+    })
+    .filter((p) => p.total > 0)
+
+  const external = externalExams.filter((e) => e.status === "Result received")
+  const externalPass = external.filter(
+    (e) => !/not passed/i.test(e.result ?? ""),
+  )
+
+  const unitRows = sheets.map((s) => ({
+    Batch: s.batch.code,
+    Unit: `${s.sheet.unitNo}. ${s.sheet.unit}`,
+    Published: s.sheet.publishedOn ?? "",
+    Students: s.rows.length,
+    "Pass rate %": pct(s.pass, s.rows.length),
+    "Average %": s.avg,
+    ...Object.fromEntries(
+      grades.map((g) => [g, s.rows.filter((r) => r.grade === g).length]),
+    ),
+  }))
+
+  return (
+    <>
+      <PageHeader
+        title="Academic report"
+        description="Published unit results only. Grades follow the grade rules."
+        actions={
+          <ReportExport
+            filename="academic-report"
+            printTargetId="report"
+            sheets={[
+              { name: "Units", rows: unitRows },
+              {
+                name: "External exams",
+                rows: external.map((e) => ({
+                  Candidate: e.candidate,
+                  Exam: e.exam,
+                  Date: e.testDate ?? "",
+                  Result: e.result ?? "",
+                })),
+              },
+            ]}
+          />
+        }
+      />
+      <div id="report" className="grid gap-4">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label="Units published"
+            value={String(sheets.length)}
+            icon={BookCheck}
+            tone="ocean"
+          />
+          <StatCard
+            label="Pass rate"
+            value={`${pct(all.filter((r) => r.passing).length, all.length)}%`}
+            icon={Percent}
+            tone="success"
+            hint={`${all.length} unit results`}
+          />
+          <StatCard
+            label="Distinctions"
+            value={`${pct(all.filter((r) => r.grade === "Distinction").length, all.length)}%`}
+            icon={Award}
+          />
+          <StatCard
+            label="External exam pass rate"
+            value={`${pct(externalPass.length, external.length)}%`}
+            icon={Globe2}
+            hint={`${external.length} results`}
+          />
+        </div>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Grades by programme</CardTitle>
+            <CardDescription>
+              Number of unit results in each band
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <GroupedBarChart
+              data={byProgramme}
+              xKey="programme"
+              series={grades.map((g, i) => ({
+                key: g,
+                label: g,
+                color: `var(--chart-${i + 1})`,
+              }))}
+            />
+          </CardContent>
+        </Card>
+
+        <Card className="gap-0 py-0">
+          <div className="border-b p-4">
+            <h2 className="font-semibold">Units</h2>
+          </div>
+          <Table>
+            <TableHeader className="bg-muted/50">
+              <TableRow>
+                <TableHead>Batch · unit</TableHead>
+                <TableHead>Published</TableHead>
+                <TableHead className="text-right">Students</TableHead>
+                <TableHead className="text-right">Pass rate</TableHead>
+                <TableHead className="text-right">Average</TableHead>
+                {grades.map((g) => (
+                  <TableHead key={g} className="text-right">
+                    {g.slice(0, 1)}
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {sheets.map((s) => {
+                const rate = pct(s.pass, s.rows.length)
+                return (
+                  <TableRow key={s.sheet.id}>
+                    <TableCell>
+                      <p className="font-medium">{s.batch.code}</p>
+                      <p className="text-xs text-muted-foreground">
+                        Unit {s.sheet.unitNo}: {s.sheet.unit}
+                      </p>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-muted-foreground">
+                      {s.sheet.publishedOn
+                        ? formatDate(s.sheet.publishedOn)
+                        : "—"}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {s.rows.length}
+                    </TableCell>
+                    <TableCell
+                      className={cn(
+                        "text-right tabular-nums",
+                        rate < 70 && "font-medium text-destructive",
+                      )}
+                    >
+                      {rate}%
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {s.avg}%
+                    </TableCell>
+                    {grades.map((g) => (
+                      <TableCell key={g} className="text-right tabular-nums">
+                        {s.rows.filter((r) => r.grade === g).length}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        </Card>
+      </div>
+    </>
+  )
+}

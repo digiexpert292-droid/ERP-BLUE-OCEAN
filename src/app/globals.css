@@ -1,26 +1,195 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+@custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-inter);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-heading: var(--font-inter);
+  --font-display: var(--font-cinzel);
+
+  /* Blue Ocean brand palette (logo + studyblueocean.com) */
+  --color-navy-950: #071530;
+  --color-navy-900: #0b1f44;
+  --color-navy-800: #102a57;
+  --color-navy-700: #13336b;
+  --color-navy-600: #1c4588;
+  --color-ocean-600: #1d4ed8;
+  --color-ocean-500: #2563eb;
+  --color-wave-500: #3b8fd9;
+  --color-wave-400: #4fa3e0;
+  --color-wave-200: #bcdcf5;
+  --color-wave-100: #e6f1fb;
+  --color-wave-50: #f2f8fd;
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+  --primary: #13336b;
+  --primary-foreground: #ffffff;
+  --secondary: #e6f1fb;
+  --secondary-foreground: #0b1f44;
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b;
+  --accent: #e6f1fb;
+  --accent-foreground: #0b1f44;
+  --destructive: #e11d48;
+  --success: #059669;
+  --warning: #d97706;
+  --border: #e2e8f0;
+  --input: #cbd5e1;
+  --ring: #2563eb;
+  --chart-1: #13336b;
+  --chart-2: #2563eb;
+  --chart-3: #4fa3e0;
+  --chart-4: #94c5ec;
+  --chart-5: #0d9488;
+  --radius: 0.75rem;
+  --sidebar: #0b1f44;
+  --sidebar-foreground: #cbd5e1;
+  --sidebar-primary: #4fa3e0;
+  --sidebar-primary-foreground: #071530;
+  --sidebar-accent: #13336b;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgb(255 255 255 / 8%);
+  --sidebar-ring: #4fa3e0;
+}
+
+.dark {
+  --background: #07111f;
+  --foreground: #e2e8f0;
+  --card: #0d1b30;
+  --card-foreground: #e2e8f0;
+  --popover: #0d1b30;
+  --popover-foreground: #e2e8f0;
+  --primary: #4fa3e0;
+  --primary-foreground: #071530;
+  --secondary: #13284a;
+  --secondary-foreground: #e2e8f0;
+  --muted: #111f36;
+  --muted-foreground: #94a3b8;
+  --accent: #13284a;
+  --accent-foreground: #e2e8f0;
+  --destructive: #fb7185;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --border: rgb(255 255 255 / 9%);
+  --input: rgb(255 255 255 / 14%);
+  --ring: #4fa3e0;
+  --chart-1: #4fa3e0;
+  --chart-2: #60a5fa;
+  --chart-3: #94c5ec;
+  --chart-4: #1d4ed8;
+  --chart-5: #2dd4bf;
+  --sidebar: #050e1d;
+  --sidebar-foreground: #94a3b8;
+  --sidebar-primary: #4fa3e0;
+  --sidebar-primary-foreground: #071530;
+  --sidebar-accent: #102a57;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgb(255 255 255 / 7%);
+  --sidebar-ring: #4fa3e0;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* Printing: when a `.print-area` is on screen (e.g. the ID card dialog), print only it. */
+@media print {
+  body:has(.print-area) * {
+    visibility: hidden;
+  }
+  body:has(.print-area) .print-area,
+  body:has(.print-area) .print-area * {
+    visibility: visible;
+  }
+  body:has(.print-area) .print-area {
+    position: absolute;
+    inset: 0 auto auto 0;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .print-report {
+    width: 100%;
+  }
+  .certificate,
+  .payslip,
+  .transcript {
+    box-shadow: none;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .certificate {
+    width: 270mm;
+    max-width: none;
+  }
+  .receipt {
+    max-width: 180mm;
+    box-shadow: none;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .id-card {
+    width: 85.6mm;
+    box-shadow: none;
+    break-inside: avoid;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
 }
