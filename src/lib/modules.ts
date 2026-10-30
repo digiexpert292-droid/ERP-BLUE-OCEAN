@@ -1,0 +1,32 @@
+// Product modules an institute can buy, and the plans that bundle them.
+// Data-free: safe to import in client components.
+
+export type ModuleId =
+  | "core"
+  | "lms"
+  | "assessments"
+  | "attendance"
+  | "timetable"
+  | "communication"
+  | "events"
+  | "fees"
+  | "fee-challans"
+  | "accounting"
+  | "exams"
+  | "certificates"
+  | "hr"
+  | "payroll"
+  | "reports"
+  | "admissions"
+  | "parent-portal"
+  | "library"
+  | "transport"
+  | "hostel"
+  | "inventory"
+  | "frontoffice"
+  | "health"
+  | "behaviour"
+  | "storefront"
+  | "ai"
+
+export type PlanId = "starter" | "growth" | "pro" | "enterprise"

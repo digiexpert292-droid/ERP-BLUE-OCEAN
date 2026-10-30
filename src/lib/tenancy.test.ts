@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest"
+import { DEFAULT_TENANT, resolveTenantSlug, tenantRewrite } from "@/lib/tenancy"
+
+describe("resolveTenantSlug", () => {
+  it("maps the bare dev host to the default institute", () => {
+    expect(resolveTenantSlug("localhost:3000")).toBe(DEFAULT_TENANT)
+  })
+
+  it("reads the sub-domain as the institute", () => {
+    expect(resolveTenantSlug("greenvalley.localhost:3000")).toBe("greenvalley")
+  })
+
+  it("treats www on the product domain as the default institute", () => {
+    expect(resolveTenantSlug("www.campus.studyblueocean.com")).toBe(
+      DEFAULT_TENANT,
+    )
+  })
+
+  it("rejects hosts outside the product domains", () => {
+    expect(resolveTenantSlug("evil.com")).toBeNull()
+  })
+
+  it("falls back to the default institute when there is no host", () => {
+    expect(resolveTenantSlug(null)).toBe(DEFAULT_TENANT)
+  })
+})
+
+describe("tenantRewrite", () => {
+  it("prefixes portal paths with the institute", () => {
+    expect(tenantRewrite("/admin/students", "greenvalley.localhost:3000")).toBe(
+      "/greenvalley/admin/students",
+    )
+  })
+
+  it("leaves the platform console alone", () => {
+    expect(tenantRewrite("/platform", "localhost:3000")).toBeNull()
+  })
+
+  it("leaves Next.js assets alone", () => {
+    expect(tenantRewrite("/_next/static/x.js", "localhost:3000")).toBeNull()
+  })
+
+  it("leaves static files alone", () => {
+    expect(tenantRewrite("/logo.png", "localhost:3000")).toBeNull()
+  })
+
+  it("leaves API routes alone", () => {
+    expect(tenantRewrite("/api/health", "localhost:3000")).toBeNull()
+  })
+
+  it("sends unknown hosts to a path that ends in 404", () => {
+    expect(tenantRewrite("/admin", "evil.com")).toBe("/unknown-institute/admin")
+  })
+})
