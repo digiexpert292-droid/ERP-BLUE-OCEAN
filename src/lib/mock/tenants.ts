@@ -1,63 +1,11 @@
-import type { ModuleId } from "@/lib/modules"
+import { plans, type ModuleId, type PlanId } from "@/lib/modules"
 import type { Tenant } from "@/lib/tenancy"
 
 // Sample institutes for the SaaS build. Blue Ocean keeps the values that were
 // hardcoded in the single-institute app, so its screens look the same.
 
-const everything: ModuleId[] = [
-  "core",
-  "lms",
-  "assessments",
-  "attendance",
-  "timetable",
-  "communication",
-  "events",
-  "fees",
-  "fee-challans",
-  "accounting",
-  "exams",
-  "certificates",
-  "hr",
-  "payroll",
-  "reports",
-  "admissions",
-  "parent-portal",
-  "library",
-  "transport",
-  "hostel",
-  "inventory",
-  "frontoffice",
-  "health",
-  "behaviour",
-  "storefront",
-  "ai",
-]
-
-const starter: ModuleId[] = [
-  "core",
-  "lms",
-  "assessments",
-  "attendance",
-  "timetable",
-  "communication",
-  "events",
-]
-const growth: ModuleId[] = [
-  ...starter,
-  "fees",
-  "exams",
-  "parent-portal",
-  "admissions",
-]
-const pro: ModuleId[] = [
-  ...growth,
-  "accounting",
-  "hr",
-  "payroll",
-  "certificates",
-  "reports",
-  "library",
-]
+const planModules = (id: PlanId): ModuleId[] =>
+  plans.find((p) => p.id === id)!.modules
 
 const limits = (students: number) => ({
   students,
@@ -73,7 +21,7 @@ export const tenants: Tenant[] = [
     type: "academy",
     status: "active",
     planId: "enterprise",
-    modules: everything,
+    modules: planModules("enterprise"),
     branding: {
       displayName: "Blue Ocean Campus",
       wordmark: "BLUE OCEAN",
@@ -121,7 +69,7 @@ export const tenants: Tenant[] = [
     type: "school",
     status: "active",
     planId: "growth",
-    modules: growth,
+    modules: planModules("growth"),
     branding: {
       displayName: "Green Valley School",
       wordmark: "GREEN VALLEY",
@@ -169,7 +117,7 @@ export const tenants: Tenant[] = [
     type: "college",
     status: "active",
     planId: "pro",
-    modules: pro,
+    modules: planModules("pro"),
     branding: {
       displayName: "Apex College",
       wordmark: "APEX",
@@ -203,7 +151,7 @@ export const tenants: Tenant[] = [
     type: "coaching",
     status: "trial",
     planId: "starter",
-    modules: starter,
+    modules: planModules("starter"),
     branding: {
       displayName: "SkillUp Coaching",
       wordmark: "SKILLUP",
@@ -237,7 +185,7 @@ export const tenants: Tenant[] = [
     type: "academy",
     status: "active",
     planId: "growth",
-    modules: growth,
+    modules: planModules("growth"),
     branding: {
       displayName: "Al-Noor Academy",
       wordmark: "AL-NOOR",
