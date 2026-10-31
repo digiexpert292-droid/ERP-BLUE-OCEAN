@@ -416,3 +416,88 @@ export const aiUsage: {
     feature: f.feature,
   })),
 )
+
+/** Extras an institute can add to any plan (demo prices, PKR per month). */
+export const addOns: {
+  id: string
+  name: string
+  price: string
+  note: string
+}[] = [
+  {
+    id: "ai",
+    name: "AI credits",
+    price: "PKR 5,000 / 10,000 credits",
+    note: "Lesson planner, quiz generator, report comments",
+  },
+  {
+    id: "transport",
+    name: "Transport",
+    price: "PKR 8,000",
+    note: "Routes, vehicles, stops and fees",
+  },
+  {
+    id: "hostel",
+    name: "Hostel",
+    price: "PKR 8,000",
+    note: "Rooms, beds and hostel fees",
+  },
+  {
+    id: "inventory",
+    name: "Inventory",
+    price: "PKR 5,000",
+    note: "Stock, issues and purchase orders",
+  },
+  {
+    id: "storefront",
+    name: "Storefront",
+    price: "PKR 6,000",
+    note: "Public course catalogue and online admission",
+  },
+  {
+    id: "sms",
+    name: "SMS / WhatsApp credits",
+    price: "PKR 2,500 / 1,000 messages",
+    note: "Absence, fee and exam notices",
+  },
+  {
+    id: "storage",
+    name: "Extra storage",
+    price: "PKR 1,500 / 50 GB",
+    note: "Recordings, documents and uploads",
+  },
+]
+
+export const coupons: {
+  code: string
+  percentOff: number
+  months: number
+  uses: number
+  maxUses: number
+  active: boolean
+}[] = [
+  {
+    code: "LAUNCH25",
+    percentOff: 25,
+    months: 3,
+    uses: 4,
+    maxUses: 20,
+    active: true,
+  },
+  {
+    code: "SCHOOLS10",
+    percentOff: 10,
+    months: 12,
+    uses: 1,
+    maxUses: 50,
+    active: true,
+  },
+  {
+    code: "EXPO2026",
+    percentOff: 15,
+    months: 6,
+    uses: 12,
+    maxUses: 12,
+    active: false,
+  },
+]
