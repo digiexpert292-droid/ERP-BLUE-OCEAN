@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { portalForRole } from "@/lib/rbac"
+import { guardRedirect } from "@/lib/guard"
 import { SESSION_COOKIE, decodeSession } from "@/lib/session"
 import { tenantRewrite } from "@/lib/tenancy"
 
-const portals = new Set(["admin", "trainer", "student"])
+const portals = new Set(["admin", "trainer", "student", "platform"])
 
 // 1. Optimistic route guard: signed-out visitors go to sign-in, and each role stays
 //    in its own portal. Real authorization is enforced again in the API (backend phase).
@@ -15,13 +15,12 @@ export function proxy(request: NextRequest) {
 
   if (portals.has(portal)) {
     const session = decodeSession(request.cookies.get(SESSION_COOKIE)?.value)
-    if (!session) {
-      const login = new URL("/login", request.url)
-      login.searchParams.set("next", pathname + search)
-      return NextResponse.redirect(login)
-    }
-    if (portal !== portalForRole(session.role)) {
-      return NextResponse.redirect(new URL("/forbidden", request.url))
+    const verdict = guardRedirect(portal, session?.role ?? null)
+    if (verdict) {
+      const url = new URL(verdict.redirect, request.url)
+      if (verdict.redirect === "/login")
+        url.searchParams.set("next", pathname + search)
+      return NextResponse.redirect(url)
     }
   }
 

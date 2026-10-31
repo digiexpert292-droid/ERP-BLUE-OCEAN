@@ -374,5 +374,38 @@ export function portalForRole(role: RoleKey): "admin" | "trainer" | "student" {
   return "admin"
 }
 
-export const isStaffRole = (role: RoleKey) =>
-  portalForRole(role) === "admin" || role === "trainer"
+export const isStaffRole = (role: RoleKey | PlatformRole) =>
+  isPlatformRole(role) || portalForRole(role) === "admin" || role === "trainer"
+
+// ---------- Platform (product owner) roles ----------
+// Separate from institute roles: they sign in to /platform and never appear in an
+// institute's role matrix.
+
+export type PlatformRole =
+  "platform_owner" | "platform_support" | "platform_billing"
+
+export const platformRoles: {
+  key: PlatformRole
+  label: string
+  description: string
+}[] = [
+  {
+    key: "platform_owner",
+    label: "Platform Owner",
+    description: "Everything: institutes, plans, billing, team and system.",
+  },
+  {
+    key: "platform_support",
+    label: "Support",
+    description:
+      "Institutes (read), support tickets, announcements, sign-in-as.",
+  },
+  {
+    key: "platform_billing",
+    label: "Billing",
+    description: "Plans, subscriptions, invoices and payments.",
+  },
+]
+
+export const isPlatformRole = (role: string): role is PlatformRole =>
+  platformRoles.some((r) => r.key === role)

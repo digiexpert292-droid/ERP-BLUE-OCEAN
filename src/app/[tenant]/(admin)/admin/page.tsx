@@ -38,7 +38,8 @@ async function Dashboard({
   searchParams: Promise<{ as?: string }>
 }) {
   const session = decodeSession((await cookies()).get(SESSION_COOKIE)?.value)
-  const role: RoleKey = session?.role ?? "super_admin"
+  // Platform staff never reach this page (proxy sends them to /platform).
+  const role = (session?.role ?? "super_admin") as RoleKey
   const user = users.find((u) => u.id === session?.userId)
   const own =
     views.find((v) => (v.roles as readonly string[]).includes(role))?.key ??

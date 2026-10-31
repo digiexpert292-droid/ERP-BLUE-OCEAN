@@ -1,6 +1,7 @@
 import type {
   AccessLevel,
   ModuleKey,
+  PlatformRole,
   RoleKey,
   TrainerPermissionKey,
 } from "@/lib/rbac"
@@ -179,12 +180,57 @@ export const demoAccounts = [
   { label: "Super Admin", email: "admin@studyblueocean.com" },
   { label: "Trainer", email: "usman@studyblueocean.com" },
   { label: "Student", email: "hamza.ali@student.bo" },
+  { label: "Platform owner", email: "owner@campus.studyblueocean.com" },
 ]
+
+/** Product-owner team (the platform console), kept apart from institute users. */
+export type PlatformUser = {
+  id: string
+  name: string
+  email: string
+  phone: string
+  role: PlatformRole
+  status: "Active" | "Invited" | "Deactivated"
+  twoFactor: boolean
+}
+
+export const platformUsers: PlatformUser[] = [
+  {
+    id: "P-001",
+    name: "Sohaib Akram",
+    email: "owner@campus.studyblueocean.com",
+    phone: "+92 300 1112233",
+    role: "platform_owner",
+    status: "Active",
+    twoFactor: true,
+  },
+  {
+    id: "P-002",
+    name: "Zara Malik",
+    email: "support@campus.studyblueocean.com",
+    phone: "+92 300 2223344",
+    role: "platform_support",
+    status: "Active",
+    twoFactor: true,
+  },
+  {
+    id: "P-003",
+    name: "Hassan Raza",
+    email: "billing@campus.studyblueocean.com",
+    phone: "+92 300 3334455",
+    role: "platform_billing",
+    status: "Active",
+    twoFactor: true,
+  },
+]
+
+export const anyUserById = (id: string) =>
+  users.find((u) => u.id === id) ?? platformUsers.find((u) => u.id === id)
 
 export function findUserByLogin(login: string) {
   const value = login.trim().toLowerCase()
   const digits = value.replace(/\D/g, "")
-  return users.find(
+  return [...users, ...platformUsers].find(
     (u) =>
       u.email === value ||
       (digits.length >= 10 &&

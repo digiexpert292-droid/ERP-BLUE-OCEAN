@@ -1,5 +1,12 @@
 import {
   Award,
+  Activity,
+  Blocks,
+  Building2,
+  Receipt,
+  Sparkles,
+  Tags,
+  UsersRound,
   BarChart3,
   BookOpen,
   Briefcase,
@@ -25,7 +32,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
-export type Portal = "admin" | "trainer" | "student"
+export type Portal = "admin" | "trainer" | "student" | "platform"
 
 export type NavLink = { title: string; href: string }
 
@@ -70,6 +77,15 @@ export const portalMeta: Record<
       name: "Hamza Ali",
       role: "HND Business · BO-2410",
       email: "hamza.ali@student.bo",
+    },
+  },
+  platform: {
+    label: "Platform",
+    home: "/platform",
+    user: {
+      name: "Sohaib Akram",
+      role: "Platform Owner",
+      email: "owner@campus.studyblueocean.com",
     },
   },
 }
@@ -286,10 +302,55 @@ const studentNav: NavGroup[] = [
   },
 ]
 
+// The product owner's console (not part of any institute).
+const platformNav: NavGroup[] = [
+  {
+    label: "Overview",
+    items: [{ title: "Dashboard", href: "/platform", icon: LayoutDashboard }],
+  },
+  {
+    label: "Customers",
+    items: [
+      {
+        title: "Institutes",
+        href: "/platform/institutes",
+        icon: Building2,
+        items: [
+          { title: "All institutes", href: "/platform/institutes" },
+          { title: "New institute", href: "/platform/institutes/new" },
+        ],
+      },
+      { title: "Support", href: "/platform/support", icon: LifeBuoy },
+      {
+        title: "Announcements",
+        href: "/platform/announcements",
+        icon: Megaphone,
+      },
+    ],
+  },
+  {
+    label: "Business",
+    items: [
+      { title: "Plans & pricing", href: "/platform/plans", icon: Tags },
+      { title: "Billing", href: "/platform/billing", icon: Receipt },
+      { title: "Modules", href: "/platform/modules", icon: Blocks },
+      { title: "AI usage", href: "/platform/ai", icon: Sparkles },
+    ],
+  },
+  {
+    label: "System",
+    items: [
+      { title: "Team", href: "/platform/team", icon: UsersRound },
+      { title: "System", href: "/platform/system", icon: Activity },
+    ],
+  },
+]
+
 export const navigation: Record<Portal, NavGroup[]> = {
   admin: adminNav,
   trainer: trainerNav,
   student: studentNav,
+  platform: platformNav,
 }
 
 /** Every href in a portal, so the longest prefix of the URL marks the active link. */

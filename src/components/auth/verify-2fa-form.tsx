@@ -12,7 +12,7 @@ import {
   InputOTPSeparator,
   InputOTPSlot,
 } from "@/components/ui/input-otp"
-import { DEMO_OTP, users } from "@/lib/mock/users"
+import { DEMO_OTP, anyUserById } from "@/lib/mock/users"
 import {
   PENDING_2FA_COOKIE,
   homeForRole,
@@ -51,7 +51,7 @@ export function Verify2faForm() {
 
   if (pendingRaw === null) return null // first server render
   const pending = pendingRaw ? readPending2fa() : null
-  const user = pending && users.find((u) => u.id === pending.userId)
+  const user = pending && anyUserById(pending.userId)
 
   if (!pending || !user) {
     return (

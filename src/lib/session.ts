@@ -1,4 +1,9 @@
-import { portalForRole, type RoleKey } from "@/lib/rbac"
+import {
+  isPlatformRole,
+  portalForRole,
+  type PlatformRole,
+  type RoleKey,
+} from "@/lib/rbac"
 
 // Mock session for the frontend-first build: a plain cookie holding the user id and
 // role, read by `proxy.ts` for route guarding. It is NOT secure — the backend phase
@@ -8,7 +13,8 @@ export const SESSION_COOKIE = "bo_session"
 /** Set between password and 2-step code for staff sign-in. */
 export const PENDING_2FA_COOKIE = "bo_2fa_pending"
 
-export type SessionData = { userId: string; role: RoleKey }
+export type SessionRole = RoleKey | PlatformRole
+export type SessionData = { userId: string; role: SessionRole }
 
 export function encodeSession(data: SessionData) {
   return `${data.userId}.${data.role}`
@@ -17,11 +23,11 @@ export function encodeSession(data: SessionData) {
 export function decodeSession(value: string | undefined): SessionData | null {
   if (!value) return null
   const [userId, role] = value.split(".")
-  return userId && role ? { userId, role: role as RoleKey } : null
+  return userId && role ? { userId, role: role as SessionRole } : null
 }
 
-export function homeForRole(role: RoleKey) {
-  return `/${portalForRole(role)}`
+export function homeForRole(role: SessionRole) {
+  return isPlatformRole(role) ? "/platform" : `/${portalForRole(role)}`
 }
 
 // ---- Browser-only helpers ----
@@ -60,7 +66,7 @@ export function readPending2fa(): (SessionData & { remember: boolean }) | null {
   if (!raw) return null
   const [userId, role, remember] = raw.split(".")
   return userId && role
-    ? { userId, role: role as RoleKey, remember: remember === "1" }
+    ? { userId, role: role as SessionRole, remember: remember === "1" }
     : null
 }
 

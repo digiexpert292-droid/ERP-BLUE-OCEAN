@@ -163,7 +163,7 @@ export type AppNotification = {
 }
 
 export const notificationFeed: Record<
-  "admin" | "trainer" | "student",
+  "admin" | "trainer" | "student" | "platform",
   AppNotification[]
 > = {
   admin: [
@@ -304,6 +304,35 @@ export const notificationFeed: Record<
       at: `${addDays(TODAY, -3)} 17:30`,
       unread: false,
       href: "/student/timetable",
+    },
+  ],
+  platform: [
+    {
+      id: "p1",
+      type: "Fees",
+      title: "Apex College invoice overdue",
+      detail: "October subscription · 7 days late",
+      at: `${TODAY} 09:10`,
+      unread: true,
+      href: "/platform/billing",
+    },
+    {
+      id: "p2",
+      type: "Announcement",
+      title: "SkillUp Coaching trial ends soon",
+      detail: "13 days left on the Starter trial",
+      at: `${TODAY} 08:00`,
+      unread: true,
+      href: "/platform/institutes/skillup",
+    },
+    {
+      id: "p3",
+      type: "Event",
+      title: "New support ticket (High)",
+      detail: "Green Valley: fee challan print cut off",
+      at: `${addDays(TODAY, -1)} 16:40`,
+      unread: false,
+      href: "/platform/support",
     },
   ],
 }
