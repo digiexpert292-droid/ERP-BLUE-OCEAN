@@ -39,7 +39,7 @@ export const tenants: Tenant[] = [
       portalUrl: "https://campus.studyblueocean.com",
       supportEmail: "info@studyblueocean.com",
       website: "https://studyblueocean.com",
-      address: "G.T. Road, Gujranwala, Pakistan",
+      address: "G.T. Road, Gujranwala, Punjab, Pakistan",
 
       phone: "+92 321 9594700",
       bank: {
