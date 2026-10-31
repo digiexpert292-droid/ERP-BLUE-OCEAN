@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
+import { CampusSwitcher } from "@/components/layout/campus-switcher"
 import { NotificationsMenu } from "@/components/layout/notifications-menu"
 import { ThemeToggle } from "@/components/layout/theme-toggle"
 import { TimeZoneSelect } from "@/components/layout/time-zone-select"
@@ -76,6 +77,7 @@ export function AppTopbar({ portal }: { portal: Portal }) {
             Ctrl K
           </Kbd>
         </div>
+        <CampusSwitcher />
         <TimeZoneSelect />
         <ThemeToggle />
         <NotificationsMenu portal={portal} />
