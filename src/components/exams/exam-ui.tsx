@@ -9,11 +9,8 @@ import type {
 } from "@/lib/mock/exams"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
-import {
-  TenantLogo,
-  TenantText,
-  VerifyQr,
-} from "@/components/layout/tenant-provider"
+import { TenantLogo, TenantText } from "@/components/layout/tenant-provider"
+import { VerifyQr } from "@/components/shared/verify-qr"
 
 // Tones and the certificate layout; no sample data, so client components can use them.
 

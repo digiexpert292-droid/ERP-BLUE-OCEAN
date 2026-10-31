@@ -2,8 +2,6 @@
 
 import { createContext, useContext } from "react"
 import Image from "next/image"
-import { QrCode } from "@/components/shared/qr-code"
-import { verifyUrl } from "@/lib/exam-rules"
 import { PRODUCT } from "@/lib/product"
 import type { ClientTenant } from "@/lib/tenancy"
 
@@ -100,23 +98,6 @@ export function TenantLogo({
       width={size}
       height={size}
       priority={priority}
-      className={className}
-    />
-  )
-}
-
-/** QR code linking to this institute's certificate check page. */
-export function VerifyQr({
-  number,
-  className,
-}: {
-  number: string
-  className?: string
-}) {
-  const { settings } = useTenant()
-  return (
-    <QrCode
-      value={verifyUrl(settings.portalUrl, number)}
       className={className}
     />
   )
