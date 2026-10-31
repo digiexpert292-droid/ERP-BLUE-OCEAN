@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   monthlyBill,
+  suggestSubdomain,
   tenantStatusLabel,
   toggleModule,
   trialDaysLeft,
@@ -76,5 +77,27 @@ describe("tenantStatusLabel", () => {
   it("names every status for people", () => {
     expect(tenantStatusLabel.past_due).toBe("Past due")
     expect(tenantStatusLabel.trial).toBe("Trial")
+  })
+})
+
+describe("suggestSubdomain", () => {
+  it("keeps only lowercase letters and digits", () => {
+    expect(suggestSubdomain("Green Valley School", ["greenvalley"])).toBe(
+      "greenvalleyschool",
+    )
+    expect(suggestSubdomain("Al-Noor Academy (KSA)", [])).toBe(
+      "alnooracademyksa",
+    )
+  })
+
+  it("adds a number when the name is taken", () => {
+    expect(suggestSubdomain("Apex", ["apex"])).toBe("apex2")
+    expect(suggestSubdomain("Apex", ["apex", "apex2"])).toBe("apex3")
+  })
+
+  it("never goes over 20 characters", () => {
+    const long = "International Institute of Modern Sciences"
+    expect(suggestSubdomain(long, [])).toHaveLength(20)
+    expect(suggestSubdomain(long, [suggestSubdomain(long, [])]).length).toBe(20)
   })
 })

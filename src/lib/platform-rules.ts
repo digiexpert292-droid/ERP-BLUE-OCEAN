@@ -88,3 +88,17 @@ export const instituteTypeLabel: Record<InstituteType, string> = {
   coaching: "Coaching centre",
   corporate: "Corporate training",
 }
+
+const SUBDOMAIN_MAX = 20
+
+/** Sub-domain from an institute name: a–z and 0–9 only, numbered until free. */
+export function suggestSubdomain(name: string, taken: string[]): string {
+  const base = name.toLowerCase().replace(/[^a-z0-9]/g, "") || "institute"
+  const used = new Set(taken)
+  let candidate = base.slice(0, SUBDOMAIN_MAX)
+  for (let n = 2; used.has(candidate); n++) {
+    const suffix = String(n)
+    candidate = base.slice(0, SUBDOMAIN_MAX - suffix.length) + suffix
+  }
+  return candidate
+}
