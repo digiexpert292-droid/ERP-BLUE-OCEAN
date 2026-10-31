@@ -3,6 +3,7 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { AppSidebar } from "@/components/layout/app-sidebar"
 import { AppTopbar } from "@/components/layout/app-topbar"
 import { IdleLogout } from "@/components/layout/idle-logout"
+import { DemoDataBanner } from "@/components/layout/demo-data-banner"
 import { ModuleGate } from "@/components/layout/module-gate"
 import { portalMeta, type Portal } from "@/lib/navigation"
 
@@ -25,6 +26,7 @@ export function PortalShell({
         <SidebarInset className="min-w-0 bg-muted/40 dark:bg-background">
           <AppTopbar portal={portal} />
           <div className="mx-auto w-full max-w-[1400px] flex-1 p-4 sm:p-6">
+            <DemoDataBanner />
             <ModuleGate homeHref={portalMeta[portal].home}>
               {children}
             </ModuleGate>

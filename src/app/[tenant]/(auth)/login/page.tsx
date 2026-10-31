@@ -1,12 +1,16 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
 import { AuthHeader } from "@/components/auth/auth-header"
+import { DemoInstitutes } from "@/components/auth/demo-institutes"
 import { LoginForm } from "@/components/auth/login-form"
 import { TenantText } from "@/components/layout/tenant-provider"
 
 export const metadata: Metadata = { title: "Sign in" }
 
-export default function LoginPage() {
+export default async function LoginPage({
+  params,
+}: PageProps<"/[tenant]/login">) {
+  const { tenant } = await params
   return (
     <>
       <AuthHeader
@@ -22,6 +26,7 @@ export default function LoginPage() {
       <Suspense>
         <LoginForm />
       </Suspense>
+      <DemoInstitutes current={tenant} />
     </>
   )
 }

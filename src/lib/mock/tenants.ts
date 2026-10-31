@@ -253,3 +253,8 @@ export function tenantBySlug(slug: string): Tenant | undefined {
   const real = aliases[slug] ?? slug
   return tenants.find((t) => t.slug === real)
 }
+
+/** Sub-domain used to open an institute (`greenvalley.localhost:3000`). */
+export function subdomainFor(slug: string): string {
+  return Object.entries(aliases).find(([, s]) => s === slug)?.[0] ?? slug
+}
