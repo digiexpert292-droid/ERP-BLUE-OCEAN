@@ -501,3 +501,103 @@ export const coupons: {
     active: false,
   },
 ]
+
+export const backups: {
+  slug: string
+  last: string
+  sizeGb: number
+  status: "OK" | "Running" | "Failed"
+}[] = [
+  { slug: "blue-ocean", last: "2026-10-28 02:00", sizeGb: 18.4, status: "OK" },
+  {
+    slug: "green-valley",
+    last: "2026-10-28 02:10",
+    sizeGb: 61.2,
+    status: "OK",
+  },
+  {
+    slug: "apex-college",
+    last: "2026-10-28 02:25",
+    sizeGb: 43.0,
+    status: "OK",
+  },
+  { slug: "skillup", last: "2026-10-28 02:31", sizeGb: 0.9, status: "OK" },
+  { slug: "al-noor", last: "2026-10-27 02:00", sizeGb: 12.1, status: "Failed" },
+]
+
+export const providers: {
+  id: string
+  kind: "Email" | "SMS" | "WhatsApp" | "Payments" | "AI"
+  name: string
+  status: "Connected" | "Not connected" | "Degraded"
+  note: string
+}[] = [
+  {
+    id: "email",
+    kind: "Email",
+    name: "Transactional email",
+    status: "Connected",
+    note: "Invites, receipts, reminders · 99.9% delivered",
+  },
+  {
+    id: "sms",
+    kind: "SMS",
+    name: "SMS gateway (PK)",
+    status: "Degraded",
+    note: "Delays on one network since 08:40",
+  },
+  {
+    id: "whatsapp",
+    kind: "WhatsApp",
+    name: "WhatsApp Business",
+    status: "Not connected",
+    note: "Waiting for template approval",
+  },
+  {
+    id: "jazzcash",
+    kind: "Payments",
+    name: "JazzCash / Easypaisa",
+    status: "Connected",
+    note: "Online fee payments for institutes",
+  },
+  {
+    id: "cards",
+    kind: "Payments",
+    name: "Card payments",
+    status: "Not connected",
+    note: "Planned with the backend",
+  },
+  {
+    id: "ai",
+    kind: "AI",
+    name: "AI model provider",
+    status: "Connected",
+    note: "Lesson planner, quiz generator, report comments",
+  },
+]
+
+export const legalVersions: {
+  doc: string
+  version: string
+  published: string
+  accepted: string
+}[] = [
+  {
+    doc: "Terms of service",
+    version: "v2.1",
+    published: "2026-09-01",
+    accepted: "5 of 5 institutes",
+  },
+  {
+    doc: "Privacy policy",
+    version: "v1.4",
+    published: "2026-09-01",
+    accepted: "5 of 5 institutes",
+  },
+  {
+    doc: "Data processing agreement",
+    version: "v1.0",
+    published: "2026-06-15",
+    accepted: "4 of 5 institutes",
+  },
+]
