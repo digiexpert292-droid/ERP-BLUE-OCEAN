@@ -1,9 +1,9 @@
-import Image from "next/image"
 import { batchById, courseById, programmeOf } from "@/lib/mock/academics"
 import { gradeRules, overallAward, resultsFor } from "@/lib/mock/exams"
 import type { Student } from "@/lib/mock/people"
 import { TODAY, formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import { TenantLogo, TenantText } from "@/components/layout/tenant-provider"
 
 // Transcript and result card (server-rendered); tones and the certificate live in exam-ui.
 
@@ -12,19 +12,13 @@ export * from "@/components/exams/exam-ui"
 function Letterhead({ title, sub }: { title: string; sub: string }) {
   return (
     <div className="flex items-center gap-3 bg-gradient-to-r from-navy-900 to-navy-700 px-5 py-4 text-white">
-      <Image
-        src="/logo.png"
-        alt=""
-        width={40}
-        height={40}
-        className="size-10 rounded-lg bg-white p-1"
-      />
+      <TenantLogo size={40} className="size-10 rounded-lg bg-white p-1" />
       <div className="min-w-0 leading-tight">
         <p className="font-display text-base font-bold tracking-wide">
-          BLUE OCEAN
+          <TenantText field="wordmark" />
         </p>
         <p className="text-[10px] tracking-[0.18em] text-wave-400 uppercase">
-          International Qualifications
+          <TenantText field="subline" />
         </p>
       </div>
       <div className="ml-auto text-right">

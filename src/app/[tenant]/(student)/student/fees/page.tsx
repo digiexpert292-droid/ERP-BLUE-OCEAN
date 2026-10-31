@@ -27,6 +27,7 @@ import {
 import { CURRENT_STUDENT_ID, studentById } from "@/lib/mock/people"
 import { formatMoney } from "@/lib/format"
 import { formatDate } from "@/lib/time"
+import { TenantText } from "@/components/layout/tenant-provider"
 
 export const metadata: Metadata = { title: "Fees" }
 
@@ -185,13 +186,15 @@ export default function StudentFeesPage() {
               <dl className="grid gap-1">
                 <dt className="text-xs text-muted-foreground">Account title</dt>
                 <dd className="font-medium">
-                  Blue Ocean International Qualifications
+                  <TenantText field="bankTitle" />
                 </dd>
                 <dt className="mt-1 text-xs text-muted-foreground">Bank</dt>
-                <dd>Meezan Bank, G.T. Road Gujranwala</dd>
+                <dd>
+                  <TenantText field="bankName" />
+                </dd>
                 <dt className="mt-1 text-xs text-muted-foreground">IBAN</dt>
                 <dd className="font-mono text-xs">
-                  PK00 MEZN 0000 0000 0000 0000
+                  <TenantText field="iban" />
                 </dd>
                 <dt className="mt-1 text-xs text-muted-foreground">
                   Reference

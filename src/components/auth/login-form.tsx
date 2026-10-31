@@ -26,8 +26,10 @@ import {
   startSession,
 } from "@/lib/session"
 import { loginSchema, type LoginValues } from "@/lib/validators/auth"
+import { useTenant } from "@/components/layout/tenant-provider"
 
 export function LoginForm() {
+  const emailDomain = useTenant().settings.supportEmail.split("@")[1]
   const router = useRouter()
   const params = useSearchParams()
   const next = safeNext(params.get("next"))
@@ -97,7 +99,7 @@ export function LoginForm() {
                 {...field}
                 id="login"
                 autoComplete="username"
-                placeholder="you@studyblueocean.com"
+                placeholder={`you@${emailDomain}`}
                 aria-invalid={fieldState.invalid}
                 className="h-10"
               />

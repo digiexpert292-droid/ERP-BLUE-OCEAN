@@ -23,7 +23,9 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
   return <QuizDetail quiz={q} portal="admin" />
 }
 
-export default function QuizPage({ params }: PageProps<"/[tenant]/admin/quizzes/[id]">) {
+export default function QuizPage({
+  params,
+}: PageProps<"/[tenant]/admin/quizzes/[id]">) {
   return (
     <Suspense fallback={<DetailSkeleton />}>
       <Content params={params} />

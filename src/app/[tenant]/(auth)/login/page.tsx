@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import { Suspense } from "react"
 import { AuthHeader } from "@/components/auth/auth-header"
 import { LoginForm } from "@/components/auth/login-form"
+import { TenantText } from "@/components/layout/tenant-provider"
 
 export const metadata: Metadata = { title: "Sign in" }
 
@@ -10,7 +11,12 @@ export default function LoginPage() {
     <>
       <AuthHeader
         title="Welcome back"
-        description="Sign in to Blue Ocean Campus with your email or phone number."
+        description={
+          <>
+            Sign in to <TenantText field="displayName" /> with your email or
+            phone number.
+          </>
+        }
       />
       {/* The form reads ?next= from the URL, so it renders after prerendering. */}
       <Suspense>

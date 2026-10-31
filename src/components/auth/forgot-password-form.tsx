@@ -17,8 +17,10 @@ import {
   forgotPasswordSchema,
   type ForgotPasswordValues,
 } from "@/lib/validators/auth"
+import { useTenant } from "@/components/layout/tenant-provider"
 
 export function ForgotPasswordForm() {
+  const emailDomain = useTenant().settings.supportEmail.split("@")[1]
   const [sentTo, setSentTo] = useState<string | null>(null)
   const form = useForm<ForgotPasswordValues>({
     resolver: zodResolver(forgotPasswordSchema),
@@ -66,7 +68,7 @@ export function ForgotPasswordForm() {
                 {...field}
                 id="login"
                 autoComplete="username"
-                placeholder="you@studyblueocean.com"
+                placeholder={`you@${emailDomain}`}
                 aria-invalid={fieldState.invalid}
                 className="h-10"
               />

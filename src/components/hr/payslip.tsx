@@ -1,9 +1,9 @@
-import Image from "next/image"
 import type { StatusTone } from "@/components/shared/status-badge"
 import { amountInWords } from "@/components/finance/shared"
 import type { Employee, PayrollStatus, Payslip } from "@/lib/mock/hr"
 import { formatMoney } from "@/lib/format"
 import { formatDate } from "@/lib/time"
+import { TenantLogo, TenantText } from "@/components/layout/tenant-provider"
 
 export const payrollTone: Record<PayrollStatus, StatusTone> = {
   Draft: "warning",
@@ -28,19 +28,13 @@ export function PayslipView({
   return (
     <div className="payslip mx-auto w-full max-w-2xl overflow-hidden rounded-xl bg-white text-sm text-navy-900 shadow-sm ring-1 ring-black/10">
       <div className="flex items-center gap-3 bg-gradient-to-r from-navy-900 to-navy-700 px-5 py-4 text-white">
-        <Image
-          src="/logo.png"
-          alt=""
-          width={40}
-          height={40}
-          className="size-10 rounded-lg bg-white p-1"
-        />
+        <TenantLogo size={40} className="size-10 rounded-lg bg-white p-1" />
         <div className="min-w-0 leading-tight">
           <p className="font-display text-base font-bold tracking-wide">
-            BLUE OCEAN
+            <TenantText field="wordmark" />
           </p>
           <p className="text-[10px] tracking-[0.18em] text-wave-400 uppercase">
-            International Qualifications
+            <TenantText field="subline" />
           </p>
         </div>
         <div className="ml-auto text-right">

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { DEFAULT_TENANT, resolveTenantSlug, tenantRewrite } from "@/lib/tenancy"
+import { verifyUrl } from "@/lib/exam-rules"
+import { tenantBySlug } from "@/lib/mock/tenants"
+import {
+  DEFAULT_TENANT,
+  resolveTenantSlug,
+  tenantRewrite,
+  toClientTenant,
+} from "@/lib/tenancy"
 
 describe("resolveTenantSlug", () => {
   it("maps the bare dev host to the default institute", () => {
@@ -50,5 +57,35 @@ describe("tenantRewrite", () => {
 
   it("sends unknown hosts to a path that ends in 404", () => {
     expect(tenantRewrite("/admin", "evil.com")).toBe("/unknown-institute/admin")
+  })
+})
+
+describe("toClientTenant", () => {
+  it("carries Blue Ocean's branding unchanged", () => {
+    const t = toClientTenant(tenantBySlug("blue-ocean")!)
+    expect(t.branding.wordmark).toBe("BLUE OCEAN")
+    expect(t.terms.trainer).toBe("Trainer")
+  })
+
+  it("uses school words for a school", () => {
+    expect(toClientTenant(tenantBySlug("green-valley")!).terms.trainer).toBe(
+      "Teacher",
+    )
+  })
+
+  it("never lists a module whose dependency is off", () => {
+    const t = toClientTenant({
+      ...tenantBySlug("skillup")!,
+      modules: ["core", "fee-challans"],
+    })
+    expect(t.modules).not.toContain("fee-challans")
+  })
+})
+
+describe("verifyUrl", () => {
+  it("builds the QR link on the institute's portal", () => {
+    expect(verifyUrl("https://campus.studyblueocean.com", "BOIQ-1")).toBe(
+      "https://campus.studyblueocean.com/verify/BOIQ-1",
+    )
   })
 })

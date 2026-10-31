@@ -1,7 +1,7 @@
-import Image from "next/image"
 import { CheckCircle2 } from "lucide-react"
 import { BrandLogo } from "@/components/shared/brand-logo"
 import { ThemeToggle } from "@/components/layout/theme-toggle"
+import { TenantLogo, TenantText } from "@/components/layout/tenant-provider"
 
 const ladder = [
   { level: "3", name: "BTEC National Diploma" },
@@ -29,26 +29,23 @@ export default function AuthLayout({
         <div className="pointer-events-none absolute -right-10 -bottom-20 size-[22rem] rounded-full border-[2rem] border-wave-400/15" />
 
         <div className="flex items-center gap-3">
-          <Image
-            src="/logo.png"
-            alt=""
-            width={48}
-            height={48}
+          <TenantLogo
+            size={48}
             className="size-12 rounded-lg bg-white object-contain p-1"
           />
           <div className="leading-tight">
             <p className="font-display text-lg font-bold tracking-wide">
-              BLUE OCEAN
+              <TenantText field="wordmark" />
             </p>
             <p className="text-xs tracking-[0.2em] text-wave-400 uppercase">
-              International Qualifications
+              <TenantText field="subline" />
             </p>
           </div>
         </div>
 
         <div className="relative mt-auto max-w-md">
           <p className="text-xs font-semibold tracking-[0.2em] text-wave-400 uppercase">
-            Blue Ocean Campus
+            <TenantText field="displayName" />
           </p>
           <h2 className="mt-3 text-3xl leading-tight font-semibold">
             One place for every class, learner and qualification.

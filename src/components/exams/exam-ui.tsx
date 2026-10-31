@@ -1,7 +1,5 @@
-import Image from "next/image"
-import { QrCode } from "@/components/shared/qr-code"
 import type { StatusTone } from "@/components/shared/status-badge"
-import { certificateValues, fillTemplate, verifyUrl } from "@/lib/exam-rules"
+import { certificateValues, fillTemplate } from "@/lib/exam-rules"
 import type {
   Certificate,
   CertificateTemplate,
@@ -11,6 +9,11 @@ import type {
 } from "@/lib/mock/exams"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import {
+  TenantLogo,
+  TenantText,
+  VerifyQr,
+} from "@/components/layout/tenant-provider"
 
 // Tones and the certificate layout; no sample data, so client components can use them.
 
@@ -122,18 +125,12 @@ export function CertificateView({
         </div>
       )}
       <div className="relative flex h-full flex-col items-center px-[9%] pt-[6%] pb-[5%] text-center">
-        <Image
-          src="/logo.png"
-          alt=""
-          width={64}
-          height={64}
-          className="size-[8cqw] max-h-16 max-w-16"
-        />
+        <TenantLogo size={64} className="size-[8cqw] max-h-16 max-w-16" />
         <p className="mt-[1%] font-display text-[2.2cqw] font-bold tracking-[0.2em]">
-          BLUE OCEAN
+          <TenantText field="wordmark" />
         </p>
         <p className="text-[1.1cqw] tracking-[0.3em] text-gray-500 uppercase">
-          International Qualifications
+          <TenantText field="subline" />
         </p>
         <h2
           className={cn("mt-[3%] font-display text-[4.2cqw] font-bold", a.text)}
@@ -171,7 +168,7 @@ export function CertificateView({
               {t.showQr && <p>Scan to verify</p>}
             </div>
             {t.showQr && (
-              <QrCode value={verifyUrl(data.number)} className="size-[10cqw]" />
+              <VerifyQr number={data.number} className="size-[10cqw]" />
             )}
           </div>
         </div>

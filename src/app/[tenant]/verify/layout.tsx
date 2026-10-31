@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 import { BrandLogo } from "@/components/shared/brand-logo"
 import { ThemeToggle } from "@/components/layout/theme-toggle"
+import { TenantText } from "@/components/layout/tenant-provider"
 
 export const metadata: Metadata = {
   title: {
@@ -26,8 +27,8 @@ export default function VerifyLayout({
         <div className="w-full max-w-lg">{children}</div>
       </main>
       <footer className="p-4 text-center text-xs text-muted-foreground">
-        Blue Ocean International Qualifications · Gujranwala, Pakistan ·
-        studyblueocean.com
+        <TenantText field="legalName" /> · <TenantText field="address" /> ·{" "}
+        <TenantText field="websiteHost" />
       </footer>
     </div>
   )

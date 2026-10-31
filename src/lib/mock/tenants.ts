@@ -26,6 +26,7 @@ export const tenants: Tenant[] = [
       displayName: "Blue Ocean Campus",
       wordmark: "BLUE OCEAN",
       tagline: "Campus",
+      subline: "International Qualifications",
       legalName: "Blue Ocean International Qualifications",
       logo: "/logo.png",
       accent: "navy",
@@ -37,6 +38,10 @@ export const tenants: Tenant[] = [
       studentIdPrefix: "BO-",
       portalUrl: "https://campus.studyblueocean.com",
       supportEmail: "info@studyblueocean.com",
+      website: "https://studyblueocean.com",
+      address: "G.T. Road, Gujranwala, Pakistan",
+
+      phone: "+92 321 9594700",
       bank: {
         title: "Blue Ocean International Qualifications",
         bank: "Meezan Bank, G.T. Road Gujranwala",
@@ -74,6 +79,7 @@ export const tenants: Tenant[] = [
       displayName: "Green Valley School",
       wordmark: "GREEN VALLEY",
       tagline: "School System",
+      subline: "School System",
       legalName: "Green Valley School System",
       logo: "/logo.png",
       accent: "emerald",
@@ -85,6 +91,10 @@ export const tenants: Tenant[] = [
       studentIdPrefix: "GV-",
       portalUrl: "https://greenvalley.campus.studyblueocean.com",
       supportEmail: "office@greenvalley.edu.pk",
+      website: "https://greenvalley.edu.pk",
+      address: "Main Boulevard, Lahore, Pakistan",
+
+      phone: "+92 42 3500 1122",
     },
     campuses: [
       {
@@ -122,6 +132,7 @@ export const tenants: Tenant[] = [
       displayName: "Apex College",
       wordmark: "APEX",
       tagline: "College",
+      subline: "College of Management Sciences",
       legalName: "Apex College of Management Sciences",
       logo: "/logo.png",
       accent: "violet",
@@ -133,6 +144,10 @@ export const tenants: Tenant[] = [
       studentIdPrefix: "APX-",
       portalUrl: "https://apex-college.campus.studyblueocean.com",
       supportEmail: "registrar@apex.edu.pk",
+      website: "https://apex.edu.pk",
+      address: "Blue Area, Islamabad, Pakistan",
+
+      phone: "+92 51 2800 300",
     },
     campuses: [
       {
@@ -156,6 +171,7 @@ export const tenants: Tenant[] = [
       displayName: "SkillUp Coaching",
       wordmark: "SKILLUP",
       tagline: "Coaching",
+      subline: "Coaching Centre",
       legalName: "SkillUp Coaching Centre",
       logo: "/logo.png",
       accent: "teal",
@@ -167,6 +183,10 @@ export const tenants: Tenant[] = [
       studentIdPrefix: "SU-",
       portalUrl: "https://skillup.campus.studyblueocean.com",
       supportEmail: "hello@skillup.pk",
+      website: "https://skillup.pk",
+      address: "Kohinoor City, Faisalabad, Pakistan",
+
+      phone: "+92 41 8700 456",
     },
     campuses: [
       {
@@ -190,6 +210,7 @@ export const tenants: Tenant[] = [
       displayName: "Al-Noor Academy",
       wordmark: "AL-NOOR",
       tagline: "Academy",
+      subline: "Training Academy",
       legalName: "Al-Noor Training Academy",
       logo: "/logo.png",
       accent: "ocean",
@@ -201,6 +222,10 @@ export const tenants: Tenant[] = [
       studentIdPrefix: "AN-",
       portalUrl: "https://al-noor.campus.studyblueocean.com",
       supportEmail: "info@alnoor.sa",
+      website: "https://alnoor.sa",
+      address: "Olaya, Riyadh, Saudi Arabia",
+
+      phone: "+966 11 400 2200",
     },
     campuses: [
       {

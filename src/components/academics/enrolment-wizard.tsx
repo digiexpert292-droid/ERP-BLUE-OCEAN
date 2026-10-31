@@ -37,6 +37,7 @@ import { studentsInBatch } from "@/lib/mock/people"
 import { formatMoney } from "@/lib/format"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import { useTenant } from "@/components/layout/tenant-provider"
 
 const STEPS = ["Student", "Course", "Batch", "Fee plan", "Review"]
 
@@ -87,6 +88,7 @@ export function EnrolmentWizard({
     feePlans.filter((p) => p.courseId === courseId && p.active)
   const router = useRouter()
   const [step, setStep] = useState(0)
+  const homeCurrency = useTenant().settings.currency
   const [query, setQuery] = useState("")
   const [studentId, setStudentId] = useState<string | null>(null)
   const [courseId, setCourseId] = useState<string | null>(null)
@@ -114,7 +116,7 @@ export function EnrolmentWizard({
   const coursePlans = course ? plansForCourse(course.id) : []
   const feePlan =
     coursePlans.find((p) => p.id === feePlanId) ?? coursePlans[0] ?? null
-  const currency = feePlan?.currency ?? "PKR"
+  const currency = feePlan?.currency ?? homeCurrency
   const money = (n: number) => formatMoney(n, currency)
   const gross = feePlan ? planTotal(feePlan) : 0
   const unit = currency === "PKR" ? 1000 : 10

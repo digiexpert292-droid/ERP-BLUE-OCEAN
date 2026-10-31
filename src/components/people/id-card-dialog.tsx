@@ -1,6 +1,5 @@
 "use client"
 
-import Image from "next/image"
 import { IdCard, Printer } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -13,6 +12,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { initials } from "@/lib/format"
+import { TenantLogo, TenantText } from "@/components/layout/tenant-provider"
 
 export type IdCardData = {
   id: string
@@ -71,19 +71,13 @@ export function IdCardDialog({ data }: { data: IdCardData }) {
           {/* Front */}
           <div className="id-card relative flex aspect-[85.6/54] w-[324px] flex-col overflow-hidden rounded-xl bg-white text-navy-900 shadow-lg ring-1 ring-black/10">
             <div className="flex items-center gap-2 bg-gradient-to-r from-navy-900 to-navy-700 px-3 py-2 text-white">
-              <Image
-                src="/logo.png"
-                alt=""
-                width={24}
-                height={24}
-                className="size-6 rounded bg-white p-0.5"
-              />
+              <TenantLogo size={24} className="size-6 rounded bg-white p-0.5" />
               <div className="leading-none">
                 <p className="font-display text-[11px] font-bold tracking-wide">
-                  BLUE OCEAN
+                  <TenantText field="wordmark" />
                 </p>
                 <p className="text-[7px] tracking-[0.18em] text-wave-400 uppercase">
-                  International Qualifications
+                  <TenantText field="subline" />
                 </p>
               </div>
               <span className="ml-auto rounded bg-white/15 px-1.5 py-0.5 text-[8px] font-semibold tracking-wider uppercase">
@@ -128,14 +122,18 @@ export function IdCardDialog({ data }: { data: IdCardData }) {
               <span className="font-medium">{data.bloodGroup ?? "—"}</span>
             </div>
             <p className="mt-2 text-gray-500">
-              This card is the property of Blue Ocean International
-              Qualifications and must be shown on request. If found, please
-              return it to the campus front desk.
+              This card is the property of <TenantText field="legalName" /> and
+              must be shown on request. If found, please return it to the campus
+              front desk.
             </p>
             <div className="mt-auto flex items-end justify-between">
               <div>
-                <p className="text-gray-500">studyblueocean.com</p>
-                <p className="text-gray-500">+92 321 9594700 · Gujranwala</p>
+                <p className="text-gray-500">
+                  <TenantText field="websiteHost" />
+                </p>
+                <p className="text-gray-500">
+                  <TenantText field="phone" />
+                </p>
               </div>
               <div className="text-center">
                 <p className="font-display text-[11px] italic">A. Khan</p>

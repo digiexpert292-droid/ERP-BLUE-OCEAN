@@ -8,6 +8,7 @@ import { VerifyForm } from "@/components/certificates/verify-form"
 import { certificateByNumber, certificates } from "@/lib/mock/exams"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import { TenantText } from "@/components/layout/tenant-provider"
 
 export function generateStaticParams() {
   return certificates.map((c) => ({ number: c.number }))
@@ -36,7 +37,7 @@ async function Result({ params }: { params: Promise<{ number: string }> }) {
               <p className="mt-1 text-sm text-muted-foreground">
                 We have no certificate numbered{" "}
                 <span className="font-mono">{raw}</span>. Check the number, or
-                contact info@studyblueocean.com.
+                contact <TenantText field="supportEmail" />.
               </p>
             </div>
           </div>
@@ -66,11 +67,15 @@ async function Result({ params }: { params: Promise<{ number: string }> }) {
                 : "Cancelled certificate"}
           </h1>
           <p className="text-sm text-white/85">
-            {valid
-              ? "Issued by Blue Ocean International Qualifications."
-              : c.status === "Replaced"
-                ? "This copy was replaced by a corrected one."
-                : "This certificate is no longer valid."}
+            {valid ? (
+              <>
+                Issued by <TenantText field="legalName" />.
+              </>
+            ) : c.status === "Replaced" ? (
+              "This copy was replaced by a corrected one."
+            ) : (
+              "This certificate is no longer valid."
+            )}
           </p>
         </div>
       </div>
@@ -115,8 +120,8 @@ async function Result({ params }: { params: Promise<{ number: string }> }) {
         )}
         {c.status === "Cancelled" && (
           <p className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-            Cancelled by the institute. Contact info@studyblueocean.com for
-            details.
+            Cancelled by the institute. Contact{" "}
+            <TenantText field="supportEmail" /> for details.
           </p>
         )}
         <div className="border-t pt-4">

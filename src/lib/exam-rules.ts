@@ -109,5 +109,6 @@ export const fillTemplate = (text: string, values: Record<string, string>) =>
     (_, k: string) => values[k] ?? `{{${k}}}`,
   )
 
-export const VERIFY_BASE = "https://campus.studyblueocean.com/verify"
-export const verifyUrl = (number: string) => `${VERIFY_BASE}/${number}`
+/** QR link printed on a certificate, on the institute's own portal. */
+export const verifyUrl = (portalUrl: string, number: string) =>
+  `${portalUrl.replace(/\/$/, "")}/verify/${number}`

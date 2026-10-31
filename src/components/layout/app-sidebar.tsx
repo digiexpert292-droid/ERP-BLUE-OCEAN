@@ -1,6 +1,5 @@
 "use client"
 
-import Image from "next/image"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { ChevronRight } from "lucide-react"
@@ -33,6 +32,7 @@ import {
   type NavItem,
   type Portal,
 } from "@/lib/navigation"
+import { TenantLogo, TenantText } from "@/components/layout/tenant-provider"
 
 export function AppSidebar({ portal }: { portal: Portal }) {
   const pathname = usePathname()
@@ -52,16 +52,13 @@ export function AppSidebar({ portal }: { portal: Portal }) {
               className="hover:bg-transparent active:bg-transparent"
               render={<Link href={meta.home} onClick={closeMobile} />}
             >
-              <Image
-                src="/logo.png"
-                alt="Blue Ocean"
-                width={32}
-                height={32}
+              <TenantLogo
+                size={32}
                 className="size-8 shrink-0 rounded-md bg-white object-contain p-0.5"
               />
               <div className="grid leading-tight">
                 <span className="font-display text-sm font-bold tracking-wide text-white">
-                  BLUE OCEAN
+                  <TenantText field="wordmark" />
                 </span>
                 <span className="text-[10px] font-medium tracking-[0.2em] text-wave-400 uppercase">
                   {meta.label} portal

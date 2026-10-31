@@ -112,7 +112,9 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
   )
 }
 
-export default function EventPage({ params }: PageProps<"/[tenant]/admin/events/[id]">) {
+export default function EventPage({
+  params,
+}: PageProps<"/[tenant]/admin/events/[id]">) {
   return (
     <Suspense fallback={<DetailSkeleton />}>
       <Content params={params} />

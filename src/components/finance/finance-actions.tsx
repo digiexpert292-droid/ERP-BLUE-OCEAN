@@ -27,6 +27,7 @@ import type { PayableInvoice } from "@/components/finance/record-payment-dialog"
 import type { DiscountKind, PaymentMethod } from "@/lib/mock/finance"
 import { discountKinds, paymentMethods } from "@/lib/finance-rules"
 import { formatMoney } from "@/lib/format"
+import { useTenant } from "@/components/layout/tenant-provider"
 
 export { PrintButton } from "@/components/shared/print-button"
 
@@ -223,6 +224,7 @@ export function RequestRefundDialog({
 }) {
   const refundable = options.filter((o) => o.invoice.paid > 0)
   const [open, setOpen] = useState(false)
+  const homeCurrency = useTenant().settings.currency
   const [invoiceId, setInvoiceId] = useState(
     defaultInvoiceId ?? refundable[0]?.invoice.id ?? "",
   )
@@ -273,7 +275,7 @@ export function RequestRefundDialog({
           </Field>
           <Field>
             <FieldLabel htmlFor="rfd-amount">
-              Amount ({picked?.invoice.currency ?? "PKR"})
+              Amount ({picked?.invoice.currency ?? homeCurrency})
             </FieldLabel>
             <Input
               id="rfd-amount"

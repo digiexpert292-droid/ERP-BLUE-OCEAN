@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { PRODUCT } from "@/lib/product"
 import { Cinzel, Inter } from "next/font/google"
 import { Providers } from "@/components/providers"
 import "./globals.css"
@@ -15,13 +16,9 @@ const cinzel = Cinzel({
 })
 
 export const metadata: Metadata = {
-  title: {
-    default: "Blue Ocean Campus",
-    template: "%s · Blue Ocean Campus",
-  },
-  description:
-    "ERP + LMS for Blue Ocean International Qualifications — admin, trainer and student portals.",
-  icons: { icon: "/logo.png" },
+  title: { default: PRODUCT.name, template: `%s · ${PRODUCT.name}` },
+  description: PRODUCT.description,
+  icons: { icon: PRODUCT.icon },
 }
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

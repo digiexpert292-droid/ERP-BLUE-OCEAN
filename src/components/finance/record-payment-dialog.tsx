@@ -27,6 +27,7 @@ import type { Invoice, PaymentMethod } from "@/lib/mock/finance"
 import { allocate, paymentMethods } from "@/lib/finance-rules"
 import { formatMoney } from "@/lib/format"
 import { TODAY } from "@/lib/time"
+import { useTenant } from "@/components/layout/tenant-provider"
 
 export type PayableInvoice = {
   invoice: Invoice
@@ -52,6 +53,7 @@ export function RecordPaymentDialog({
 }) {
   const payable = options.filter((o) => o.invoice.balance > 0)
   const [open, setOpen] = useState(false)
+  const homeCurrency = useTenant().settings.currency
   const [invoiceId, setInvoiceId] = useState(
     defaultInvoiceId ?? payable[0]?.invoice.id ?? "",
   )
@@ -180,7 +182,7 @@ export function RecordPaymentDialog({
               </Field>
               <Field>
                 <FieldLabel htmlFor="pay-amount">
-                  Amount ({inv?.currency ?? "PKR"})
+                  Amount ({inv?.currency ?? homeCurrency})
                 </FieldLabel>
                 <Input
                   id="pay-amount"

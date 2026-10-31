@@ -34,6 +34,7 @@ import type {
 import { externalCatalogue } from "@/lib/exam-rules"
 import { formatMoney } from "@/lib/format"
 import { TODAY, formatDate } from "@/lib/time"
+import { useTenant } from "@/components/layout/tenant-provider"
 
 const bodies = Object.keys(externalCatalogue) as ExternalBody[]
 const statuses = Object.keys(externalTone) as ExternalStatus[]
@@ -47,6 +48,7 @@ export function ExternalExams({
   students: { id: string; name: string }[]
 }) {
   const [rows, setRows] = useState(initial)
+  const homeCurrency = useTenant().settings.currency
   const [adding, setAdding] = useState(false)
   const [updating, setUpdating] = useState<ExternalExam | null>(null)
   const [d, setD] = useState({
@@ -188,7 +190,7 @@ export function ExternalExams({
         testDate: d.testDate || undefined,
         centre: d.centre.trim(),
         fee: Number(d.fee),
-        currency: "PKR",
+        currency: homeCurrency,
         status: d.testDate ? "Booked" : "Registered",
       },
       ...list,
@@ -342,7 +344,7 @@ export function ExternalExams({
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="ext-fee">Fee (PKR)</FieldLabel>
+              <FieldLabel htmlFor="ext-fee">Fee ({homeCurrency})</FieldLabel>
               <Input
                 id="ext-fee"
                 inputMode="numeric"

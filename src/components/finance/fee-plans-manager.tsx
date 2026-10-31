@@ -42,17 +42,18 @@ import {
 } from "@/lib/finance-rules"
 import { formatMoney, type Currency } from "@/lib/format"
 import { TODAY, formatDate } from "@/lib/time"
+import { useTenant } from "@/components/layout/tenant-provider"
 
 const currencies: Currency[] = ["PKR", "SAR", "EUR"]
 const ALL = "All currencies"
 
 type CourseRef = { id: string; code: string; name: string }
 
-const blank = (courseId: string): FeePlan => ({
+const blank = (courseId: string, currency: Currency): FeePlan => ({
   id: "",
   courseId,
   name: "",
-  currency: "PKR",
+  currency,
   admission: 0,
   tuition: 0,
   exam: 0,
@@ -70,6 +71,7 @@ export function FeePlansManager({
   courses: CourseRef[]
 }) {
   const [plans, setPlans] = useState(initial)
+  const homeCurrency = useTenant().settings.currency
   const [currency, setCurrency] = useState<string>(ALL)
   const [draft, setDraft] = useState<FeePlan | null>(null)
 
@@ -137,7 +139,7 @@ export function FeePlansManager({
             ))}
           </SelectContent>
         </Select>
-        <Button onClick={() => setDraft(blank(courses[0]!.id))}>
+        <Button onClick={() => setDraft(blank(courses[0]!.id, homeCurrency))}>
           <Plus /> Add fee plan
         </Button>
       </div>

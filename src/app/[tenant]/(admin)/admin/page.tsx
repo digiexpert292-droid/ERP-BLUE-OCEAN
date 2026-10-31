@@ -109,7 +109,9 @@ async function Dashboard({
   )
 }
 
-export default function AdminDashboard({ searchParams }: PageProps<"/[tenant]/admin">) {
+export default function AdminDashboard({
+  searchParams,
+}: PageProps<"/[tenant]/admin">) {
   return (
     <Suspense
       fallback={

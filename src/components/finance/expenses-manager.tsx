@@ -34,6 +34,7 @@ import type {
 import { expenseCategories, paymentMethods } from "@/lib/finance-rules"
 import { formatMoney } from "@/lib/format"
 import { TODAY, formatDate } from "@/lib/time"
+import { useTenant } from "@/components/layout/tenant-provider"
 
 const columns: ColumnDef<Expense>[] = [
   {
@@ -90,6 +91,7 @@ const columns: ColumnDef<Expense>[] = [
 
 export function ExpensesManager({ initial }: { initial: Expense[] }) {
   const [rows, setRows] = useState(initial)
+  const homeCurrency = useTenant().settings.currency
   const [open, setOpen] = useState(false)
   const [d, setD] = useState({
     date: TODAY,
@@ -125,7 +127,7 @@ export function ExpensesManager({ initial }: { initial: Expense[] }) {
         description: d.description.trim(),
         vendor: d.vendor.trim() || "—",
         amount: Number(d.amount),
-        currency: "PKR",
+        currency: homeCurrency,
         method: d.method,
         recordedBy: "Ayesha Khan",
         hasReceipt: !!d.file,
@@ -237,7 +239,9 @@ export function ExpensesManager({ initial }: { initial: Expense[] }) {
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="ex-amount">Amount (PKR)</FieldLabel>
+              <FieldLabel htmlFor="ex-amount">
+                Amount ({homeCurrency})
+              </FieldLabel>
               <Input
                 id="ex-amount"
                 inputMode="numeric"

@@ -18,6 +18,7 @@ import {
 } from "@/lib/mock/exams"
 import { studentById } from "@/lib/mock/people"
 import { formatDate } from "@/lib/time"
+import { getTenant } from "@/lib/tenant-server"
 
 export function generateStaticParams() {
   return certificates.map((c) => ({ id: c.number }))
@@ -32,8 +33,13 @@ export async function generateMetadata({
 
 const link = "text-ocean-600 hover:underline dark:text-wave-400"
 
-async function Content({ params }: { params: Promise<{ id: string }> }) {
+async function Content({
+  params,
+}: {
+  params: Promise<{ id: string; tenant: string }>
+}) {
   const { id } = await params
+  const tenant = await getTenant(params)
   const c = certificateByNumber(id)
   if (!c) notFound()
   const t = templateById(c.templateId)!
@@ -117,7 +123,7 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
                   label: "QR link",
                   value: (
                     <span className="text-xs break-all">
-                      {verifyUrl(c.number)}
+                      {verifyUrl(tenant.settings.portalUrl, c.number)}
                     </span>
                   ),
                 },
