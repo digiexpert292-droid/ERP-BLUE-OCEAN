@@ -1,7 +1,7 @@
 "use client"
 
 import { usePathname } from "next/navigation"
-import { useTenant } from "@/components/layout/tenant-provider"
+import { useOptionalTenant } from "@/components/layout/tenant-provider"
 import { LockedModule } from "@/components/shared/locked-module"
 import { moduleDefs, moduleForPath } from "@/lib/modules"
 import { portalPath } from "@/lib/tenancy"
@@ -19,9 +19,9 @@ export function ModuleGate({
   children: React.ReactNode
 }) {
   const path = portalPath(usePathname())
-  const { modules } = useTenant()
-  const id = moduleForPath(path)
-  if (id && !modules.includes(id)) {
+  const tenant = useOptionalTenant()
+  const id = tenant && moduleForPath(path)
+  if (id && !tenant.modules.includes(id)) {
     const name = moduleDefs.find((m) => m.id === id)?.name ?? "This module"
     return <LockedModule moduleName={name} homeHref={homeHref} />
   }

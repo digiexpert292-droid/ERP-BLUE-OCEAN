@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { useTenant } from "@/components/layout/tenant-provider"
+import { useOptionalTenant } from "@/components/layout/tenant-provider"
 import {
   CAMPUS_COOKIE,
   campusLabel,
@@ -46,7 +46,7 @@ export function useCampus() {
 }
 
 export function CampusSwitcher() {
-  const { campuses } = useTenant()
+  const campuses = useOptionalTenant()?.campuses ?? []
   const canSeeAll = useSyncExternalStore(subscribe, readCanSeeAll, () => false)
   const { campusId, setCampus } = useCampus()
   if (!showCampusSwitcher(campuses, canSeeAll)) return null

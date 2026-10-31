@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react"
 import { Info, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { useTenant } from "@/components/layout/tenant-provider"
+import { useOptionalTenant } from "@/components/layout/tenant-provider"
 import { DEFAULT_TENANT } from "@/lib/tenancy"
 
 const KEY = "bo-demo-banner-hidden"
@@ -22,9 +22,9 @@ const readHidden = () => {
 
 /** Explains that sample institutes show Blue Ocean's records until they have their own. */
 export function DemoDataBanner() {
-  const { slug } = useTenant()
+  const slug = useOptionalTenant()?.slug
   const hidden = useSyncExternalStore(subscribe, readHidden, () => true)
-  if (slug === DEFAULT_TENANT || hidden) return null
+  if (!slug || slug === DEFAULT_TENANT || hidden) return null
   return (
     <div className="text-ocean-700 mb-4 flex items-start gap-3 rounded-xl border border-ocean-500/30 bg-ocean-500/10 p-3 text-sm dark:text-wave-400">
       <Info className="mt-0.5 size-4 shrink-0" />
