@@ -13,6 +13,8 @@
 // Step 8: grade_rules, exams, exam_invigilators, exam_marks, result_sheets, results,
 // external_exams, certificate_templates, certificates.
 // Step 9: staff_attendance, leave_requests, contracts, payroll_runs, payslips.
+// SaaS P0: tenants, campuses, user_campuses, plans, plan_modules, tenant_modules,
+// subscriptions; tenant_id on every institute table, campus_id where data belongs to a branch.
 
 generator client {
   provider = "prisma-client"
@@ -41,9 +43,10 @@ enum AccessLevel {
 
 model User {
   id               String     @id @default(cuid())
+  tenantId         String     @map("tenant_id") @db.VarChar(30)
   name             String     @db.VarChar(120)
-  email            String     @unique @db.VarChar(191)
-  phone            String?    @unique @db.VarChar(32)
+  email            String     @db.VarChar(191)
+  phone            String?    @db.VarChar(32)
   passwordHash     String?    @map("password_hash") @db.VarChar(255)
   status           UserStatus @default(INVITED)
   roleId           String     @map("role_id")
@@ -99,14 +102,18 @@ model User {
   payrollApprovals      PayrollRun[]      @relation("PayrollApprovedBy")
   payslips              Payslip[]         @relation("PayslipUser")
 
+  @@unique([tenantId, email])
+  @@unique([tenantId, phone])
   @@index([roleId])
+  @@index([tenantId])
   @@map("users")
 }
 
 model Role {
   id          String   @id @default(cuid())
+  tenantId    String   @map("tenant_id") @db.VarChar(30)
   /// Stable key used in code, e.g. "super_admin", "trainer".
-  key         String   @unique @db.VarChar(40)
+  key         String   @db.VarChar(40)
   label       String   @db.VarChar(80)
   description String?  @db.VarChar(255)
   /// System roles cannot be deleted.
@@ -116,6 +123,8 @@ model Role {
   users       User[]
   permissions RolePermission[]
 
+  @@unique([tenantId, key])
+  @@index([tenantId])
   @@map("roles")
 }
 
@@ -134,6 +143,7 @@ model Permission {
 /// Default access a role has to a module.
 model RolePermission {
   roleId       String      @map("role_id")
+  tenantId     String      @map("tenant_id") @db.VarChar(30)
   permissionId String      @map("permission_id")
   level        AccessLevel @default(NONE)
 
@@ -141,12 +151,14 @@ model RolePermission {
   permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
 
   @@id([roleId, permissionId])
+  @@index([tenantId])
   @@map("role_permissions")
 }
 
 /// Per-person override on top of the role default.
 model UserPermission {
   userId       String      @map("user_id")
+  tenantId     String      @map("tenant_id") @db.VarChar(30)
   permissionId String      @map("permission_id")
   level        AccessLevel
 
@@ -154,18 +166,21 @@ model UserPermission {
   permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
 
   @@id([userId, permissionId])
+  @@index([tenantId])
   @@map("user_permissions")
 }
 
 /// Per-trainer on/off switches, e.g. "attendance.take", "results.publish".
 model UserSwitch {
-  userId  String  @map("user_id")
-  key     String  @db.VarChar(40)
-  enabled Boolean
+  userId   String  @map("user_id")
+  tenantId String  @map("tenant_id") @db.VarChar(30)
+  key      String  @db.VarChar(40)
+  enabled  Boolean
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, key])
+  @@index([tenantId])
   @@map("user_switches")
 }
 
@@ -173,6 +188,7 @@ model UserSwitch {
 
 model Session {
   id         String   @id @default(cuid())
+  tenantId   String   @map("tenant_id") @db.VarChar(30)
   userId     String   @map("user_id")
   /// SHA-256 of the session token; the raw token only lives in the cookie.
   tokenHash  String   @unique @map("token_hash") @db.VarChar(64)
@@ -185,6 +201,7 @@ model Session {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([tenantId])
   @@map("sessions")
 }
 
@@ -197,6 +214,7 @@ enum AuthTokenType {
 /// One-time tokens for invites, password resets and 2-step codes.
 model AuthToken {
   id        String        @id @default(cuid())
+  tenantId  String        @map("tenant_id") @db.VarChar(30)
   userId    String        @map("user_id")
   type      AuthTokenType
   tokenHash String        @unique @map("token_hash") @db.VarChar(64)
@@ -207,6 +225,7 @@ model AuthToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, type])
+  @@index([tenantId])
   @@map("auth_tokens")
 }
 
@@ -218,6 +237,7 @@ enum LoginResult {
 
 model LoginHistory {
   id            String      @id @default(cuid())
+  tenantId      String      @map("tenant_id") @db.VarChar(30)
   userId        String?     @map("user_id")
   /// What was typed, kept for failed attempts on unknown accounts.
   login         String      @db.VarChar(191)
@@ -231,12 +251,14 @@ model LoginHistory {
   user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([userId, createdAt])
+  @@index([tenantId])
   @@map("login_history")
 }
 
 /// Who did what, and when — marks, attendance edits, payments, permission changes.
 model AuditLog {
   id         String   @id @default(cuid())
+  tenantId   String   @map("tenant_id") @db.VarChar(30)
   userId     String?  @map("user_id")
   action     String   @db.VarChar(40)
   module     String   @db.VarChar(40)
@@ -252,6 +274,7 @@ model AuditLog {
 
   @@index([module, createdAt])
   @@index([recordType, recordId])
+  @@index([tenantId])
   @@map("audit_log")
 }
 
@@ -272,15 +295,17 @@ enum Gender {
 
 model Student {
   id          String        @id @default(cuid())
+  tenantId    String        @map("tenant_id") @db.VarChar(30)
+  campusId    String?       @map("campus_id") @db.VarChar(30)
   /// Printed student number, e.g. "BO-2431".
-  studentNo   String        @unique @map("student_no") @db.VarChar(20)
+  studentNo   String        @map("student_no") @db.VarChar(20)
   userId      String?       @unique @map("user_id")
   name        String        @db.VarChar(120)
   fatherName  String        @map("father_name") @db.VarChar(120)
   gender      Gender
   dateOfBirth DateTime      @map("date_of_birth") @db.Date
   /// CNIC, B-Form or passport number.
-  idNumber    String        @unique @map("id_number") @db.VarChar(20)
+  idNumber    String        @map("id_number") @db.VarChar(20)
   phone       String        @db.VarChar(32)
   email       String        @db.VarChar(191)
   address     String        @db.VarChar(255)
@@ -311,26 +336,33 @@ model Student {
   externalExams ExternalExam[]
   certificates  Certificate[]
 
+  @@unique([tenantId, studentNo])
+  @@unique([tenantId, idNumber])
   @@index([status])
+  @@index([tenantId])
+  @@index([campusId])
   @@map("students")
 }
 
 model Guardian {
-  id     String  @id @default(cuid())
-  userId String? @unique @map("user_id")
-  name   String  @db.VarChar(120)
-  phone  String  @db.VarChar(32)
-  email  String? @db.VarChar(191)
+  id       String  @id @default(cuid())
+  tenantId String  @map("tenant_id") @db.VarChar(30)
+  userId   String? @unique @map("user_id")
+  name     String  @db.VarChar(120)
+  phone    String  @db.VarChar(32)
+  email    String? @db.VarChar(191)
 
   user     User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
   students StudentGuardian[]
 
+  @@index([tenantId])
   @@map("guardians")
 }
 
 /// Link between a student and a guardian; `portalAccess` controls the view-only parent login.
 model StudentGuardian {
   studentId    String  @map("student_id")
+  tenantId     String  @map("tenant_id") @db.VarChar(30)
   guardianId   String  @map("guardian_id")
   relation     String  @db.VarChar(20)
   isPrimary    Boolean @default(true) @map("is_primary")
@@ -340,6 +372,7 @@ model StudentGuardian {
   guardian Guardian @relation(fields: [guardianId], references: [id], onDelete: Cascade)
 
   @@id([studentId, guardianId])
+  @@index([tenantId])
   @@map("student_guardians")
 }
 
@@ -351,6 +384,8 @@ enum EmploymentStatus {
 
 model StaffMember {
   id          String           @id @default(cuid())
+  tenantId    String           @map("tenant_id") @db.VarChar(30)
+  campusId    String?          @map("campus_id") @db.VarChar(30)
   userId      String?          @unique @map("user_id")
   name        String           @db.VarChar(120)
   designation String           @db.VarChar(80)
@@ -365,6 +400,8 @@ model StaffMember {
   user      User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
   documents Document[]
 
+  @@index([tenantId])
+  @@index([campusId])
   @@map("staff")
 }
 
@@ -375,6 +412,8 @@ enum ContractType {
 
 model Trainer {
   id            String           @id @default(cuid())
+  tenantId      String           @map("tenant_id") @db.VarChar(30)
+  campusId      String?          @map("campus_id") @db.VarChar(30)
   userId        String?          @unique @map("user_id")
   name          String           @db.VarChar(120)
   email         String           @db.VarChar(191)
@@ -394,6 +433,8 @@ model Trainer {
 
   sessions ClassSession[]
 
+  @@index([tenantId])
+  @@index([campusId])
   @@map("trainers")
 }
 
@@ -406,6 +447,7 @@ enum DocumentStatus {
 /// Uploaded file (CNIC, certificates, contracts…) for a student, staff member or trainer.
 model Document {
   id         String         @id @default(cuid())
+  tenantId   String         @map("tenant_id") @db.VarChar(30)
   title      String         @db.VarChar(120)
   fileUrl    String         @map("file_url") @db.VarChar(255)
   status     DocumentStatus @default(PENDING)
@@ -419,6 +461,7 @@ model Document {
   trainer Trainer?     @relation(fields: [trainerId], references: [id], onDelete: Cascade)
 
   @@index([studentId])
+  @@index([tenantId])
   @@map("documents")
 }
 
@@ -426,18 +469,21 @@ model Document {
 
 model Academy {
   id       String @id @default(cuid())
+  tenantId String @map("tenant_id") @db.VarChar(30)
   name     String @db.VarChar(120)
   timeZone String @map("time_zone") @db.VarChar(40)
   currency String @db.VarChar(3)
 
   courses Course[]
 
+  @@index([tenantId])
   @@map("academies")
 }
 
 /// Pearson qualification level: BTEC Level 3, HNC, HND, Level 7 Diploma.
 model Programme {
   id          String @id @default(cuid())
+  tenantId    String @map("tenant_id") @db.VarChar(30)
   level       Int    @db.TinyInt
   name        String @db.VarChar(120)
   shortName   String @map("short_name") @db.VarChar(30)
@@ -449,6 +495,7 @@ model Programme {
 
   gradeRules GradeRule[]
 
+  @@index([tenantId])
   @@map("programmes")
 }
 
@@ -460,7 +507,8 @@ enum CourseStatus {
 
 model Course {
   id          String       @id @default(cuid())
-  code        String       @unique @db.VarChar(20)
+  tenantId    String       @map("tenant_id") @db.VarChar(30)
+  code        String       @db.VarChar(20)
   name        String       @db.VarChar(160)
   programmeId String       @map("programme_id")
   academyId   String       @map("academy_id")
@@ -480,19 +528,24 @@ model Course {
 
   feePlans FeePlan[]
 
+  @@unique([tenantId, code])
   @@index([programmeId])
+  @@index([tenantId])
   @@map("courses")
 }
 
 model Intake {
   id        String   @id @default(cuid())
-  name      String   @unique @db.VarChar(40)
+  tenantId  String   @map("tenant_id") @db.VarChar(30)
+  name      String   @db.VarChar(40)
   startDate DateTime @map("start_date") @db.Date
   endDate   DateTime @map("end_date") @db.Date
   isOpen    Boolean  @default(true) @map("is_open")
 
   batches Batch[]
 
+  @@unique([tenantId, name])
+  @@index([tenantId])
   @@map("intakes")
 }
 
@@ -503,6 +556,8 @@ enum RoomType {
 
 model Room {
   id       String   @id @default(cuid())
+  tenantId String   @map("tenant_id") @db.VarChar(30)
+  campusId String?  @map("campus_id") @db.VarChar(30)
   name     String   @db.VarChar(80)
   type     RoomType
   capacity Int      @db.SmallInt
@@ -518,6 +573,8 @@ model Room {
 
   exams Exam[]
 
+  @@index([tenantId])
+  @@index([campusId])
   @@map("rooms")
 }
 
@@ -535,7 +592,9 @@ enum BatchStatus {
 
 model Batch {
   id        String      @id @default(cuid())
-  code      String      @unique @db.VarChar(40)
+  tenantId  String      @map("tenant_id") @db.VarChar(30)
+  campusId  String?     @map("campus_id") @db.VarChar(30)
+  code      String      @db.VarChar(40)
   courseId  String      @map("course_id")
   intakeId  String      @map("intake_id")
   roomId    String?     @map("room_id")
@@ -562,14 +621,18 @@ model Batch {
   resultSheets ResultSheet[]
   certificates Certificate[]
 
+  @@unique([tenantId, code])
   @@index([courseId])
   @@index([intakeId])
+  @@index([tenantId])
+  @@index([campusId])
   @@map("batches")
 }
 
 /// Trainer assignment; a batch has a main trainer and optional co-trainers.
 model BatchTrainer {
   batchId   String  @map("batch_id")
+  tenantId  String  @map("tenant_id") @db.VarChar(30)
   trainerId String  @map("trainer_id")
   isMain    Boolean @default(true) @map("is_main")
 
@@ -577,6 +640,7 @@ model BatchTrainer {
   trainer Trainer @relation(fields: [trainerId], references: [id], onDelete: Cascade)
 
   @@id([batchId, trainerId])
+  @@index([tenantId])
   @@map("batch_trainers")
 }
 
@@ -589,6 +653,7 @@ enum EnrolmentStatus {
 
 model Enrolment {
   id         String          @id @default(cuid())
+  tenantId   String          @map("tenant_id") @db.VarChar(30)
   studentId  String          @map("student_id")
   batchId    String          @map("batch_id")
   enrolledOn DateTime        @default(now()) @map("enrolled_on")
@@ -599,6 +664,7 @@ model Enrolment {
   invoice Invoice?
 
   @@unique([studentId, batchId])
+  @@index([tenantId])
   @@map("enrolments")
 }
 
@@ -617,6 +683,7 @@ enum Weekday {
 /// Weekly class time for a batch. Times are campus time (Asia/Karachi), "HH:mm".
 model TimetableSlot {
   id        String    @id @default(cuid())
+  tenantId  String    @map("tenant_id") @db.VarChar(30)
   batchId   String    @map("batch_id")
   roomId    String?   @map("room_id")
   weekday   Weekday
@@ -631,6 +698,7 @@ model TimetableSlot {
 
   @@index([weekday, startTime])
   @@index([roomId, weekday])
+  @@index([tenantId])
   @@map("timetable_slots")
 }
 
@@ -644,6 +712,7 @@ enum SessionStatus {
 /// One class meeting, generated from a slot or added ad hoc.
 model ClassSession {
   id              String        @id @default(cuid())
+  tenantId        String        @map("tenant_id") @db.VarChar(30)
   batchId         String        @map("batch_id")
   slotId          String?       @map("slot_id")
   roomId          String?       @map("room_id")
@@ -669,6 +738,7 @@ model ClassSession {
 
   @@index([batchId, startsAt])
   @@index([trainerId, startsAt])
+  @@index([tenantId])
   @@map("class_sessions")
 }
 
@@ -681,6 +751,7 @@ enum AttendanceMark {
 
 model Attendance {
   sessionId String         @map("session_id")
+  tenantId  String         @map("tenant_id") @db.VarChar(30)
   studentId String         @map("student_id")
   mark      AttendanceMark
   markedBy  String?        @map("marked_by")
@@ -691,6 +762,7 @@ model Attendance {
 
   @@id([sessionId, studentId])
   @@index([studentId])
+  @@index([tenantId])
   @@map("attendance")
 }
 
@@ -703,6 +775,7 @@ enum EventAudience {
 
 model Event {
   id          String        @id @default(cuid())
+  tenantId    String        @map("tenant_id") @db.VarChar(30)
   title       String        @db.VarChar(160)
   description String?       @db.Text
   startsAt    DateTime      @map("starts_at")
@@ -716,14 +789,18 @@ model Event {
   rsvps EventRsvp[]
 
   @@index([startsAt])
+  @@index([tenantId])
   @@map("events")
 }
 
 model Holiday {
-  id   String   @id @default(cuid())
-  date DateTime @unique @db.Date
-  name String   @db.VarChar(120)
+  id       String   @id @default(cuid())
+  tenantId String   @map("tenant_id") @db.VarChar(30)
+  date     DateTime @db.Date
+  name     String   @db.VarChar(120)
 
+  @@unique([tenantId, date])
+  @@index([tenantId])
   @@map("holidays")
 }
 
@@ -739,6 +816,7 @@ enum LessonType {
 /// A lesson inside a course module (unit). `position` orders lessons within the module.
 model Lesson {
   id        String     @id @default(cuid())
+  tenantId  String     @map("tenant_id") @db.VarChar(30)
   courseId  String     @map("course_id")
   module    String     @db.VarChar(160)
   position  Int        @db.SmallInt
@@ -756,11 +834,13 @@ model Lesson {
   progress LessonProgress[]
 
   @@index([courseId, module, position])
+  @@index([tenantId])
   @@map("lessons")
 }
 
 model LessonProgress {
   lessonId    String   @map("lesson_id")
+  tenantId    String   @map("tenant_id") @db.VarChar(30)
   studentId   String   @map("student_id")
   completedAt DateTime @default(now()) @map("completed_at")
 
@@ -768,12 +848,14 @@ model LessonProgress {
   student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@id([lessonId, studentId])
+  @@index([tenantId])
   @@map("lesson_progress")
 }
 
 /// Resource library file shared with everyone on a course (slides, past papers…).
 model Material {
   id         String   @id @default(cuid())
+  tenantId   String   @map("tenant_id") @db.VarChar(30)
   courseId   String   @map("course_id")
   title      String   @db.VarChar(200)
   kind       String   @db.VarChar(30)
@@ -785,6 +867,7 @@ model Material {
   course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
 
   @@index([courseId])
+  @@index([tenantId])
   @@map("materials")
 }
 
@@ -796,6 +879,7 @@ enum AssignmentStatus {
 
 model Assignment {
   id           String           @id @default(cuid())
+  tenantId     String           @map("tenant_id") @db.VarChar(30)
   batchId      String           @map("batch_id")
   unit         String           @db.VarChar(160)
   title        String           @db.VarChar(200)
@@ -810,11 +894,13 @@ model Assignment {
   submissions Submission[]
 
   @@index([batchId, dueAt])
+  @@index([tenantId])
   @@map("assignments")
 }
 
 model Submission {
   id           String    @id @default(cuid())
+  tenantId     String    @map("tenant_id") @db.VarChar(30)
   assignmentId String    @map("assignment_id")
   studentId    String    @map("student_id")
   fileUrl      String    @map("file_url") @db.VarChar(255)
@@ -829,6 +915,7 @@ model Submission {
   student    Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@unique([assignmentId, studentId])
+  @@index([tenantId])
   @@map("submissions")
 }
 
@@ -847,6 +934,7 @@ enum Difficulty {
 /// Question bank entry per course. `options` is a JSON array; `answerIndex` marks objective questions.
 model Question {
   id          String       @id @default(cuid())
+  tenantId    String       @map("tenant_id") @db.VarChar(30)
   courseId    String       @map("course_id")
   unit        String       @db.VarChar(160)
   type        QuestionType
@@ -862,6 +950,7 @@ model Question {
   answers QuizAnswer[]
 
   @@index([courseId, unit])
+  @@index([tenantId])
   @@map("question_bank")
 }
 
@@ -874,6 +963,7 @@ enum QuizStatus {
 
 model Quiz {
   id               String     @id @default(cuid())
+  tenantId         String     @map("tenant_id") @db.VarChar(30)
   batchId          String     @map("batch_id")
   title            String     @db.VarChar(200)
   timeLimitMinutes Int        @map("time_limit_minutes") @db.SmallInt
@@ -892,11 +982,13 @@ model Quiz {
   attempts  QuizAttempt[]
 
   @@index([batchId, opensAt])
+  @@index([tenantId])
   @@map("quizzes")
 }
 
 model QuizQuestion {
   quizId     String @map("quiz_id")
+  tenantId   String @map("tenant_id") @db.VarChar(30)
   questionId String @map("question_id")
   position   Int    @db.SmallInt
 
@@ -904,11 +996,13 @@ model QuizQuestion {
   question Question @relation(fields: [questionId], references: [id], onDelete: Restrict)
 
   @@id([quizId, questionId])
+  @@index([tenantId])
   @@map("quiz_questions")
 }
 
 model QuizAttempt {
   id          String    @id @default(cuid())
+  tenantId    String    @map("tenant_id") @db.VarChar(30)
   quizId      String    @map("quiz_id")
   studentId   String    @map("student_id")
   attemptNo   Int       @default(1) @map("attempt_no") @db.TinyInt
@@ -922,11 +1016,13 @@ model QuizAttempt {
   answers QuizAnswer[]
 
   @@unique([quizId, studentId, attemptNo])
+  @@index([tenantId])
   @@map("quiz_attempts")
 }
 
 model QuizAnswer {
   attemptId   String  @map("attempt_id")
+  tenantId    String  @map("tenant_id") @db.VarChar(30)
   questionId  String  @map("question_id")
   optionIndex Int?    @map("option_index") @db.TinyInt
   text        String? @db.Text
@@ -936,6 +1032,7 @@ model QuizAnswer {
   question Question    @relation(fields: [questionId], references: [id], onDelete: Restrict)
 
   @@id([attemptId, questionId])
+  @@index([tenantId])
   @@map("quiz_answers")
 }
 
@@ -949,6 +1046,7 @@ enum MarksStatus {
 /// One unit's marks for a batch, sent to the coordinator as a set.
 model UnitMarkSheet {
   id          String      @id @default(cuid())
+  tenantId    String      @map("tenant_id") @db.VarChar(30)
   batchId     String      @map("batch_id")
   unit        String      @db.VarChar(160)
   status      MarksStatus @default(DRAFT)
@@ -960,11 +1058,13 @@ model UnitMarkSheet {
   marks UnitMark[]
 
   @@unique([batchId, unit])
+  @@index([tenantId])
   @@map("unit_mark_sheets")
 }
 
 model UnitMark {
   sheetId   String  @map("sheet_id")
+  tenantId  String  @map("tenant_id") @db.VarChar(30)
   studentId String  @map("student_id")
   score     Int     @db.SmallInt
   feedback  String? @db.Text
@@ -973,6 +1073,7 @@ model UnitMark {
   student Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@id([sheetId, studentId])
+  @@index([tenantId])
   @@map("unit_marks")
 }
 
@@ -993,6 +1094,7 @@ enum AnnouncementStatus {
 
 model Announcement {
   id          String             @id @default(cuid())
+  tenantId    String             @map("tenant_id") @db.VarChar(30)
   title       String             @db.VarChar(200)
   body        String             @db.Text
   authorId    String             @map("author_id")
@@ -1010,12 +1112,14 @@ model Announcement {
   reads  AnnouncementRead[]
 
   @@index([status, sendAt])
+  @@index([tenantId])
   @@map("announcements")
 }
 
 /// Read receipt: one row per person who opened the announcement.
 model AnnouncementRead {
   announcementId String   @map("announcement_id")
+  tenantId       String   @map("tenant_id") @db.VarChar(30)
   userId         String   @map("user_id")
   readAt         DateTime @default(now()) @map("read_at")
 
@@ -1023,11 +1127,13 @@ model AnnouncementRead {
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([announcementId, userId])
+  @@index([tenantId])
   @@map("announcement_reads")
 }
 
 model Notification {
   id        String    @id @default(cuid())
+  tenantId  String    @map("tenant_id") @db.VarChar(30)
   userId    String    @map("user_id")
   type      String    @db.VarChar(30)
   title     String    @db.VarChar(200)
@@ -1039,12 +1145,14 @@ model Notification {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt])
+  @@index([tenantId])
   @@map("notifications")
 }
 
 /// Automatic notification settings, e.g. "fee due 3 days before".
 model NotificationRule {
   key        String  @id @db.VarChar(40)
+  tenantId   String  @map("tenant_id") @db.VarChar(30)
   label      String  @db.VarChar(120)
   timing     String  @db.VarChar(80)
   channels   Json
@@ -1053,6 +1161,7 @@ model NotificationRule {
 
   template MessageTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
 
+  @@index([tenantId])
   @@map("notification_rules")
 }
 
@@ -1064,6 +1173,7 @@ enum TemplateChannel {
 
 model MessageTemplate {
   id        String          @id @default(cuid())
+  tenantId  String          @map("tenant_id") @db.VarChar(30)
   name      String          @db.VarChar(120)
   channel   TemplateChannel
   subject   String?         @db.VarChar(200)
@@ -1073,22 +1183,26 @@ model MessageTemplate {
 
   rules NotificationRule[]
 
+  @@index([tenantId])
   @@map("message_templates")
 }
 
 model MessageThread {
   id        String   @id @default(cuid())
+  tenantId  String   @map("tenant_id") @db.VarChar(30)
   subject   String   @db.VarChar(200)
   createdAt DateTime @default(now()) @map("created_at")
 
   participants ThreadParticipant[]
   messages     Message[]
 
+  @@index([tenantId])
   @@map("message_threads")
 }
 
 model ThreadParticipant {
   threadId   String    @map("thread_id")
+  tenantId   String    @map("tenant_id") @db.VarChar(30)
   userId     String    @map("user_id")
   lastReadAt DateTime? @map("last_read_at")
 
@@ -1096,11 +1210,13 @@ model ThreadParticipant {
   user   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([threadId, userId])
+  @@index([tenantId])
   @@map("thread_participants")
 }
 
 model Message {
   id       String   @id @default(cuid())
+  tenantId String   @map("tenant_id") @db.VarChar(30)
   threadId String   @map("thread_id")
   senderId String   @map("sender_id")
   body     String   @db.Text
@@ -1110,6 +1226,7 @@ model Message {
   sender User          @relation("MessageSender", fields: [senderId], references: [id])
 
   @@index([threadId, sentAt])
+  @@index([tenantId])
   @@map("messages")
 }
 
@@ -1128,8 +1245,9 @@ enum TicketPriority {
 
 model Ticket {
   id         String         @id @default(cuid())
+  tenantId   String         @map("tenant_id") @db.VarChar(30)
   /// Human number shown to people, e.g. "TCK-1042".
-  number     String         @unique @db.VarChar(20)
+  number     String         @db.VarChar(20)
   subject    String         @db.VarChar(200)
   category   String         @db.VarChar(40)
   priority   TicketPriority @default(NORMAL)
@@ -1143,12 +1261,15 @@ model Ticket {
   assignee User?         @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
   replies  TicketReply[]
 
+  @@unique([tenantId, number])
   @@index([status, priority])
+  @@index([tenantId])
   @@map("tickets")
 }
 
 model TicketReply {
   id       String   @id @default(cuid())
+  tenantId String   @map("tenant_id") @db.VarChar(30)
   ticketId String   @map("ticket_id")
   authorId String   @map("author_id")
   body     String   @db.Text
@@ -1157,6 +1278,7 @@ model TicketReply {
   ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   author User   @relation("TicketReplyAuthor", fields: [authorId], references: [id])
 
+  @@index([tenantId])
   @@map("ticket_replies")
 }
 
@@ -1168,6 +1290,7 @@ enum RsvpAnswer {
 
 model EventRsvp {
   eventId  String     @map("event_id")
+  tenantId String     @map("tenant_id") @db.VarChar(30)
   userId   String     @map("user_id")
   answer   RsvpAnswer
   attended Boolean?
@@ -1177,6 +1300,7 @@ model EventRsvp {
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([eventId, userId])
+  @@index([tenantId])
   @@map("event_rsvps")
 }
 
@@ -1191,6 +1315,7 @@ enum Currency {
 /// A course price in one currency, with its instalment schedule.
 model FeePlan {
   id        String   @id @default(cuid())
+  tenantId  String   @map("tenant_id") @db.VarChar(30)
   courseId  String   @map("course_id")
   name      String   @db.VarChar(120)
   currency  Currency @default(PKR)
@@ -1210,6 +1335,7 @@ model FeePlan {
   invoices Invoice[]
 
   @@index([courseId])
+  @@index([tenantId])
   @@map("fee_plans")
 }
 
@@ -1224,8 +1350,10 @@ enum InvoiceStatus {
 
 model Invoice {
   id          String        @id @default(cuid())
+  tenantId    String        @map("tenant_id") @db.VarChar(30)
+  campusId    String?       @map("campus_id") @db.VarChar(30)
   /// Human number, e.g. "INV-2026-0412".
-  number      String        @unique @db.VarChar(20)
+  number      String        @db.VarChar(20)
   studentId   String        @map("student_id")
   enrolmentId String?       @unique @map("enrolment_id")
   feePlanId   String?       @map("fee_plan_id")
@@ -1253,8 +1381,11 @@ model Invoice {
   discounts   Discount[]
   refunds     Refund[]
 
+  @@unique([tenantId, number])
   @@index([studentId])
   @@index([status])
+  @@index([tenantId])
+  @@index([campusId])
   @@map("invoices")
 }
 
@@ -1268,6 +1399,7 @@ enum InstalmentStatus {
 
 model Instalment {
   id         String           @id @default(cuid())
+  tenantId   String           @map("tenant_id") @db.VarChar(30)
   invoiceId  String           @map("invoice_id")
   seq        Int              @db.SmallInt
   label      String           @db.VarChar(80)
@@ -1283,6 +1415,7 @@ model Instalment {
 
   @@unique([invoiceId, seq])
   @@index([dueOn, status])
+  @@index([tenantId])
   @@map("instalments")
 }
 
@@ -1296,6 +1429,8 @@ enum PaymentMethod {
 
 model Payment {
   id           String        @id @default(cuid())
+  tenantId     String        @map("tenant_id") @db.VarChar(30)
+  campusId     String?       @map("campus_id") @db.VarChar(30)
   invoiceId    String        @map("invoice_id")
   amount       Decimal       @db.Decimal(12, 2)
   currency     Currency      @default(PKR)
@@ -1312,12 +1447,15 @@ model Payment {
   refunds     Refund[]
 
   @@index([paidOn])
+  @@index([tenantId])
+  @@index([campusId])
   @@map("payments")
 }
 
 /// How much of a payment went to each instalment (oldest due first).
 model PaymentAllocation {
   paymentId    String  @map("payment_id")
+  tenantId     String  @map("tenant_id") @db.VarChar(30)
   instalmentId String  @map("instalment_id")
   amount       Decimal @db.Decimal(12, 2)
 
@@ -1325,19 +1463,23 @@ model PaymentAllocation {
   instalment Instalment @relation(fields: [instalmentId], references: [id], onDelete: Cascade)
 
   @@id([paymentId, instalmentId])
+  @@index([tenantId])
   @@map("payment_allocations")
 }
 
 model Receipt {
   id        String    @id @default(cuid())
+  tenantId  String    @map("tenant_id") @db.VarChar(30)
   /// Auto number from a yearly sequence, e.g. "RCPT-2026-0815".
-  number    String    @unique @db.VarChar(20)
+  number    String    @db.VarChar(20)
   paymentId String    @unique @map("payment_id")
   issuedAt  DateTime  @default(now()) @map("issued_at")
   voidedAt  DateTime? @map("voided_at")
 
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
 
+  @@unique([tenantId, number])
+  @@index([tenantId])
   @@map("receipts")
 }
 
@@ -1357,6 +1499,7 @@ enum DiscountKind {
 
 model Discount {
   id            String         @id @default(cuid())
+  tenantId      String         @map("tenant_id") @db.VarChar(30)
   invoiceId     String         @map("invoice_id")
   kind          DiscountKind
   /// Percentage of the subtotal, or null when `amount` is a fixed value.
@@ -1375,6 +1518,7 @@ model Discount {
   decidedBy   User?   @relation("DiscountDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
 
   @@index([status])
+  @@index([tenantId])
   @@map("discounts")
 }
 
@@ -1387,7 +1531,8 @@ enum RefundStatus {
 
 model Refund {
   id            String         @id @default(cuid())
-  number        String         @unique @db.VarChar(20)
+  tenantId      String         @map("tenant_id") @db.VarChar(30)
+  number        String         @db.VarChar(20)
   invoiceId     String         @map("invoice_id")
   paymentId     String?        @map("payment_id")
   amount        Decimal        @db.Decimal(12, 2)
@@ -1405,13 +1550,17 @@ model Refund {
   requestedBy User     @relation("RefundRequestedBy", fields: [requestedById], references: [id])
   decidedBy   User?    @relation("RefundDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
 
+  @@unique([tenantId, number])
   @@index([status])
+  @@index([tenantId])
   @@map("refunds")
 }
 
 model Expense {
   id           String         @id @default(cuid())
-  number       String         @unique @db.VarChar(20)
+  tenantId     String         @map("tenant_id") @db.VarChar(30)
+  campusId     String?        @map("campus_id") @db.VarChar(30)
+  number       String         @db.VarChar(20)
   category     String         @db.VarChar(40)
   description  String         @db.VarChar(255)
   vendor       String?        @db.VarChar(120)
@@ -1426,8 +1575,11 @@ model Expense {
 
   recordedBy User @relation("ExpenseRecordedBy", fields: [recordedById], references: [id])
 
+  @@unique([tenantId, number])
   @@index([spentOn])
   @@index([category])
+  @@index([tenantId])
+  @@index([campusId])
   @@map("expenses")
 }
 
@@ -1436,6 +1588,7 @@ model Expense {
 /// Score bands, e.g. Distinction from 80. One active set per programme (or global when null).
 model GradeRule {
   id          String  @id @default(cuid())
+  tenantId    String  @map("tenant_id") @db.VarChar(30)
   programmeId String? @map("programme_id")
   grade       String  @db.VarChar(30)
   minScore    Int     @map("min_score") @db.SmallInt
@@ -1445,6 +1598,7 @@ model GradeRule {
   programme Programme? @relation(fields: [programmeId], references: [id], onDelete: Cascade)
 
   @@unique([programmeId, grade])
+  @@index([tenantId])
   @@map("grade_rules")
 }
 
@@ -1465,6 +1619,8 @@ enum ExamStatus {
 
 model Exam {
   id          String     @id @default(cuid())
+  tenantId    String     @map("tenant_id") @db.VarChar(30)
+  campusId    String?    @map("campus_id") @db.VarChar(30)
   batchId     String     @map("batch_id")
   unit        String     @db.VarChar(160)
   title       String     @db.VarChar(160)
@@ -1489,22 +1645,27 @@ model Exam {
 
   @@index([date])
   @@index([batchId])
+  @@index([tenantId])
+  @@index([campusId])
   @@map("exams")
 }
 
 model ExamInvigilator {
-  examId String @map("exam_id")
-  userId String @map("user_id")
+  examId   String @map("exam_id")
+  tenantId String @map("tenant_id") @db.VarChar(30)
+  userId   String @map("user_id")
 
   exam Exam @relation(fields: [examId], references: [id], onDelete: Cascade)
   user User @relation("ExamInvigilator", fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([examId, userId])
+  @@index([tenantId])
   @@map("exam_invigilators")
 }
 
 model ExamMark {
   examId      String   @map("exam_id")
+  tenantId    String   @map("tenant_id") @db.VarChar(30)
   studentId   String   @map("student_id")
   /// Null when absent.
   marks       Decimal? @db.Decimal(6, 2)
@@ -1518,6 +1679,7 @@ model ExamMark {
   enteredBy User?   @relation("ExamMarkEnteredBy", fields: [enteredById], references: [id], onDelete: SetNull)
 
   @@id([examId, studentId])
+  @@index([tenantId])
   @@map("exam_marks")
 }
 
@@ -1532,6 +1694,7 @@ enum ResultStatus {
 /// One unit's result sheet for a batch: coursework + exam, approved then published.
 model ResultSheet {
   id            String       @id @default(cuid())
+  tenantId      String       @map("tenant_id") @db.VarChar(30)
   batchId       String       @map("batch_id")
   unit          String       @db.VarChar(160)
   status        ResultStatus @default(DRAFT)
@@ -1547,11 +1710,13 @@ model ResultSheet {
   results     Result[]
 
   @@unique([batchId, unit])
+  @@index([tenantId])
   @@map("result_sheets")
 }
 
 model Result {
   id         String   @id @default(cuid())
+  tenantId   String   @map("tenant_id") @db.VarChar(30)
   sheetId    String   @map("sheet_id")
   studentId  String   @map("student_id")
   coursework Decimal  @db.Decimal(5, 2)
@@ -1565,6 +1730,7 @@ model Result {
 
   @@unique([sheetId, studentId])
   @@index([studentId])
+  @@index([tenantId])
   @@map("results")
 }
 
@@ -1579,6 +1745,7 @@ enum ExternalExamStatus {
 /// IELTS, Cambridge, Goethe, PMI and other exams sat outside the institute.
 model ExternalExam {
   id            String             @id @default(cuid())
+  tenantId      String             @map("tenant_id") @db.VarChar(30)
   studentId     String?            @map("student_id")
   /// For walk-in candidates who are not enrolled students.
   candidateName String?            @map("candidate_name") @db.VarChar(120)
@@ -1596,11 +1763,13 @@ model ExternalExam {
   student Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
 
   @@index([body, status])
+  @@index([tenantId])
   @@map("external_exams")
 }
 
 model CertificateTemplate {
   id             String   @id @default(cuid())
+  tenantId       String   @map("tenant_id") @db.VarChar(30)
   name           String   @db.VarChar(120)
   heading        String   @db.VarChar(160)
   /// Text with {{variables}} such as {{student_name}}, {{course}}, {{grade}}.
@@ -1618,6 +1787,7 @@ model CertificateTemplate {
 
   certificates Certificate[]
 
+  @@index([tenantId])
   @@map("certificate_templates")
 }
 
@@ -1629,8 +1799,9 @@ enum CertificateStatus {
 
 model Certificate {
   id           String            @id @default(cuid())
+  tenantId     String            @map("tenant_id") @db.VarChar(30)
   /// Printed number used in the QR verify link, e.g. "BOIQ-2026-00041".
-  number       String            @unique @db.VarChar(24)
+  number       String            @db.VarChar(24)
   templateId   String            @map("template_id")
   studentId    String            @map("student_id")
   batchId      String?           @map("batch_id")
@@ -1652,8 +1823,10 @@ model Certificate {
   replaces   Certificate?        @relation("CertificateReissue", fields: [replacesId], references: [id], onDelete: SetNull)
   replacedBy Certificate?        @relation("CertificateReissue")
 
+  @@unique([tenantId, number])
   @@index([studentId])
   @@index([status])
+  @@index([tenantId])
   @@map("certificates")
 }
 
@@ -1671,6 +1844,8 @@ enum StaffAttendanceStatus {
 /// One row per person per working day; trainers' taught hours come from class sessions.
 model StaffAttendance {
   id         String                @id @default(cuid())
+  tenantId   String                @map("tenant_id") @db.VarChar(30)
+  campusId   String?               @map("campus_id") @db.VarChar(30)
   userId     String                @map("user_id")
   date       DateTime              @db.Date
   checkIn    String?               @map("check_in") @db.VarChar(5)
@@ -1686,6 +1861,8 @@ model StaffAttendance {
 
   @@unique([userId, date])
   @@index([date])
+  @@index([tenantId])
+  @@index([campusId])
   @@map("staff_attendance")
 }
 
@@ -1705,6 +1882,7 @@ enum LeaveStatus {
 
 model LeaveRequest {
   id           String      @id @default(cuid())
+  tenantId     String      @map("tenant_id") @db.VarChar(30)
   userId       String      @map("user_id")
   type         LeaveType
   fromDate     DateTime    @map("from_date") @db.Date
@@ -1725,6 +1903,7 @@ model LeaveRequest {
 
   @@index([status])
   @@index([userId, fromDate])
+  @@index([tenantId])
   @@map("leave_requests")
 }
 
@@ -1741,6 +1920,7 @@ enum PayBasis {
 
 model Contract {
   id          String       @id @default(cuid())
+  tenantId    String       @map("tenant_id") @db.VarChar(30)
   userId      String       @map("user_id")
   kind        ContractKind
   designation String       @db.VarChar(80)
@@ -1761,6 +1941,7 @@ model Contract {
 
   @@index([userId])
   @@index([endDate])
+  @@index([tenantId])
   @@map("contracts")
 }
 
@@ -1773,8 +1954,9 @@ enum PayrollStatus {
 /// One monthly payroll run.
 model PayrollRun {
   id           String        @id @default(cuid())
+  tenantId     String        @map("tenant_id") @db.VarChar(30)
   /// First day of the month, e.g. 2026-10-01.
-  month        DateTime      @unique @db.Date
+  month        DateTime      @db.Date
   status       PayrollStatus @default(DRAFT)
   approvedById String?       @map("approved_by_id")
   approvedAt   DateTime?     @map("approved_at")
@@ -1784,13 +1966,16 @@ model PayrollRun {
   approvedBy User?     @relation("PayrollApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
   payslips   Payslip[]
 
+  @@unique([tenantId, month])
+  @@index([tenantId])
   @@map("payroll_runs")
 }
 
 model Payslip {
   id          String   @id @default(cuid())
+  tenantId    String   @map("tenant_id") @db.VarChar(30)
   /// Printed number, e.g. "PS-2026-10-014".
-  number      String   @unique @db.VarChar(20)
+  number      String   @db.VarChar(20)
   runId       String   @map("run_id")
   userId      String   @map("user_id")
   payBasis    PayBasis @map("pay_basis")
@@ -1809,5 +1994,140 @@ model Payslip {
   user User       @relation("PayslipUser", fields: [userId], references: [id])
 
   @@unique([runId, userId])
+  @@unique([tenantId, number])
+  @@index([tenantId])
   @@map("payslips")
+}
+
+// ---------- Platform (SaaS): institutes, campuses, plans ----------
+
+enum InstituteType {
+  ACADEMY
+  SCHOOL
+  COLLEGE
+  COACHING
+  CORPORATE
+}
+
+enum TenantStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+}
+
+/// One customer institute. Every institute table carries its id as tenant_id.
+model Tenant {
+  id        String        @id @db.VarChar(30)
+  slug      String        @unique @db.VarChar(40)
+  type      InstituteType
+  status    TenantStatus  @default(TRIAL)
+  planId    String        @map("plan_id") @db.VarChar(20)
+  /// Name, wordmark, logo, accent.
+  branding  Json
+  /// Currency, time zone, locale, ID prefix, portal URL, contacts, bank.
+  settings  Json
+  /// Students, staff, storage, AI credits.
+  limits    Json
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+
+  plan          Plan           @relation(fields: [planId], references: [id])
+  campuses      Campus[]
+  modules       TenantModule[]
+  subscriptions Subscription[]
+
+  @@map("tenants")
+}
+
+model Campus {
+  id       String  @id @db.VarChar(30)
+  tenantId String  @map("tenant_id") @db.VarChar(30)
+  name     String  @db.VarChar(80)
+  code     String  @db.VarChar(10)
+  city     String  @db.VarChar(60)
+  currency String? @db.VarChar(3)
+  timeZone String? @map("time_zone") @db.VarChar(40)
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  users  UserCampus[]
+
+  @@unique([tenantId, code])
+  @@map("campuses")
+}
+
+/// Campuses a staff member works in (institute-wide roles see all).
+model UserCampus {
+  userId   String @map("user_id")
+  campusId String @map("campus_id") @db.VarChar(30)
+
+  campus Campus @relation(fields: [campusId], references: [id], onDelete: Cascade)
+
+  @@id([userId, campusId])
+  @@map("user_campuses")
+}
+
+model Plan {
+  id              String  @id @db.VarChar(20)
+  name            String  @db.VarChar(40)
+  pricePerStudent Decimal @map("price_per_student") @db.Decimal(10, 2)
+  minimum         Decimal @db.Decimal(12, 2)
+  active          Boolean @default(true)
+
+  modules PlanModule[]
+  tenants Tenant[]
+
+  @@map("plans")
+}
+
+model PlanModule {
+  planId   String @map("plan_id") @db.VarChar(20)
+  moduleId String @map("module_id") @db.VarChar(30)
+
+  plan Plan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@id([planId, moduleId])
+  @@map("plan_modules")
+}
+
+enum ModuleSource {
+  PLAN
+  ADDON
+  MANUAL
+}
+
+/// Modules switched on for an institute (from its plan, an add-on, or by hand).
+model TenantModule {
+  tenantId String       @map("tenant_id") @db.VarChar(30)
+  moduleId String       @map("module_id") @db.VarChar(30)
+  enabled  Boolean      @default(true)
+  source   ModuleSource @default(PLAN)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, moduleId])
+  @@map("tenant_modules")
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+}
+
+model Subscription {
+  id          String             @id @default(cuid())
+  tenantId    String             @map("tenant_id") @db.VarChar(30)
+  planId      String             @map("plan_id") @db.VarChar(20)
+  status      SubscriptionStatus @default(TRIALING)
+  seats       Int
+  periodStart DateTime           @map("period_start") @db.Date
+  periodEnd   DateTime           @map("period_end") @db.Date
+  createdAt   DateTime           @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("subscriptions")
 }
