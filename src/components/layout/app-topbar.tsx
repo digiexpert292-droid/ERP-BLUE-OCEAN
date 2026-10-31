@@ -21,9 +21,10 @@ import { ThemeToggle } from "@/components/layout/theme-toggle"
 import { TimeZoneSelect } from "@/components/layout/time-zone-select"
 import { UserMenu } from "@/components/layout/user-menu"
 import { findNavTrail, portalMeta, type Portal } from "@/lib/navigation"
+import { portalPath } from "@/lib/tenancy"
 
 export function AppTopbar({ portal }: { portal: Portal }) {
-  const pathname = usePathname()
+  const pathname = portalPath(usePathname())
   const trail = findNavTrail(portal, pathname)
   const meta = portalMeta[portal]
 

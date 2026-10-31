@@ -5,6 +5,7 @@ import {
   DEFAULT_TENANT,
   resolveTenantSlug,
   tenantRewrite,
+  portalPath,
   toClientTenant,
 } from "@/lib/tenancy"
 
@@ -87,5 +88,21 @@ describe("verifyUrl", () => {
     expect(verifyUrl("https://campus.studyblueocean.com", "BOIQ-1")).toBe(
       "https://campus.studyblueocean.com/verify/BOIQ-1",
     )
+  })
+})
+
+describe("portalPath", () => {
+  it("drops the institute segment added by the rewrite", () => {
+    expect(portalPath("/blue-ocean/admin/finance/invoices")).toBe(
+      "/admin/finance/invoices",
+    )
+  })
+
+  it("leaves a visible portal path alone", () => {
+    expect(portalPath("/admin/students")).toBe("/admin/students")
+  })
+
+  it("leaves non-portal paths alone", () => {
+    expect(portalPath("/login")).toBe("/login")
   })
 })

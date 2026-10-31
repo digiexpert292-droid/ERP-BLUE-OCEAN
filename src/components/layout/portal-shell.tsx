@@ -3,7 +3,8 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { AppSidebar } from "@/components/layout/app-sidebar"
 import { AppTopbar } from "@/components/layout/app-topbar"
 import { IdleLogout } from "@/components/layout/idle-logout"
-import type { Portal } from "@/lib/navigation"
+import { ModuleGate } from "@/components/layout/module-gate"
+import { portalMeta, type Portal } from "@/lib/navigation"
 
 // Sidebar and topbar read the URL, so the shell sits in one Suspense boundary.
 // Menu pages know the URL at build time; the fallback only shows for unknown
@@ -24,7 +25,9 @@ export function PortalShell({
         <SidebarInset className="min-w-0 bg-muted/40 dark:bg-background">
           <AppTopbar portal={portal} />
           <div className="mx-auto w-full max-w-[1400px] flex-1 p-4 sm:p-6">
-            {children}
+            <ModuleGate homeHref={portalMeta[portal].home}>
+              {children}
+            </ModuleGate>
           </div>
         </SidebarInset>
         <IdleLogout />

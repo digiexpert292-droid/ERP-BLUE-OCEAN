@@ -114,3 +114,13 @@ export function toClientTenant(t: Tenant): ClientTenant {
     terms: termsFor(t.type),
   }
 }
+
+const portalSegments = new Set(["admin", "trainer", "student", "parent"])
+
+/** Visible portal path: drops the institute segment the rewrite adds on the server. */
+export function portalPath(pathname: string): string {
+  const [, first, second] = pathname.split("/")
+  return first && !portalSegments.has(first) && portalSegments.has(second ?? "")
+    ? pathname.slice(first.length + 1)
+    : pathname
+}

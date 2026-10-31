@@ -32,11 +32,19 @@ import {
   type NavItem,
   type Portal,
 } from "@/lib/navigation"
-import { TenantLogo, TenantText } from "@/components/layout/tenant-provider"
+import { filterNav } from "@/lib/nav-filter"
+import { portalPath } from "@/lib/tenancy"
+import {
+  TenantLogo,
+  TenantText,
+  useTenant,
+} from "@/components/layout/tenant-provider"
 
 export function AppSidebar({ portal }: { portal: Portal }) {
-  const pathname = usePathname()
+  const pathname = portalPath(usePathname())
   const activeHref = findActiveHref(portal, pathname)
+  const { modules } = useTenant()
+  const groups = filterNav(navigation[portal], new Set(modules))
   const meta = portalMeta[portal]
   // The mobile drawer stays open after navigation unless closed explicitly.
   const { setOpenMobile } = useSidebar()
@@ -70,7 +78,7 @@ export function AppSidebar({ portal }: { portal: Portal }) {
       </SidebarHeader>
 
       <SidebarContent className="py-2">
-        {navigation[portal].map((group) => (
+        {groups.map((group) => (
           <SidebarGroup key={group.label}>
             <SidebarGroupLabel className="text-[11px] tracking-wider text-sidebar-foreground/50 uppercase">
               {group.label}
