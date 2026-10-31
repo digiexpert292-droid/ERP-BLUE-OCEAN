@@ -1,6 +1,7 @@
 import type { PlanId } from "@/lib/modules"
 import { platformUsers } from "@/lib/mock/users"
 import { tenants } from "@/lib/mock/tenants"
+import type { Tenant } from "@/lib/tenancy"
 import { monthlyBill } from "@/lib/platform-rules"
 import type { PlatformRole } from "@/lib/rbac"
 
@@ -88,6 +89,11 @@ export const tenantStats: TenantStats[] = usage.map((u) => {
 
 export function statsFor(slug: string): TenantStats | undefined {
   return tenantStats.find((s) => s.slug === slug)
+}
+
+/** The console addresses institutes by slug only (sub-domain aliases are for portals). */
+export function platformTenantBySlug(slug: string): Tenant | undefined {
+  return tenants.find((t) => t.slug === slug)
 }
 
 export type PlatformInvoice = {

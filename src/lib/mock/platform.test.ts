@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   platformInvoices,
+  platformTenantBySlug,
   revenueByMonth,
   statsFor,
   tenantStats,
@@ -33,5 +34,10 @@ describe("platform sample data", () => {
   it("ends the revenue trend at this month's recurring revenue", () => {
     const total = tenantStats.reduce((sum, s) => sum + s.mrr, 0)
     expect(revenueByMonth.at(-1)!.mrr).toBe(total)
+  })
+
+  it("finds institutes by slug only, not by sub-domain alias", () => {
+    expect(platformTenantBySlug("greenvalley")).toBeUndefined()
+    expect(platformTenantBySlug("green-valley")?.slug).toBe("green-valley")
   })
 })

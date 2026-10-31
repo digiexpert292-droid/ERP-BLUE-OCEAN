@@ -1,4 +1,5 @@
 import { moduleDefs, plans, type ModuleId, type PlanId } from "@/lib/modules"
+import type { InstituteType, TenantStatus } from "@/lib/tenancy"
 
 // Rules for the product owner's console: what an institute pays, how modules switch
 // on and off together, and how close it is to its limits. Data-free.
@@ -61,4 +62,29 @@ export function trialDaysLeft(trialEnds: string, today: string): number {
     0,
     Math.round((Date.parse(trialEnds) - Date.parse(today)) / 86_400_000),
   )
+}
+
+export const tenantStatusLabel: Record<TenantStatus, string> = {
+  trial: "Trial",
+  active: "Active",
+  past_due: "Past due",
+  suspended: "Suspended",
+}
+
+export const tenantStatusTone: Record<
+  TenantStatus,
+  "success" | "warning" | "danger" | "neutral"
+> = {
+  trial: "warning",
+  active: "success",
+  past_due: "danger",
+  suspended: "neutral",
+}
+
+export const instituteTypeLabel: Record<InstituteType, string> = {
+  academy: "Academy",
+  school: "School",
+  college: "College",
+  coaching: "Coaching centre",
+  corporate: "Corporate training",
 }

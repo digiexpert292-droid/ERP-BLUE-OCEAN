@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   monthlyBill,
+  tenantStatusLabel,
   toggleModule,
   trialDaysLeft,
   usagePercent,
@@ -68,5 +69,12 @@ describe("trialDaysLeft", () => {
 
   it("never goes below zero", () => {
     expect(trialDaysLeft("2026-10-01", "2026-10-28")).toBe(0)
+  })
+})
+
+describe("tenantStatusLabel", () => {
+  it("names every status for people", () => {
+    expect(tenantStatusLabel.past_due).toBe("Past due")
+    expect(tenantStatusLabel.trial).toBe("Trial")
   })
 })
