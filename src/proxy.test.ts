@@ -1,6 +1,14 @@
-import { getMiddlewareMatchers } from "next/dist/build/analysis/get-page-static-info"
+import * as staticInfo from "next/dist/build/analysis/get-page-static-info"
 import { describe, expect, it } from "vitest"
 import { config } from "@/proxy"
+
+// Internal Next.js helper; it exists at runtime but is not in the published types.
+const { getMiddlewareMatchers } = staticInfo as unknown as {
+  getMiddlewareMatchers: (
+    matcher: string[],
+    nextConfig: object,
+  ) => { regexp: string }[]
+}
 
 // Compiles the matcher the same way Next.js does, so a bad pattern (one that
 // silently matches nothing) fails here instead of turning every page into a 404.
