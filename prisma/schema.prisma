@@ -52,6 +52,8 @@ model User {
   roleId           String     @map("role_id")
   twoFactorEnabled Boolean    @default(false) @map("two_factor_enabled")
   twoFactorSecret  String?    @map("two_factor_secret") @db.VarChar(255)
+  /// Preferred language (en, ur, ar); null = the institute's default.
+  locale           String?    @db.VarChar(5)
   lastLoginAt      DateTime?  @map("last_login_at")
   createdAt        DateTime   @default(now()) @map("created_at")
   updatedAt        DateTime   @updatedAt @map("updated_at")
@@ -2130,4 +2132,123 @@ model Subscription {
 
   @@index([tenantId])
   @@map("subscriptions")
+}
+
+// ---- P2: setup & settings (tenant_id is a plain column, no relation) ----
+
+enum CustomFieldType {
+  TEXT
+  NUMBER
+  DATE
+  SELECT
+  CHECKBOX
+}
+
+/// Extra fields an institute adds to students, staff or courses.
+model CustomField {
+  id            String          @id @default(cuid())
+  tenantId      String          @map("tenant_id") @db.VarChar(30)
+  entity        String          @db.VarChar(20)
+  label         String          @db.VarChar(80)
+  key           String          @db.VarChar(80)
+  type          CustomFieldType
+  options       Json?
+  required      Boolean         @default(false)
+  showOnProfile Boolean         @default(true) @map("show_on_profile")
+  sortOrder     Int             @default(0) @map("sort_order")
+
+  values CustomFieldValue[]
+
+  @@unique([tenantId, entity, key])
+  @@map("custom_fields")
+}
+
+model CustomFieldValue {
+  id       String @id @default(cuid())
+  tenantId String @map("tenant_id") @db.VarChar(30)
+  fieldId  String @map("field_id")
+  recordId String @map("record_id") @db.VarChar(40)
+  value    String @db.Text
+
+  field CustomField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+
+  @@unique([fieldId, recordId])
+  @@index([tenantId, recordId])
+  @@map("custom_field_values")
+}
+
+/// A role an institute made from a built-in one.
+model CustomRole {
+  id          String @id @default(cuid())
+  tenantId    String @map("tenant_id") @db.VarChar(30)
+  key         String @db.VarChar(60)
+  label       String @db.VarChar(80)
+  baseRole    String @map("base_role") @db.VarChar(30)
+  /// Access level per permission area.
+  permissions Json
+
+  @@unique([tenantId, key])
+  @@map("custom_roles")
+}
+
+/// An institute's own word for a product term (Teacher, Section…).
+model TermOverride {
+  tenantId String @map("tenant_id") @db.VarChar(30)
+  termKey  String @map("term_key") @db.VarChar(30)
+  value    String @db.VarChar(60)
+
+  @@id([tenantId, termKey])
+  @@map("term_overrides")
+}
+
+/// Levels of the academic structure, top first (Session → Class → Section…).
+model AcademicLevel {
+  id        String @id @default(cuid())
+  tenantId  String @map("tenant_id") @db.VarChar(30)
+  sortOrder Int    @map("sort_order")
+  key       String @db.VarChar(40)
+  label     String @db.VarChar(60)
+
+  @@unique([tenantId, key])
+  @@map("academic_levels")
+}
+
+enum IntegrationStatus {
+  CONNECTED
+  NOT_CONNECTED
+  NEEDS_ATTENTION
+}
+
+model TenantIntegration {
+  id          String            @id @default(cuid())
+  tenantId    String            @map("tenant_id") @db.VarChar(30)
+  provider    String            @db.VarChar(40)
+  status      IntegrationStatus @default(NOT_CONNECTED)
+  /// Provider settings; secrets are stored encrypted by the backend.
+  settings    Json?
+  connectedAt DateTime?         @map("connected_at")
+
+  @@unique([tenantId, provider])
+  @@map("tenant_integrations")
+}
+
+/// Numbering pattern per kind of document, e.g. {PREFIX}{YY}-{SEQ}.
+model IdFormat {
+  tenantId String @map("tenant_id") @db.VarChar(30)
+  kind     String @db.VarChar(20)
+  pattern  String @db.VarChar(60)
+  padding  Int    @default(4)
+  nextSeq  Int    @default(1) @map("next_seq")
+
+  @@id([tenantId, kind])
+  @@map("id_formats")
+}
+
+model SetupProgress {
+  tenantId String   @map("tenant_id") @db.VarChar(30)
+  step     String   @db.VarChar(20)
+  doneAt   DateTime @default(now()) @map("done_at")
+
+  @@id([tenantId, step])
+  @@map("setup_progress")
 }
