@@ -42,7 +42,7 @@ import { SectionTitle } from "@/components/shared/info-list"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { formatDate } from "@/lib/time"
 
-function SaveBar({
+export function SaveBar({
   label = "Save changes",
   onSave,
 }: {
@@ -66,7 +66,7 @@ function SaveBar({
   )
 }
 
-function TextField({
+export function TextField({
   id,
   label,
   value,

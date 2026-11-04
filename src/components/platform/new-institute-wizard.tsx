@@ -40,6 +40,7 @@ import {
   toggleModule,
 } from "@/lib/platform-rules"
 import type { InstituteType, TenantBranding } from "@/lib/tenancy"
+import { brandAccents } from "@/lib/settings-rules"
 import { formatMoney } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -53,14 +54,6 @@ const STEPS = [
 ]
 
 const ROOT = "campus.studyblueocean.com"
-
-const accents: { id: TenantBranding["accent"]; swatch: string }[] = [
-  { id: "navy", swatch: "bg-navy-700" },
-  { id: "ocean", swatch: "bg-ocean-500" },
-  { id: "teal", swatch: "bg-teal-500" },
-  { id: "emerald", swatch: "bg-emerald-500" },
-  { id: "violet", swatch: "bg-violet-500" },
-]
 
 const types = Object.entries(instituteTypeLabel).map(([value, label]) => ({
   value,
@@ -267,7 +260,7 @@ export function NewInstituteWizard({ taken }: { taken: string[] }) {
               <Field>
                 <FieldLabel>Accent colour</FieldLabel>
                 <div className="flex flex-wrap gap-2">
-                  {accents.map((a) => (
+                  {brandAccents.map((a) => (
                     <button
                       key={a.id}
                       type="button"
