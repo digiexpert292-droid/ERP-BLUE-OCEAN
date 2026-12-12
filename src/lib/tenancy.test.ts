@@ -5,6 +5,7 @@ import {
   rootHostFor,
   DEFAULT_TENANT,
   resolveTenantSlug,
+  rootDomainsFor,
   tenantRewrite,
   portalPath,
   toClientTenant,
@@ -31,6 +32,34 @@ describe("resolveTenantSlug", () => {
 
   it("falls back to the default institute when there is no host", () => {
     expect(resolveTenantSlug(null)).toBe(DEFAULT_TENANT)
+  })
+})
+
+describe("rootDomainsFor", () => {
+  it("adds the live address host to the product domains", () => {
+    expect(rootDomainsFor("https://erp-blue-ocean.vercel.app")).toEqual([
+      "localhost",
+      "campus.studyblueocean.com",
+      "erp-blue-ocean.vercel.app",
+    ])
+  })
+
+  it("does not repeat a product domain", () => {
+    expect(rootDomainsFor("https://campus.studyblueocean.com")).toEqual([
+      "localhost",
+      "campus.studyblueocean.com",
+    ])
+  })
+
+  it("keeps the product domains when the address is missing or invalid", () => {
+    expect(rootDomainsFor(undefined)).toEqual([
+      "localhost",
+      "campus.studyblueocean.com",
+    ])
+    expect(rootDomainsFor("not a url")).toEqual([
+      "localhost",
+      "campus.studyblueocean.com",
+    ])
   })
 })
 

@@ -68,7 +68,24 @@ export type Tenant = {
 
 export const DEFAULT_TENANT = "blue-ocean"
 
-export const ROOT_DOMAINS = PRODUCT.rootDomains
+/**
+ * The product domains plus the host of the live address (BETTER_AUTH_URL), so
+ * a deploy such as `erp-blue-ocean.vercel.app` serves the default institute
+ * before the real domain is set up.
+ */
+export function rootDomainsFor(authUrl: string | undefined): string[] {
+  const roots = [...PRODUCT.rootDomains]
+  if (!authUrl) return roots
+  try {
+    const host = new URL(authUrl).hostname.toLowerCase()
+    if (!roots.includes(host)) roots.push(host)
+  } catch {
+    // Not a valid URL: the product domains only.
+  }
+  return roots
+}
+
+export const ROOT_DOMAINS = rootDomainsFor(process.env.BETTER_AUTH_URL)
 
 /** Path prefix that no institute owns, so the institute layout answers 404. */
 export const UNKNOWN_TENANT = "unknown-institute"
