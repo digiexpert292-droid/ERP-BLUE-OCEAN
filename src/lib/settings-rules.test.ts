@@ -6,6 +6,7 @@ import {
   fieldKey,
   formatId,
   idFormatError,
+  roleNameError,
   structureTemplate,
   withTermOverrides,
   type CustomField,
@@ -130,5 +131,21 @@ describe("customRoleFrom", () => {
     const role = customRoleFrom("accounts", "Fee Clerk", matrix)
     expect(role.key).toBe("custom_fee_clerk")
     expect(role.permissions.fees).toBe(matrix.accounts.fees)
+  })
+})
+
+describe("roleNameError", () => {
+  it("refuses a name already used, ignoring case and spaces", () => {
+    expect(roleNameError("fee  clerk", ["Fee Clerk"])).toBe(
+      "A role called fee  clerk already exists",
+    )
+  })
+
+  it("refuses names under 3 characters", () => {
+    expect(roleNameError("HR", [])).toBe("Give the role a name")
+  })
+
+  it("accepts a new name", () => {
+    expect(roleNameError("Librarian", ["Fee Clerk"])).toBeNull()
   })
 })

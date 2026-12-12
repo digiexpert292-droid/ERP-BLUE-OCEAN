@@ -1,0 +1,220 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  .site{--navy:#0b2a5b;--blue:#2563eb;--sky:#4fa3e0;--ink:#0f172a;--muted:#5b6b82;--line:#e6ebf3;--soft:#f5f8fd;
+    font-family:Inter,system-ui,sans-serif;color:var(--ink);background:#fff;border-radius:14px;overflow:hidden;
+    box-shadow:0 10px 40px rgba(15,23,42,.12);font-size:14px;line-height:1.6;text-align:left}
+  .site h1,.site h2,.site h3,.site .brand{font-family:"Plus Jakarta Sans",Inter,sans-serif;letter-spacing:-.02em;margin:0}
+  .site p{margin:0}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 32px}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--blue)}
+  .eyebrow:before{content:"";width:18px;height:2px;background:currentColor;border-radius:2px}
+  .h2{font-size:32px;font-weight:800;line-height:1.15;margin:10px 0 12px}
+  .lead{color:var(--muted);font-size:15px;max-width:560px}
+  .btn{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-radius:10px;font-weight:600;font-size:14px;text-decoration:none}
+  section.s{padding:72px 0}
+  /* nav */
+  .nav{position:sticky;top:0;z-index:5;background:rgba(255,255,255,.85);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .nav .wrap{display:flex;align-items:center;height:68px;gap:12px}
+  .logo{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:#fff;font-weight:800;background:linear-gradient(135deg,var(--blue),var(--navy))}
+  .brand{font-weight:800;font-size:16px;line-height:1.1}.brand small{display:block;font:500 11px Inter;color:var(--muted);letter-spacing:0}
+  .links{margin-left:auto;display:flex;align-items:center;gap:28px;font-size:14px;color:#334155;font-weight:500}
+  /* hero */
+  .hero{position:relative;background:radial-gradient(900px 400px at 85% -10%,rgba(79,163,224,.35),transparent 60%),linear-gradient(160deg,#0b2a5b 0%,#123d86 55%,#1d4ed8 100%);color:#fff;overflow:hidden}
+  .hero:after{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.08) 1px,transparent 1px);background-size:22px 22px;pointer-events:none}
+  .hero .wrap{position:relative;z-index:1;display:grid;grid-template-columns:1.1fr 1fr;gap:48px;align-items:center;padding-top:72px;padding-bottom:110px}
+  .pill{display:inline-flex;gap:8px;align-items:center;padding:6px 12px;border-radius:99px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);font-size:12.5px;font-weight:500}
+  .dot{width:8px;height:8px;border-radius:50%;background:#4ade80;box-shadow:0 0 0 4px rgba(74,222,128,.25)}
+  .hero h1{font-size:48px;font-weight:800;line-height:1.05;margin:18px 0 16px}
+  .hero h1 span{background:linear-gradient(90deg,#9cd2ff,#ffffff);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .hero p.sub{color:rgba(255,255,255,.8);font-size:16px;max-width:460px}
+  .photo{position:relative;border-radius:20px;aspect-ratio:4/3.4;background:#1e4fa3 url("https://images.unsplash.com/photo-1580582932707-520aed937b7b?w=1200&q=70") center/cover;box-shadow:0 30px 60px rgba(0,0,0,.35);border:6px solid rgba(255,255,255,.12)}
+  .float{position:absolute;background:#fff;color:var(--ink);border-radius:14px;padding:12px 16px;box-shadow:0 14px 30px rgba(15,23,42,.25);display:flex;gap:10px;align-items:center;font-size:12.5px}
+  .float b{font:800 18px "Plus Jakarta Sans";display:block;line-height:1}
+  .ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-size:17px}
+  /* stats strip */
+  .stats{position:relative;z-index:2;margin-top:-56px}
+  .stats .box{display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-radius:18px;box-shadow:0 18px 40px rgba(15,23,42,.10);border:1px solid var(--line)}
+  .stat{padding:24px;text-align:center;border-right:1px solid var(--line)}.stat:last-child{border:0}
+  .stat b{display:block;font:800 30px "Plus Jakarta Sans";color:var(--navy);letter-spacing:-.02em}
+  .stat span{color:var(--muted);font-size:13px}
+  /* about */
+  .about{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center}
+  .ticks{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:22px}
+  .tick{display:flex;gap:10px;align-items:flex-start;font-size:13.5px;font-weight:500}
+  .tick i{flex:none;width:22px;height:22px;border-radius:50%;background:#e8f0ff;color:var(--blue);display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:800}
+  .mosaic{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .mosaic div{border-radius:16px;background:#dbe7fb center/cover}
+  /* classes */
+  .soft{background:var(--soft)}
+  .center{text-align:center}.center .lead{margin:0 auto}
+  .classes{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:36px}
+  .cls{background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px;transition:.2s}
+  .cls:hover{transform:translateY(-3px);box-shadow:0 14px 30px rgba(15,23,42,.08)}
+  .cls h3{font-size:17px;font-weight:700;margin:14px 0 4px}
+  .cls p{color:var(--muted);font-size:13px;min-height:40px}
+  .badge{display:inline-flex;align-items:center;gap:6px;margin-top:14px;font-size:12px;font-weight:600;padding:4px 10px;border-radius:99px}
+  .open{background:#e8f8ee;color:#15803d}.closed{background:#f1f5f9;color:#64748b}
+  /* results band */
+  .band{border-radius:20px;padding:32px 36px;display:flex;align-items:center;gap:32px;color:#fff;background:linear-gradient(120deg,#0b2a5b,#1d4ed8)}
+  .band .big{font:800 56px "Plus Jakarta Sans";line-height:1}
+  .band .chips{margin-left:auto;display:flex;gap:10px}
+  .chip{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:10px 14px;text-align:center;font-size:12px}
+  .chip b{display:block;font:700 18px "Plus Jakarta Sans"}
+  /* why */
+  .why{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:36px}
+  .why .card{padding:24px;border-radius:16px;border:1px solid var(--line);background:#fff}
+  .why h3{font-size:16px;font-weight:700;margin:14px 0 6px}.why p{color:var(--muted);font-size:13.5px}
+  /* testimonials */
+  .quotes{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:36px}
+  .q{background:#fff;border-radius:16px;padding:24px;border:1px solid var(--line);position:relative}
+  .q:before{content:"\201C";position:absolute;top:6px;right:18px;font:800 64px Georgia;color:#e3ecfb;line-height:1}
+  .stars{color:#f59e0b;letter-spacing:2px;font-size:13px}
+  .q p{margin:10px 0 18px;font-size:14px;color:#1e293b}
+  .who{display:flex;gap:10px;align-items:center;font-size:13px}.who b{display:block}
+  .av{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-size:13px}
+  /* faq */
+  .faq{display:grid;grid-template-columns:.8fr 1.2fr;gap:56px}
+  .fq{border-bottom:1px solid var(--line);padding:18px 0}
+  .fq summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;font-weight:600;font-size:15px}
+  .fq summary::-webkit-details-marker{display:none}
+  .fq summary:after{content:"+";width:26px;height:26px;border-radius:50%;background:var(--soft);display:grid;place-items:center;color:var(--blue);font-weight:700}
+  .fq[open] summary:after{content:"–"}
+  .fq p{color:var(--muted);font-size:14px;margin-top:10px}
+  /* contact */
+  .contact{display:grid;grid-template-columns:1fr 1.2fr;gap:0;border-radius:20px;overflow:hidden;border:1px solid var(--line);background:#fff}
+  .contact .info{padding:36px}
+  .row{display:flex;gap:14px;align-items:flex-start;padding:14px 0;border-bottom:1px dashed var(--line);font-size:14px}
+  .row:last-child{border:0}.row small{display:block;color:var(--muted);font-size:12px}
+  .mapbox{min-height:340px;background:#e9eef6 url("https://images.unsplash.com/photo-1524661135-423995f22d0b?w=1000&q=60") center/cover;position:relative}
+  .pin{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%);background:#fff;border-radius:12px;padding:10px 14px;font-size:12.5px;font-weight:600;box-shadow:0 10px 24px rgba(15,23,42,.2)}
+  /* footer */
+  footer{background:#071a3a;color:#9fb0c9;font-size:13px}
+  footer .top{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:32px;padding:52px 0 32px}
+  footer h4{color:#fff;font:700 14px "Plus Jakarta Sans";margin:0 0 12px}
+  footer li{list-style:none;margin:6px 0}footer ul{padding:0;margin:0}
+  footer .bottom{border-top:1px solid rgba(255,255,255,.08);padding:18px 0;display:flex;justify-content:space-between;font-size:12px}
+  .soc{display:flex;gap:8px;margin-top:14px}.soc span{width:34px;height:34px;border-radius:9px;background:rgba(255,255,255,.08);display:grid;place-items:center;color:#fff;font-size:12px;font-weight:700}
+</style>
+
+<h2>Option B, behtar version</h2>
+<p class="subtitle">Naya font (Plus Jakarta Sans), asli tasveerein, zyada jagah aur saaf sections. Neeche scroll kar ke poora page dekhein. Misaal: Green Valley School.</p>
+
+<div class="site">
+  <div class="nav"><div class="wrap">
+    <div class="logo">GV</div>
+    <div class="brand"><div>Green Valley School System</div><div style="font:500 11px Inter;color:var(--muted);letter-spacing:0">Lahore · Since 1998</div></div>
+    <div class="links"><span>About</span><span>Classes</span><span>Results</span><span>FAQ</span><span>Contact</span>
+      <a class="btn" style="height:38px;background:var(--navy);color:#fff">Login →</a></div>
+  </div></div>
+
+  <div class="hero"><div class="wrap">
+    <div>
+      <span class="pill"><span class="dot"></span> Admissions open for 2026–27</span>
+      <h1>Building bright futures, <span>one class at a time.</span></h1>
+      <p class="sub">Playgroup to Matric with caring teachers, safe campuses and strong board results. Affiliated with BISE Lahore.</p>
+      <div style="display:flex;gap:12px;margin-top:28px">
+        <a class="btn" style="background:#fff;color:var(--navy)">📞 042-111-222-333</a>
+        <a class="btn" style="background:#22c55e;color:#fff">💬 WhatsApp us</a>
+      </div>
+    </div>
+    <div style="position:relative">
+      <div class="photo"></div>
+      <div class="float" style="left:-28px;bottom:36px"><div class="ic" style="background:#fff4db">🏆</div><div><b>98%</b>Matric pass 2025</div></div>
+      <div class="float" style="right:-18px;top:28px"><div class="ic" style="background:#e8f0ff">🎓</div><div><b>25 yrs</b>of trusted education</div></div>
+    </div>
+  </div></div>
+
+  <div class="wrap stats"><div class="box">
+    <div class="stat"><b>1,200+</b><span>Students</span></div>
+    <div class="stat"><b>85</b><span>Qualified teachers</span></div>
+    <div class="stat"><b>3</b><span>Campuses in Lahore</span></div>
+    <div class="stat"><b>25</b><span>Years of service</span></div>
+  </div></div>
+
+  <section class="s"><div class="wrap about">
+    <div>
+      <span class="eyebrow">About us</span>
+      <h2 class="h2">A school where every child is seen and supported</h2>
+      <p class="lead">For 25 years Green Valley has helped children grow in confidence and character. Small classes, trained teachers and close contact with parents keep every student on track.</p>
+      <div class="ticks">
+        <div class="tick"><i>✓</i>Small class sizes</div><div class="tick"><i>✓</i>Trained, caring teachers</div>
+        <div class="tick"><i>✓</i>Science and computer labs</div><div class="tick"><i>✓</i>Safe, CCTV-monitored campus</div>
+      </div>
+    </div>
+    <div class="mosaic" style="height:340px;grid-template-rows:1fr 1fr">
+      <div style="grid-row:span 2;background-image:url('https://images.unsplash.com/photo-1503676260728-1c00da094a0b?w=800&q=60')"></div>
+      <div style="background-image:url('https://images.unsplash.com/photo-1509062522246-3755977927d7?w=600&q=60')"></div>
+      <div style="background-image:url('https://images.unsplash.com/photo-1427504494785-3a9ca7044f45?w=600&q=60')"></div>
+    </div>
+  </div></section>
+
+  <section class="s soft"><div class="wrap">
+    <div class="center"><span class="eyebrow">Our classes</span><h2 class="h2">Admissions open for 2026–27</h2>
+      <p class="lead">Visit the campus or call us to book an admission test.</p></div>
+    <div class="classes">
+      <div class="cls"><div class="ic" style="background:#fff1f2">🧸</div><h3>Playgroup – KG</h3><p>Play-based early years learning.</p><span class="badge open">● Admission open</span></div>
+      <div class="cls"><div class="ic" style="background:#ecfdf5">📘</div><h3>Class 1 – 5</h3><p>Strong basics in English, Urdu and Maths.</p><span class="badge open">● Admission open</span></div>
+      <div class="cls"><div class="ic" style="background:#eff6ff">🔬</div><h3>Class 6 – 8</h3><p>Science, computers and life skills.</p><span class="badge open">● Admission open</span></div>
+      <div class="cls"><div class="ic" style="background:#fef9c3">🎓</div><h3>Matric (9 – 10)</h3><p>Science and Computer groups, BISE Lahore.</p><span class="badge closed">● Admission closed</span></div>
+    </div>
+  </div></section>
+
+  <section class="s"><div class="wrap">
+    <div class="band">
+      <div><div style="opacity:.8;font-size:13px">Matric results 2025</div><div class="big">98%</div><div style="opacity:.8;font-size:13px">students passed</div></div>
+      <div style="max-width:300px;opacity:.9">Our students topped the campus with 12 A+ grades and 3 board position holders.</div>
+      <div class="chips"><div class="chip"><b>12</b>A+ grades</div><div class="chip"><b>3</b>Position holders</div><div class="chip"><b>1,042</b>Top marks</div></div>
+    </div>
+    <div class="center" style="margin-top:72px"><span class="eyebrow">Why choose us</span><h2 class="h2">What makes Green Valley different</h2></div>
+    <div class="why">
+      <div class="card"><div class="ic" style="background:#e8f0ff">👩‍🏫</div><h3>Experienced teachers</h3><p>Every teacher is trained and reviewed each year.</p></div>
+      <div class="card"><div class="ic" style="background:#ecfdf5">📱</div><h3>Parents stay informed</h3><p>Attendance, results and fees on the parent app.</p></div>
+      <div class="card"><div class="ic" style="background:#fff4db">🚌</div><h3>Safe transport</h3><p>Tracked school vans across Lahore.</p></div>
+    </div>
+  </div></section>
+
+  <section class="s soft"><div class="wrap">
+    <div class="center"><span class="eyebrow">Parents & students</span><h2 class="h2">What our families say</h2></div>
+    <div class="quotes">
+      <div class="q"><div class="stars">★★★★★</div><p>My son's grades and confidence improved within a year. The teachers really care.</p><div class="who"><div class="av" style="background:#2563eb">SR</div><div><b>Sadia Rafiq</b>Parent, Class 4</div></div></div>
+      <div class="q"><div class="stars">★★★★★</div><p>The parent app keeps me updated on attendance and results every week.</p><div class="who"><div class="av" style="background:#16a34a">IA</div><div><b>Imran Ahmed</b>Parent, Class 7</div></div></div>
+      <div class="q"><div class="stars">★★★★★</div><p>Extra classes before board exams helped me get an A+ in Matric.</p><div class="who"><div class="av" style="background:#d97706">AR</div><div><b>Ali Raza</b>Student, Matric 2025</div></div></div>
+    </div>
+  </div></section>
+
+  <section class="s"><div class="wrap faq">
+    <div><span class="eyebrow">FAQ</span><h2 class="h2">Questions parents often ask</h2><p class="lead">Can't find your answer? Call or WhatsApp us.</p></div>
+    <div>
+      <details class="fq" open><summary>What are the school timings?</summary><p>Monday to Saturday, 8:00 am to 2:00 pm. Friday ends at 12:30 pm.</p></details>
+      <details class="fq"><summary>How does the admission process work?</summary><p>Visit the campus, take a short admission test, then complete the documents.</p></details>
+      <details class="fq"><summary>Is transport available?</summary><p>Yes, school vans cover most areas of Lahore.</p></details>
+      <details class="fq"><summary>Which board are you affiliated with?</summary><p>BISE Lahore for Matric.</p></details>
+    </div>
+  </div></section>
+
+  <section class="s soft" style="padding-top:0;background:linear-gradient(#fff 0,#fff 30%,var(--soft) 30%)"><div class="wrap">
+    <div class="contact">
+      <div class="info">
+        <span class="eyebrow">Contact</span><h2 class="h2" style="font-size:26px">Visit or call us</h2>
+        <div class="row"><div class="ic" style="background:#e8f0ff">📍</div><div><b>Main Boulevard, Gulberg, Lahore</b><small>Main campus · 2 more campuses</small></div></div>
+        <div class="row"><div class="ic" style="background:#e8f0ff">📞</div><div><b>042-111-222-333</b><small>Office phone</small></div></div>
+        <div class="row"><div class="ic" style="background:#e8f8ee">💬</div><div><b>0300-1234567</b><small>WhatsApp</small></div></div>
+        <div class="row"><div class="ic" style="background:#fff4db">🕘</div><div><b>Mon – Sat, 8 am – 2 pm</b><small>Office hours</small></div></div>
+      </div>
+      <div class="mapbox"><div class="pin">📍 Green Valley School, Gulberg</div></div>
+    </div>
+  </div></section>
+
+  <footer><div class="wrap">
+    <div class="top">
+      <div><div style="display:flex;gap:10px;align-items:center"><div class="logo">GV</div><b style="color:#fff;font:800 16px 'Plus Jakarta Sans'">Green Valley School System</b></div>
+        <p style="margin-top:12px;max-width:280px">Quality education from Playgroup to Matric since 1998.</p>
+        <div class="soc"><span>f</span><span>in</span><span>ig</span><span>▶</span></div></div>
+      <div><h4>School</h4><ul><li>About</li><li>Classes</li><li>Results</li></ul></div>
+      <div><h4>Help</h4><ul><li>FAQ</li><li>Contact</li><li>Login</li></ul></div>
+      <div><h4>Reach us</h4><ul><li>042-111-222-333</li><li>info@greenvalley.edu.pk</li><li>Gulberg, Lahore</li></ul></div>
+    </div>
+    <div class="bottom"><span>© 2026 Green Valley School System</span><span>Powered by Blue Ocean</span></div>
+  </div></footer>
+</div>

@@ -1,28 +1,9 @@
 "use client"
 
-import {
-  DonutChart,
-  GroupedBarChart,
-  TrendAreaChart,
-} from "@/components/charts"
+import { DonutChart, GroupedBarChart } from "@/components/charts"
 import { formatCompact } from "@/lib/format"
 
 // Chart props include formatter functions, so they are set here on the client side.
-
-export function MrrTrendChart({
-  data,
-}: {
-  data: { label: string; mrr: number }[]
-}) {
-  return (
-    <TrendAreaChart
-      data={data}
-      xKey="label"
-      yFormatter={formatCompact}
-      series={[{ key: "mrr", label: "MRR (PKR)" }]}
-    />
-  )
-}
 
 export function PlanMixChart({
   data,

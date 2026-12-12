@@ -1,7 +1,6 @@
 "use client"
 
-import { useState } from "react"
-import Link from "next/link"
+import { useState, useTransition } from "react"
 import {
   BookOpen,
   Briefcase,
@@ -24,18 +23,17 @@ import { PageHeader } from "@/components/shared/page-header"
 import {
   AccessBadge,
   AccessLevelSelect,
-  TrainerSwitchList,
 } from "@/components/access/access-level"
-import { users } from "@/lib/mock/users"
 import {
-  defaultMatrix,
-  defaultTrainerSwitches,
   modules,
   portalForRole,
   roles,
   type AccessLevel,
+  type ModuleKey,
   type RoleKey,
 } from "@/lib/rbac"
+import { saveRoleMatrix } from "@/server/modules/access/actions"
+import type { RolesView } from "@/server/modules/access/roles"
 
 const roleIcons: Record<RoleKey, LucideIcon> = {
   super_admin: Crown,
@@ -49,34 +47,43 @@ const roleIcons: Record<RoleKey, LucideIcon> = {
   parent: HeartHandshake,
 }
 
-export function RolesManager() {
-  const [matrix, setMatrix] = useState(defaultMatrix)
-  const [switches, setSwitches] = useState(defaultTrainerSwitches)
-  const [dirty, setDirty] = useState(false)
+/** Roles and their default access per module, saved to the database. */
+export function RolesManager({
+  initial,
+  canEdit,
+}: {
+  initial: RolesView
+  canEdit: boolean
+}) {
+  const [saved, setSaved] = useState(initial.matrix)
+  const [matrix, setMatrix] = useState(initial.matrix)
+  const [saving, startSaving] = useTransition()
+  const changes = roles.flatMap((r) =>
+    modules
+      .filter((m) => matrix[r.key][m.key] !== saved[r.key][m.key])
+      .map((m) => ({
+        role: r.key,
+        module: m.key,
+        level: matrix[r.key][m.key],
+      })),
+  )
 
-  function setCell(
-    role: RoleKey,
-    module: (typeof modules)[number]["key"],
-    level: AccessLevel,
-  ) {
+  function setCell(role: RoleKey, module: ModuleKey, level: AccessLevel) {
     setMatrix((m) => ({ ...m, [role]: { ...m[role], [module]: level } }))
-    setDirty(true)
   }
 
-  function reset() {
-    setMatrix(defaultMatrix())
-    setSwitches(defaultTrainerSwitches())
-    setDirty(false)
-    toast.info("Restored the default permissions from the system plan.")
-  }
-
-  function save() {
-    setDirty(false)
-    toast.success("Permissions saved", {
-      description:
-        "Changes apply on each user's next request. (Demo — not stored yet.)",
+  const save = () =>
+    startSaving(async () => {
+      const result = await saveRoleMatrix({ changes })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      setSaved(matrix)
+      toast.success("Permissions saved", {
+        description: "They apply on each person's next page load.",
+      })
     })
-  }
 
   return (
     <>
@@ -84,14 +91,20 @@ export function RolesManager() {
         title="Roles & permissions"
         description="Each role gives a ready-made set of permissions. Adjust single people under User access."
         actions={
-          <>
-            <Button variant="outline" onClick={reset}>
-              <RotateCcw /> Reset to defaults
-            </Button>
-            <Button onClick={save} disabled={!dirty}>
-              <Save /> Save changes
-            </Button>
-          </>
+          canEdit && (
+            <>
+              <Button
+                variant="outline"
+                onClick={() => setMatrix(saved)}
+                disabled={!changes.length || saving}
+              >
+                <RotateCcw /> Undo changes
+              </Button>
+              <Button onClick={save} disabled={!changes.length || saving}>
+                <Save /> {saving ? "Saving…" : "Save changes"}
+              </Button>
+            </>
+          )
         }
       />
 
@@ -99,14 +112,13 @@ export function RolesManager() {
         <TabsList className="mb-4">
           <TabsTrigger value="roles">Roles</TabsTrigger>
           <TabsTrigger value="matrix">Permission matrix</TabsTrigger>
-          <TabsTrigger value="trainer">Trainer defaults</TabsTrigger>
         </TabsList>
 
         <TabsContent value="roles">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {roles.map((role) => {
               const Icon = roleIcons[role.key]
-              const count = users.filter((u) => u.role === role.key).length
+              const count = initial.counts[role.key]
               const fullCount = modules.filter(
                 (m) => matrix[role.key][m.key] === "full",
               ).length
@@ -189,7 +201,7 @@ export function RolesManager() {
                         <td key={r.key} className="px-2 py-2">
                           <AccessLevelSelect
                             label={`${r.label} – ${m.label}`}
-                            locked={r.key === "super_admin"}
+                            locked={!canEdit || r.key === "super_admin"}
                             value={matrix[r.key][m.key]}
                             onChange={(v) =>
                               v !== "default" && setCell(r.key, m.key, v)
@@ -203,37 +215,6 @@ export function RolesManager() {
               </table>
             </div>
           </Card>
-        </TabsContent>
-
-        <TabsContent value="trainer">
-          <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-            <TrainerSwitchList
-              values={switches}
-              onChange={(key, value) => {
-                setSwitches((s) => ({ ...s, [key]: value }))
-                setDirty(true)
-              }}
-            />
-            <Card className="h-fit gap-2 p-5 text-sm">
-              <h3 className="font-semibold">How trainer access works</h3>
-              <p className="text-muted-foreground">
-                These are the switches a new trainer starts with. Change one
-                trainer under{" "}
-                <Link
-                  href="/admin/roles/users"
-                  className="font-medium text-ocean-500 underline dark:text-wave-400"
-                >
-                  User access
-                </Link>
-                .
-              </p>
-              <p className="text-muted-foreground">
-                Every switch only applies to the batches assigned to that
-                trainer. A trainer never sees another trainer&apos;s batches
-                unless added as a co-trainer.
-              </p>
-            </Card>
-          </div>
         </TabsContent>
       </Tabs>
     </>

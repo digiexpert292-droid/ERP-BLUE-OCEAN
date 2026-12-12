@@ -27,22 +27,14 @@ import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { StatusBadge } from "@/components/shared/status-badge"
-import { batches, courseById, intakeById, roomById } from "@/lib/mock/academics"
-import { feeSummaryFor } from "@/lib/mock/finance"
-import { studentsInBatch, trainerById } from "@/lib/mock/people"
-import { slotsForBatch } from "@/lib/mock/schedule"
-import { cn } from "@/lib/utils"
+import { getContext } from "@/server/context/context"
+import { getBatch } from "@/server/modules/academics/batches"
+import { canDo } from "@/server/guards/guards"
+import { batchRates } from "@/server/modules/schedule/attendance-stats"
+import { trainerChoices } from "@/server/modules/trainers/trainers"
+import { AssignTrainerButton } from "@/components/academics/batch-forms"
 
-export function generateStaticParams() {
-  return batches.map((b) => ({ id: b.id }))
-}
-
-export async function generateMetadata({
-  params,
-}: PageProps<"/[tenant]/admin/batches/[id]">): Promise<Metadata> {
-  const { id } = await params
-  return { title: batches.find((b) => b.id === id)?.code ?? "Batch" }
-}
+export const metadata: Metadata = { title: "Batch" }
 
 async function BatchPageContent({
   params,
@@ -50,20 +42,18 @@ async function BatchPageContent({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const b = batches.find((x) => x.id === id)
+  const ctx = await getContext()
+  const [b, trainerOptions] = await Promise.all([
+    getBatch(ctx, id),
+    trainerChoices(ctx),
+  ])
   if (!b) notFound()
+  const attendance = (await canDo(ctx, "attendance", "view"))
+    ? (await batchRates(ctx, [b.id])).get(b.id)
+    : undefined
+  const avg = attendance?.rate ?? null
 
-  const course = courseById(b.courseId)
-  const room = roomById(b.roomId)
-  const roster = studentsInBatch(b.id)
-  const attending = roster.filter((s) => s.attendance > 0)
-  const avg = attending.length
-    ? Math.round(
-        attending.reduce((n, s) => n + s.attendance, 0) / attending.length,
-      )
-    : 0
-  const slots = slotsForBatch(b.id)
-
+  const { room, roster, slots, trainers } = b
   return (
     <>
       <ProfileHeader
@@ -71,7 +61,7 @@ async function BatchPageContent({
         backLabel="Intakes & batches"
         icon={Users}
         title={b.code}
-        subtitle={course.name}
+        subtitle={b.course.name}
         badges={
           <StatusBadge
             status={b.status}
@@ -81,12 +71,14 @@ async function BatchPageContent({
         meta={[
           {
             icon: CalendarRange,
-            label: `${intakeById(b.intakeId).name} · ${b.start} – ${b.end}`,
+            label: `${b.intake} · ${b.start} – ${b.end}`,
           },
-          {
-            icon: room.type === "Online" ? Monitor : DoorOpen,
-            label: `${room.name} (${room.type.toLowerCase()})`,
-          },
+          room
+            ? {
+                icon: room.type === "Online" ? Monitor : DoorOpen,
+                label: `${room.name} (${room.type.toLowerCase()})`,
+              }
+            : { icon: DoorOpen, label: "No room yet" },
           { icon: Users, label: b.mode },
         ]}
         actions={
@@ -108,9 +100,14 @@ async function BatchPageContent({
         />
         <StatCard
           label="Average attendance"
-          value={avg ? `${avg}%` : "—"}
+          value={avg === null ? "—" : `${avg}%`}
           icon={CalendarCheck}
-          tone={avg && avg < 75 ? "danger" : "success"}
+          tone={avg !== null && avg < 75 ? "danger" : "success"}
+          hint={
+            attendance
+              ? `${attendance.sessions} classes marked`
+              : "Shown once attendance is recorded"
+          }
         />
         <StatCard
           label="Classes per week"
@@ -120,10 +117,10 @@ async function BatchPageContent({
         />
         <StatCard
           label="Trainers"
-          value={String(b.trainerIds.length)}
+          value={String(trainers.length)}
           icon={Users}
           tone="navy"
-          hint={b.trainerIds.length > 1 ? "co-trained" : undefined}
+          hint={trainers.length > 1 ? "co-trained" : undefined}
         />
       </div>
 
@@ -147,8 +144,6 @@ async function BatchPageContent({
                 <TableRow>
                   <TableHead>Student</TableHead>
                   <TableHead>Phone</TableHead>
-                  <TableHead>Attendance</TableHead>
-                  <TableHead>Fees</TableHead>
                   <TableHead>Status</TableHead>
                 </TableRow>
               </TableHeader>
@@ -159,25 +154,12 @@ async function BatchPageContent({
                       <TableCell>
                         <PersonCell
                           name={s.name}
-                          sub={s.id}
+                          sub={s.studentNo}
                           href={`/admin/students/${s.id}`}
                         />
                       </TableCell>
                       <TableCell className="text-muted-foreground">
                         {s.phone}
-                      </TableCell>
-                      <TableCell
-                        className={cn(
-                          "tabular-nums",
-                          s.attendance &&
-                            s.attendance < 75 &&
-                            "font-medium text-destructive",
-                        )}
-                      >
-                        {s.attendance ? `${s.attendance}%` : "—"}
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge status={feeSummaryFor(s).status} />
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={s.status} />
@@ -187,7 +169,7 @@ async function BatchPageContent({
                 ) : (
                   <TableRow>
                     <TableCell
-                      colSpan={5}
+                      colSpan={3}
                       className="h-24 text-center text-muted-foreground"
                     >
                       No students enrolled yet.
@@ -201,32 +183,35 @@ async function BatchPageContent({
 
         <TabsContent value="trainers">
           <div className="grid gap-4 sm:grid-cols-2">
-            {b.trainerIds.map((tid, i) => {
-              const t = trainerById(tid)!
-              return (
-                <Card key={tid} className="gap-3 p-5">
-                  <PersonCell
-                    name={t.name}
-                    sub={t.subjects.join(", ")}
-                    href={`/admin/trainers/${t.id}`}
-                  />
-                  <StatusBadge
-                    status={i === 0 ? "Main trainer" : "Co-trainer"}
-                    tone={i === 0 ? "info" : "neutral"}
-                    className="w-fit"
-                  />
-                </Card>
-              )
-            })}
+            {trainers.map((t) => (
+              <Card key={t.id} className="gap-3 p-5">
+                <PersonCell
+                  name={t.name}
+                  sub={t.subjects}
+                  href={`/admin/trainers/${t.id}`}
+                />
+                <StatusBadge
+                  status={t.isMain ? "Main trainer" : "Co-trainer"}
+                  tone={t.isMain ? "info" : "neutral"}
+                  className="w-fit"
+                />
+              </Card>
+            ))}
             <Card className="grid place-items-center gap-2 border-dashed p-5 text-center">
               <p className="text-sm text-muted-foreground">
-                {b.trainerIds.length
+                {trainers.length
                   ? "Add a co-trainer to share this batch."
                   : "This batch has no trainer yet."}
               </p>
-              <Button variant="outline" size="sm">
-                <UserPlus /> Assign trainer
-              </Button>
+              <AssignTrainerButton
+                batchId={b.id}
+                trainers={trainerOptions
+                  .filter((o) => !trainers.some((t) => t.id === o.id))
+                  .map((o) => ({
+                    value: o.id,
+                    label: `${o.name} · ${o.subjects}`,
+                  }))}
+              />
             </Card>
           </div>
         </TabsContent>
@@ -236,13 +221,13 @@ async function BatchPageContent({
             <CardContent>
               <SectionTitle
                 title="Weekly classes"
-                description="Full timetable with clash check arrives in Step 4."
+                description="Classes are scheduled in the timetable."
               />
               {slots.length ? (
                 <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {slots.map((s) => (
                     <li
-                      key={s.day + s.start}
+                      key={s.id}
                       className="flex items-center gap-3 rounded-lg border p-3"
                     >
                       <span className="grid size-10 place-items-center rounded-lg bg-wave-100 text-sm font-semibold text-navy-700 dark:bg-wave-400/15 dark:text-wave-400">
@@ -250,7 +235,7 @@ async function BatchPageContent({
                       </span>
                       <div>
                         <p className="text-sm font-medium tabular-nums">
-                          {s.start} – {s.end} PKT
+                          {s.start} – {s.end}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {s.room}

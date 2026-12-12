@@ -1,55 +1,47 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import { Banknote, CalendarDays, Receipt, Smartphone } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { PaymentsTable } from "@/components/finance/finance-tables"
-import { RecordPaymentDialog } from "@/components/finance/record-payment-dialog"
-import {
-  invoiceContext,
-  invoices,
-  paymentRows,
-  payments,
-  sumPkr,
-  nextReceiptNumber,
-} from "@/lib/mock/finance"
+import { RecordPaymentAction } from "@/components/finance/record-payment-action"
+import { toPkr } from "@/lib/finance-rules"
 import { formatMoney } from "@/lib/format"
-import { TODAY } from "@/lib/time"
+import { campusToday } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { listPayments } from "@/server/modules/fees/payments"
 
 export const metadata: Metadata = { title: "Payments" }
 
-export default function PaymentsPage() {
-  const month = payments.filter((p) => p.date.startsWith(TODAY.slice(0, 7)))
-  const today = payments.filter((p) => p.date === TODAY)
+async function Payments() {
+  const ctx = await getContext()
+  const today = campusToday()
+  const payments = await listPayments(ctx)
+  const live = payments.filter((p) => !p.voided)
+  const sum = (list: typeof live) =>
+    list.reduce((n, p) => n + toPkr(p.amount, p.currency), 0)
+  const month = live.filter((p) => p.date.startsWith(today.slice(0, 7)))
+  const todays = live.filter((p) => p.date === today)
   const digital = month.filter((p) => p.method !== "Cash")
+  const year = live.filter((p) => p.date.startsWith(today.slice(0, 4)))
   return (
     <>
-      <PageHeader
-        title="Payments"
-        description="Every fee payment with its receipt. Click a receipt to view or print it."
-        actions={
-          <RecordPaymentDialog
-            receiptNumber={nextReceiptNumber()}
-            options={invoices
-              .filter((i) => i.status !== "Cancelled")
-              .map(invoiceContext)}
-          />
-        }
-      />
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Collected this month"
-          value={formatMoney(sumPkr(month))}
+          value={formatMoney(sum(month))}
           icon={Banknote}
           tone="success"
           hint={`${month.length} payments`}
         />
         <StatCard
           label="Today"
-          value={formatMoney(sumPkr(today))}
+          value={formatMoney(sum(todays))}
           icon={CalendarDays}
           tone="ocean"
-          hint={`${today.length} payments`}
+          hint={`${todays.length} payments`}
         />
         <StatCard
           label="Digital this month"
@@ -59,16 +51,35 @@ export default function PaymentsPage() {
         />
         <StatCard
           label="Receipts issued"
-          value={String(payments.length)}
+          value={String(year.length)}
           icon={Receipt}
-          hint="this year"
+          hint={`this year · ${payments.length - live.length} voided`}
         />
       </div>
       <Card className="gap-0 py-0">
         <CardContent className="p-4">
-          <PaymentsTable data={paymentRows()} />
+          <PaymentsTable data={payments} />
         </CardContent>
       </Card>
+    </>
+  )
+}
+
+export default function PaymentsPage() {
+  return (
+    <>
+      <PageHeader
+        title="Payments"
+        description="Every fee payment with its receipt. Click a receipt to view or print it."
+        actions={
+          <Suspense fallback={null}>
+            <RecordPaymentAction />
+          </Suspense>
+        }
+      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Payments />
+      </Suspense>
     </>
   )
 }

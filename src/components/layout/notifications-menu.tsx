@@ -12,16 +12,20 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { notificationFeed } from "@/lib/mock/communication"
+import type { AppNotification } from "@/lib/comms-rules"
 import { portalMeta, type Portal } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
 
-export function NotificationsMenu({ portal }: { portal: Portal }) {
-  // Same feed as the notifications page; the newest four show in the menu.
-  const all = notificationFeed[portal]
-  const items = all.slice(0, 4)
-  const unread = all.filter((n) => n.unread).length
-
+/** The bell: the newest four notifications, read by the layout. */
+export function NotificationsMenu({
+  portal,
+  items,
+  unread,
+}: {
+  portal: Portal
+  items: AppNotification[]
+  unread: number
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -36,8 +40,8 @@ export function NotificationsMenu({ portal }: { portal: Portal }) {
       >
         <Bell />
         {unread > 0 && (
-          <span className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-destructive text-[10px] font-semibold text-white">
-            {unread}
+          <span className="absolute end-1 top-1 grid size-4 place-items-center rounded-full bg-destructive text-[10px] font-semibold text-white">
+            {unread > 9 ? "9+" : unread}
           </span>
         )}
       </DropdownMenuTrigger>
@@ -54,8 +58,21 @@ export function NotificationsMenu({ portal }: { portal: Portal }) {
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
+          {!items.length && (
+            <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+              No notifications yet.
+            </p>
+          )}
           {items.map((n) => (
-            <DropdownMenuItem key={n.id} className="items-start gap-3 py-2">
+            <DropdownMenuItem
+              key={n.id}
+              className="items-start gap-3 py-2"
+              render={
+                <Link
+                  href={n.href ?? `${portalMeta[portal].home}/notifications`}
+                />
+              }
+            >
               <span
                 className={cn(
                   "mt-1.5 size-2 shrink-0 rounded-full",

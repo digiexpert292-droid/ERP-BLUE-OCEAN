@@ -57,13 +57,6 @@ export function usageTone(percent: number): HealthTone {
   return percent < 75 ? "success" : percent < 90 ? "warning" : "danger"
 }
 
-export function trialDaysLeft(trialEnds: string, today: string): number {
-  return Math.max(
-    0,
-    Math.round((Date.parse(trialEnds) - Date.parse(today)) / 86_400_000),
-  )
-}
-
 export const tenantStatusLabel: Record<TenantStatus, string> = {
   trial: "Trial",
   active: "Active",
@@ -87,18 +80,4 @@ export const instituteTypeLabel: Record<InstituteType, string> = {
   college: "College",
   coaching: "Coaching centre",
   corporate: "Corporate training",
-}
-
-const SUBDOMAIN_MAX = 20
-
-/** Sub-domain from an institute name: a–z and 0–9 only, numbered until free. */
-export function suggestSubdomain(name: string, taken: string[]): string {
-  const base = name.toLowerCase().replace(/[^a-z0-9]/g, "") || "institute"
-  const used = new Set(taken)
-  let candidate = base.slice(0, SUBDOMAIN_MAX)
-  for (let n = 2; used.has(candidate); n++) {
-    const suffix = String(n)
-    candidate = base.slice(0, SUBDOMAIN_MAX - suffix.length) + suffix
-  }
-  return candidate
 }

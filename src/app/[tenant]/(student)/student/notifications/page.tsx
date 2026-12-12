@@ -1,9 +1,17 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { NotificationsCenter } from "@/components/communication/notifications-center"
-import { notificationFeed } from "@/lib/mock/communication"
+import { getContext } from "@/server/context/context"
+import { myNotifications } from "@/server/modules/comms/notifications"
 
 export const metadata: Metadata = { title: "Notifications" }
+
+async function Content() {
+  const mine = await myNotifications(await getContext(), { limit: 100 })
+  return <NotificationsCenter initial={mine.items} />
+}
 
 export default function NotificationsPage() {
   return (
@@ -12,7 +20,9 @@ export default function NotificationsPage() {
         title="Notifications"
         description="Classes, work, results and campus news."
       />
-      <NotificationsCenter initial={notificationFeed.student} />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Content />
+      </Suspense>
     </>
   )
 }

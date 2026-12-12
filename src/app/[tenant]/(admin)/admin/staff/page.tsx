@@ -1,25 +1,32 @@
 import type { Metadata } from "next"
-import { Briefcase, CalendarClock, Plus, UserCheck, Users } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Suspense } from "react"
+import { Briefcase, CalendarClock, UserCheck, Users } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
+import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
+import { AddStaffButton } from "@/components/people/staff-forms"
 import { StaffTable } from "@/components/people/staff-table"
-import { staff } from "@/lib/mock/people"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import { listStaff } from "@/server/modules/staff/staff"
 
 export const metadata: Metadata = { title: "Staff" }
 
-export default function StaffPage() {
+async function Staff() {
+  const ctx = await getContext()
+  const [staff, canGiveLogin] = await Promise.all([
+    listStaff(ctx),
+    canDo(ctx, "users", "full"),
+  ])
+
   return (
     <>
       <PageHeader
         title="Staff"
         description="Office, academic, accounts, front desk and HR team members."
-        actions={
-          <Button>
-            <Plus /> Add staff member
-          </Button>
-        }
+        actions={<AddStaffButton canGiveLogin={canGiveLogin} />}
       />
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Staff" value={String(staff.length)} icon={Users} />
@@ -37,17 +44,33 @@ export default function StaffPage() {
         />
         <StatCard
           label="Contracts ending soon"
-          value="1"
+          value={String(staff.filter((s) => s.endingSoon).length)}
           icon={CalendarClock}
           tone="danger"
           hint="within 30 days"
         />
       </div>
-      <Card className="gap-0 py-0">
-        <CardContent className="p-4">
-          <StaffTable data={staff} />
-        </CardContent>
-      </Card>
+      {staff.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="No staff yet"
+          description="Add your office, academic, accounts, front desk and HR team."
+        />
+      ) : (
+        <Card className="gap-0 py-0">
+          <CardContent className="p-4">
+            <StaffTable data={staff} />
+          </CardContent>
+        </Card>
+      )}
     </>
+  )
+}
+
+export default function StaffPage() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <Staff />
+    </Suspense>
   )
 }

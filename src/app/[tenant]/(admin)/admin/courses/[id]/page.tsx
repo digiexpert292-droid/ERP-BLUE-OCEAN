@@ -2,8 +2,7 @@ import type { Metadata } from "next"
 import { Suspense } from "react"
 import Link from "next/link"
 import { notFound } from "next/navigation"
-import { Award, BookOpen, Building2, Layers, Users, Wallet } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Award, BookOpen, Layers, Users, Wallet } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import {
   Table,
@@ -14,41 +13,16 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { EmptyState } from "@/components/shared/empty-state"
 import { InfoList, SectionTitle } from "@/components/shared/info-list"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { StatusBadge } from "@/components/shared/status-badge"
-import {
-  academies,
-  batches,
-  courseById,
-  courses,
-  intakeById,
-  pathwayById,
-  programmeOf,
-  totalFee,
-} from "@/lib/mock/academics"
-import { studentsInBatch } from "@/lib/mock/people"
-import { formatMoney } from "@/lib/format"
+import { getContext } from "@/server/context/context"
+import { getCourse } from "@/server/modules/academics/courses"
 
-export function generateStaticParams() {
-  return courses.map((c) => ({ id: c.id }))
-}
-
-export async function generateMetadata({
-  params,
-}: PageProps<"/[tenant]/admin/courses/[id]">): Promise<Metadata> {
-  const { id } = await params
-  return { title: courses.find((c) => c.id === id)?.name ?? "Course" }
-}
-
-const instalmentPlan = [
-  { label: "On admission", share: 0.3 },
-  { label: "Month 2", share: 0.25 },
-  { label: "Month 4", share: 0.25 },
-  { label: "Month 6 (with exam fee)", share: 0.2 },
-]
+export const metadata: Metadata = { title: "Course" }
 
 async function CoursePageContent({
   params,
@@ -56,12 +30,10 @@ async function CoursePageContent({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  if (!courses.some((c) => c.id === id)) notFound()
-  const c = courseById(id)
-  const programme = programmeOf(c.id)
-  const own = batches.filter((b) => b.courseId === c.id)
-  const enrolled = own.reduce((n, b) => n + studentsInBatch(b.id).length, 0)
-  const total = totalFee(c)
+  const c = await getCourse(await getContext(), id)
+  if (!c) notFound()
+  const programme = c.programme
+  const enrolled = c.batches.reduce((n, b) => n + b.students, 0)
 
   return (
     <>
@@ -75,22 +47,17 @@ async function CoursePageContent({
         meta={[
           {
             icon: Layers,
-            label: `Level ${programme.level} · ${programme.duration}`,
+            label: `Level ${programme.level}${programme.duration ? ` · ${programme.duration}` : ""}`,
           },
           { icon: Award, label: `${c.credits} credits` },
-          {
-            icon: Building2,
-            label: academies.find((a) => a.id === c.academyId)!.name,
-          },
         ]}
-        actions={<Button>Edit course</Button>}
       />
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
         <StatCard label="Units" value={String(c.units.length)} icon={Layers} />
         <StatCard
           label="Batches"
-          value={String(own.length)}
+          value={String(c.batches.length)}
           icon={BookOpen}
           tone="ocean"
         />
@@ -99,12 +66,6 @@ async function CoursePageContent({
           value={String(enrolled)}
           icon={Users}
           tone="success"
-        />
-        <StatCard
-          label="Total fee"
-          value={formatMoney(total)}
-          icon={Wallet}
-          tone="navy"
         />
       </div>
 
@@ -132,23 +93,14 @@ async function CoursePageContent({
                 columns={3}
                 items={[
                   { label: "Qualification", value: programme.name },
-                  { label: "Pathway", value: pathwayById(c.pathwayId).name },
-                  { label: "Awarding body", value: "Pearson (UK)" },
-                  { label: "Equivalent to", value: programme.equivalent },
-                  { label: "Duration", value: programme.duration },
-                  { label: "Progression", value: programme.progression },
+                  { label: "Pathway", value: c.pathway },
                   {
-                    label: "Assessment",
-                    value: "Assignments and projects (no rote exams)",
+                    label: "Equivalent to",
+                    value: programme.equivalent || "—",
                   },
-                  {
-                    label: "Study modes",
-                    value: "Full-time · Part-time · Blended",
-                  },
-                  {
-                    label: "Intakes",
-                    value: "Spring (Feb–Mar) and Fall (Sep–Oct)",
-                  },
+                  { label: "Duration", value: programme.duration || "—" },
+                  { label: "Progression", value: programme.progression || "—" },
+                  { label: "Credits", value: String(c.credits) },
                 ]}
               />
             </CardContent>
@@ -160,85 +112,35 @@ async function CoursePageContent({
             <CardContent>
               <SectionTitle
                 title="Units"
-                description="Lessons and materials for each unit are added in the LMS (Step 5)."
+                description="Lessons and materials for each unit are added in the LMS."
               />
-              <ol className="grid gap-2 sm:grid-cols-2">
-                {c.units.map((u, i) => (
-                  <li
-                    key={u}
-                    className="flex items-center gap-3 rounded-lg border p-3"
-                  >
-                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-wave-100 text-sm font-semibold text-navy-700 dark:bg-wave-400/15 dark:text-wave-400">
-                      {i + 1}
-                    </span>
-                    <span className="text-sm font-medium">{u}</span>
-                  </li>
-                ))}
-              </ol>
+              {c.units.length ? (
+                <ol className="grid gap-2 sm:grid-cols-2">
+                  {c.units.map((u, i) => (
+                    <li
+                      key={`${i}-${u}`}
+                      className="flex items-center gap-3 rounded-lg border p-3"
+                    >
+                      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-wave-100 text-sm font-semibold text-navy-700 dark:bg-wave-400/15 dark:text-wave-400">
+                        {i + 1}
+                      </span>
+                      <span className="text-sm font-medium">{u}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="text-sm text-muted-foreground">No units yet.</p>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
 
         <TabsContent value="fees">
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Card>
-              <CardContent>
-                <SectionTitle
-                  title="Fee components"
-                  description="Sample amounts in PKR; currencies SAR and EUR come with the finance module."
-                />
-                <dl className="grid gap-2 text-sm">
-                  {[
-                    ["Admission fee", c.fees.admission],
-                    ["Tuition fee", c.fees.tuition],
-                    ["Exam & registration fee", c.fees.exam],
-                  ].map(([l, v]) => (
-                    <div
-                      key={l as string}
-                      className="flex justify-between border-b pb-2"
-                    >
-                      <dt className="text-muted-foreground">{l}</dt>
-                      <dd className="tabular-nums">
-                        {formatMoney(v as number)}
-                      </dd>
-                    </div>
-                  ))}
-                  <div className="flex justify-between pt-1 font-semibold">
-                    <dt>Total</dt>
-                    <dd className="tabular-nums">{formatMoney(total)}</dd>
-                  </div>
-                </dl>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent>
-                <SectionTitle
-                  title="Default instalment plan"
-                  description="Created automatically on enrolment."
-                />
-                <ul className="grid gap-2 text-sm">
-                  {instalmentPlan.map((p) => (
-                    <li
-                      key={p.label}
-                      className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2"
-                    >
-                      <span>{p.label}</span>
-                      <span className="flex items-center gap-3">
-                        <span className="text-xs text-muted-foreground">
-                          {p.share * 100}%
-                        </span>
-                        <span className="font-medium tabular-nums">
-                          {formatMoney(
-                            Math.round((total * p.share) / 1000) * 1000,
-                          )}
-                        </span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
-          </div>
+          <EmptyState
+            icon={Wallet}
+            title="No fee plan yet"
+            description="Fee plans are set up in Finance › Fee plans once fees move to the database."
+          />
         </TabsContent>
 
         <TabsContent value="batches">
@@ -254,8 +156,8 @@ async function CoursePageContent({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {own.length ? (
-                  own.map((b) => (
+                {c.batches.length ? (
+                  c.batches.map((b) => (
                     <TableRow key={b.id}>
                       <TableCell>
                         <Link
@@ -265,10 +167,10 @@ async function CoursePageContent({
                           {b.code}
                         </Link>
                       </TableCell>
-                      <TableCell>{intakeById(b.intakeId).name}</TableCell>
+                      <TableCell>{b.intake}</TableCell>
                       <TableCell>{b.mode}</TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {studentsInBatch(b.id).length}/{b.capacity}
+                        {b.students}/{b.capacity}
                       </TableCell>
                       <TableCell>
                         <StatusBadge
@@ -297,8 +199,7 @@ async function CoursePageContent({
   )
 }
 
-// The record is read from the URL, so it streams in behind a skeleton and
-// client navigation to this page stays instant.
+// The record is read from the URL, so it streams in behind a skeleton.
 export default function CoursePage({
   params,
 }: PageProps<"/[tenant]/admin/courses/[id]">) {

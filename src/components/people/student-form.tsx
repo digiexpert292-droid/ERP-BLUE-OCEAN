@@ -4,7 +4,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { FileUp, Loader2, Save } from "lucide-react"
+import { Loader2, Save } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -14,38 +14,12 @@ import {
   SwitchField,
   TextareaField,
   TextField,
-  type Option,
 } from "@/components/forms/form-fields"
-import {
-  batches,
-  courseById,
-  courses,
-  intakeById,
-  totalFee,
-} from "@/lib/mock/academics"
-import { formatMoney } from "@/lib/format"
 import { studentSchema, type StudentFormValues } from "@/lib/validators/people"
+import { createStudent } from "@/server/modules/students/actions"
+import type { OpenBatch } from "@/server/modules/students/students"
 
-const documents = [
-  "CNIC / B-Form",
-  "Matric certificate",
-  "Intermediate certificate",
-  "Passport photo",
-  "Equivalence letter",
-]
-
-const countries: Option[] = [
-  "Pakistan",
-  "Saudi Arabia",
-  "Spain",
-  "Portugal",
-  "Other",
-].map((c) => ({
-  value: c,
-  label: c,
-}))
-
-export function StudentForm() {
+export function StudentForm({ batches }: { batches: OpenBatch[] }) {
   const router = useRouter()
   const form = useForm<StudentFormValues>({
     resolver: zodResolver(studentSchema),
@@ -63,35 +37,48 @@ export function StudentForm() {
       guardianRelation: "Father",
       guardianPhone: "",
       guardianEmail: "",
-      parentPortal: true,
+      parentPortal: false,
       courseId: "",
       batchId: "",
+      feePlanId: "",
       notes: "",
     },
   })
   const { control } = form
   const courseId = useWatch({ control, name: "courseId" })
-  const batchId = useWatch({ control, name: "batchId" })
 
-  const courseOptions = courses
-    .filter((c) => c.status === "Active")
-    .map((c) => ({ value: c.id, label: c.name }))
+  const courseOptions = [
+    ...new Map(batches.map((b) => [b.courseId, b.course])).entries(),
+  ].map(([value, label]) => ({ value, label }))
   const batchOptions = batches
-    .filter((b) => b.courseId === courseId && b.status !== "Completed")
-    .map((b) => ({
-      value: b.id,
-      label: `${b.code} · ${intakeById(b.intakeId).name} · ${b.mode}`,
-    }))
-  const course = courseId ? courseById(courseId) : null
-  const batch = batches.find((b) => b.id === batchId)
+    .filter((b) => b.courseId === courseId)
+    .map((b) => ({ value: b.id, label: b.label }))
+  // Every batch of a course carries the same plans.
+  const plansFor = (course: string) =>
+    batches.find((b) => b.courseId === course)?.plans ?? []
+  const planOptions = plansFor(courseId)
+
+  function chooseCourse(course: string) {
+    const plans = plansFor(course)
+    form.setValue("batchId", "")
+    form.setValue("feePlanId", plans.length === 1 ? plans[0]!.value : "")
+  }
 
   async function onSubmit(values: StudentFormValues) {
-    await new Promise((r) => setTimeout(r, 600)) // stands in for the API call
+    const result = await createStudent(values)
+    if (!result.ok) {
+      for (const [field, messages] of Object.entries(result.fieldErrors ?? {}))
+        form.setError(field as keyof StudentFormValues, {
+          message: messages[0],
+        })
+      toast.error(result.error)
+      return
+    }
     toast.success(`${values.name} added`, {
-      description:
-        "Student ID BO-2432 created, invoice raised and login details sent. (Demo)",
+      description: `Student ID ${result.data.studentNo}.`,
     })
     router.push("/admin/students")
+    router.refresh()
   }
 
   return (
@@ -167,30 +154,21 @@ export function StudentForm() {
               className="sm:col-span-2"
             />
             <TextField control={control} name="city" label="City" required />
-            <SelectField
-              control={control}
-              name="country"
-              label="Country"
-              required
-              options={countries}
-            />
           </FormSection>
 
           <FormSection
             title="Guardian"
-            description="Parent or guardian for alerts and the optional parent login."
+            description="Optional. Parent or guardian for alerts and the parent login."
           >
             <TextField
               control={control}
               name="guardianName"
               label="Guardian name"
-              required
             />
             <SelectField
               control={control}
               name="guardianRelation"
               label="Relation"
-              required
               options={["Father", "Mother", "Guardian"].map((r) => ({
                 value: r,
                 label: r,
@@ -200,7 +178,6 @@ export function StudentForm() {
               control={control}
               name="guardianPhone"
               label="Guardian phone"
-              required
             />
             <TextField
               control={control}
@@ -219,22 +196,20 @@ export function StudentForm() {
 
           <FormSection
             title="Programme & batch"
-            description="The fee invoice is created from the course fee plan."
+            description="Optional. Only batches that have not finished and have a free seat are listed. The fee invoice is made from the course's fee plan."
           >
             <SelectField
               control={control}
               name="courseId"
               label="Course"
-              required
               options={courseOptions}
-              onValueChange={() => form.setValue("batchId", "")}
+              onValueChange={chooseCourse}
               className="sm:col-span-2"
             />
             <SelectField
               control={control}
               name="batchId"
               label="Batch"
-              required
               options={batchOptions}
               disabled={!courseId}
               placeholder={
@@ -242,47 +217,22 @@ export function StudentForm() {
               }
               className="sm:col-span-2"
             />
-            {course && (
-              <div className="grid gap-1 rounded-lg bg-muted/60 p-3 text-sm sm:col-span-2">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">
-                    Admission + tuition + exam
-                  </span>
-                  <span className="font-semibold tabular-nums">
-                    {formatMoney(totalFee(course))}
-                  </span>
-                </div>
-                {batch && (
-                  <p className="text-xs text-muted-foreground">
-                    Starts {batch.start} · {batch.mode} · capacity{" "}
-                    {batch.capacity}
-                  </p>
-                )}
-              </div>
+            {planOptions.length > 0 && (
+              <SelectField
+                control={control}
+                name="feePlanId"
+                label="Fee plan"
+                options={planOptions}
+                placeholder="Select a fee plan"
+                className="sm:col-span-2"
+              />
             )}
           </FormSection>
 
           <FormSection
-            title="Documents"
-            description="Upload now or later; missing items show on the student profile."
+            title="Notes"
+            description="Documents are added from the student profile."
           >
-            {documents.map((d) => (
-              <label
-                key={d}
-                className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed p-3 text-sm hover:border-ring hover:bg-accent/50"
-              >
-                <FileUp className="size-4 text-muted-foreground" />
-                <span className="flex-1">{d}</span>
-                <input
-                  type="file"
-                  className="sr-only"
-                  accept=".pdf,.jpg,.jpeg,.png"
-                />
-                <span className="text-xs text-ocean-500 dark:text-wave-400">
-                  Browse
-                </span>
-              </label>
-            ))}
             <TextareaField
               control={control}
               name="notes"

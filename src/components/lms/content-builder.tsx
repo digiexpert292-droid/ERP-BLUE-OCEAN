@@ -1,6 +1,7 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useRef, useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import {
   ArrowDown,
   ArrowUp,
@@ -9,6 +10,7 @@ import {
   FileUp,
   Pencil,
   Plus,
+  Settings2,
   Trash2,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -27,7 +29,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -39,21 +41,52 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import {
+  LessonSettingsSheet,
+  ruleSummary,
+} from "@/components/lms/lesson-settings-sheet"
 import { LessonTypeIcon } from "@/components/lms/lesson-type-icon"
-import type { Lesson, LessonType, Resource } from "@/lib/mock/lms"
+import {
+  LessonQuestionsInbox,
+  type InboxQuestion,
+} from "@/components/lms/lesson-questions-inbox"
+import {
+  lessonTypes,
+  materialKinds,
+  type CourseMaterial,
+  type Lesson,
+  type LessonType,
+  type MaterialKind,
+} from "@/lib/lms-rules"
 import { formatDate } from "@/lib/time"
+import { countOf } from "@/lib/format"
+import {
+  deleteLesson,
+  deleteMaterial,
+  moveLesson,
+  saveLesson,
+  saveLessonRule,
+  setLessonPublished,
+  uploadLessonFile,
+  uploadMaterial,
+} from "@/server/modules/lms/actions"
 
 type CourseOption = { id: string; name: string; units: string[] }
 
 type ContentBuilderProps = {
   courses: CourseOption[]
   lessons: Lesson[]
-  resources: Resource[]
-  /** Trainer switch "Add lessons and upload materials"; off shows read-only content. */
-  canEdit?: boolean
+  materials: CourseMaterial[]
+  /** Students' questions on the lessons, with the course each belongs to. */
+  questions: (InboxQuestion & { courseId: string })[]
+  /** Admins, and trainers with "Add lessons and upload materials" on. */
+  canEdit: boolean
 }
 
-const lessonTypes: LessonType[] = ["Video", "Reading", "File", "Link"]
+/** Lesson types that point at a web address. */
+const urlTypes: LessonType[] = ["Video", "Link", "Audio", "Embed"]
+/** SCORM / H5P packages come later; every other type can be added now. */
+const addableTypes = lessonTypes.filter((t) => t !== "Package")
 
 type Draft = {
   id?: string
@@ -63,79 +96,119 @@ type Draft = {
   length: string
   url: string
   body: string
+  fileKey: string
+  file: File | null
 }
+
+const fileUrl = (key: string) => `/api/files/${key}`
+/** The readable part of a stored key: "<id>-<name>" → name. */
+const fileName = (key: string) =>
+  key
+    .split("/")
+    .pop()!
+    .replace(/^[a-z0-9]+-/i, "")
 
 export function ContentBuilder({
   courses,
-  lessons: initial,
-  resources: initialResources,
-  canEdit = true,
+  lessons,
+  materials,
+  questions,
+  canEdit,
 }: ContentBuilderProps) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
   const [courseId, setCourseId] = useState(courses[0]!.id)
-  const [lessons, setLessons] = useState(initial)
-  const [resources, setResources] = useState(initialResources)
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [settingsFor, setSettingsFor] = useState<Lesson | null>(null)
+  const [kind, setKind] = useState<MaterialKind>("Slides")
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const course = courses.find((c) => c.id === courseId)!
-  const courseLessons = lessons.filter((l) => l.courseId === courseId)
-  const courseResources = resources.filter((r) => r.courseId === courseId)
+  const course = courses.find((c) => c.id === courseId) ?? courses[0]!
+  const courseLessons = lessons.filter((l) => l.courseId === course.id)
+  const courseMaterials = materials.filter((m) => m.courseId === course.id)
+  const courseQuestions = questions.filter((q) => q.courseId === course.id)
+  const unanswered = courseQuestions.filter((q) => !q.answer).length
   const items = courses.map((c) => ({ value: c.id, label: c.name }))
   const published = courseLessons.filter((l) => l.published).length
 
-  function move(lesson: Lesson, dir: -1 | 1) {
-    setLessons((all) => {
-      const inModule = all.filter(
-        (l) => l.courseId === courseId && l.module === lesson.module,
+  /** Runs a save, shows its result and reloads the page data. */
+  function run<T>(
+    action: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>,
+    success: string | ((data: T) => string),
+    after?: () => void,
+  ) {
+    startTransition(async () => {
+      const result = await action()
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(
+        typeof success === "string" ? success : success(result.data),
       )
-      const i = inModule.findIndex((l) => l.id === lesson.id)
-      const other = inModule[i + dir]
-      if (!other) return all
-      const a = all.indexOf(lesson)
-      const b = all.indexOf(other)
-      const next = [...all]
-      ;[next[a], next[b]] = [next[b]!, next[a]!]
-      return next
+      after?.()
+      router.refresh()
     })
   }
 
   function save() {
     if (!draft || draft.title.trim().length < 3) return
-    if (draft.id) {
-      setLessons((all) =>
-        all.map((l) =>
-          l.id === draft.id ? { ...l, ...draft, title: draft.title.trim() } : l,
-        ),
-      )
-      toast.success("Lesson updated")
-    } else {
-      setLessons((all) => [
-        ...all,
-        {
-          id: `${courseId}-new-${all.length}`,
-          courseId,
-          module: draft.module,
-          title: draft.title.trim(),
-          type: draft.type,
-          length: draft.length || "—",
-          url: draft.url || undefined,
-          body: draft.body || undefined,
-          published: false,
-          completion: 0,
-        },
-      ])
-      toast.success("Lesson added as a draft", {
-        description: "Publish it when it is ready for students.",
+    const current = draft
+    startTransition(async () => {
+      let fileKey = current.fileKey
+      if (current.type === "File" && current.file) {
+        const form = new FormData()
+        form.set("courseId", course.id)
+        form.set("file", current.file)
+        const uploaded = await uploadLessonFile(form)
+        if (!uploaded.ok) {
+          toast.error(uploaded.error)
+          return
+        }
+        fileKey = uploaded.data.key
+      }
+      const result = await saveLesson({
+        id: current.id,
+        courseId: course.id,
+        module: current.module,
+        title: current.title,
+        type: current.type,
+        duration: current.length === "—" ? "" : current.length,
+        url: current.url,
+        body: current.body,
+        fileKey,
       })
-    }
-    setDraft(null)
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(
+        result.data.created ? "Lesson added as a draft" : "Lesson updated",
+        result.data.created
+          ? { description: "Publish it when it is ready for students." }
+          : undefined,
+      )
+      setDraft(null)
+      router.refresh()
+    })
+  }
+
+  function upload(file: File) {
+    const form = new FormData()
+    form.set("courseId", course.id)
+    form.set("kind", kind)
+    form.set("file", file)
+    run(
+      () => uploadMaterial(form),
+      (d) => `${d.title} uploaded`,
+    )
   }
 
   return (
     <div className="grid gap-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <Select
-          value={courseId}
+          value={course.id}
           items={items}
           onValueChange={(v) => v && setCourseId(v)}
         >
@@ -151,7 +224,8 @@ export function ContentBuilder({
           </SelectContent>
         </Select>
         <p className="text-sm text-muted-foreground">
-          {course.units.length} modules · {courseLessons.length} lessons ·{" "}
+          {countOf(course.units.length, "module")} ·{" "}
+          {countOf(courseLessons.length, "lesson")} ·{" "}
           {published} published
         </p>
       </div>
@@ -164,6 +238,9 @@ export function ContentBuilder({
           <TabsTrigger value="library" className="px-3">
             Resource library
           </TabsTrigger>
+          <TabsTrigger value="questions" className="px-3">
+            Questions{unanswered ? ` (${unanswered})` : ""}
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="content" className="grid gap-3">
@@ -171,6 +248,12 @@ export function ContentBuilder({
             <p className="rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">
               You can view this content. Adding lessons is switched off for your
               account.
+            </p>
+          )}
+          {!course.units.length && (
+            <p className="rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">
+              This course has no units yet. Add its units under Academics →
+              Courses; each unit becomes a module here.
             </p>
           )}
           {course.units.map((unit, u) => {
@@ -189,7 +272,7 @@ export function ContentBuilder({
                           {unit}
                         </span>
                         <span className="text-xs text-muted-foreground">
-                          {list.length} lessons
+                          {countOf(list.length, "lesson")}
                         </span>
                       </span>
                     </CollapsibleTrigger>
@@ -205,6 +288,8 @@ export function ContentBuilder({
                             length: "",
                             url: "",
                             body: "",
+                            fileKey: "",
+                            file: null,
                           })
                         }
                       >
@@ -227,6 +312,18 @@ export function ContentBuilder({
                             <p className="text-xs text-muted-foreground">
                               {l.type} · {l.length} · {l.completion}% completed
                             </p>
+                            {ruleSummary(l, courseLessons).length > 0 && (
+                              <p className="mt-1 flex flex-wrap gap-1">
+                                {ruleSummary(l, courseLessons).map((r) => (
+                                  <span
+                                    key={r}
+                                    className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+                                  >
+                                    {r}
+                                  </span>
+                                ))}
+                              </p>
+                            )}
                           </div>
                           {canEdit ? (
                             <div className="flex items-center gap-1">
@@ -234,13 +331,17 @@ export function ContentBuilder({
                                 <Switch
                                   size="sm"
                                   checked={l.published}
+                                  disabled={pending}
                                   onCheckedChange={(on) =>
-                                    setLessons((all) =>
-                                      all.map((x) =>
-                                        x.id === l.id
-                                          ? { ...x, published: on }
-                                          : x,
-                                      ),
+                                    run(
+                                      () =>
+                                        setLessonPublished({
+                                          id: l.id,
+                                          published: on,
+                                        }),
+                                      on
+                                        ? "Lesson published"
+                                        : "Lesson unpublished",
                                     )
                                   }
                                   aria-label={`Publish ${l.title}`}
@@ -253,8 +354,14 @@ export function ContentBuilder({
                                 size="icon-sm"
                                 variant="ghost"
                                 aria-label="Move up"
-                                disabled={i === 0}
-                                onClick={() => move(l, -1)}
+                                disabled={i === 0 || pending}
+                                onClick={() =>
+                                  run(
+                                    () =>
+                                      moveLesson({ id: l.id, direction: "up" }),
+                                    "Lesson moved up",
+                                  )
+                                }
                               >
                                 <ArrowUp />
                               </Button>
@@ -262,10 +369,27 @@ export function ContentBuilder({
                                 size="icon-sm"
                                 variant="ghost"
                                 aria-label="Move down"
-                                disabled={i === list.length - 1}
-                                onClick={() => move(l, 1)}
+                                disabled={i === list.length - 1 || pending}
+                                onClick={() =>
+                                  run(
+                                    () =>
+                                      moveLesson({
+                                        id: l.id,
+                                        direction: "down",
+                                      }),
+                                    "Lesson moved down",
+                                  )
+                                }
                               >
                                 <ArrowDown />
+                              </Button>
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label="Lesson settings"
+                                onClick={() => setSettingsFor(l)}
+                              >
+                                <Settings2 />
                               </Button>
                               <Button
                                 size="icon-sm"
@@ -280,6 +404,8 @@ export function ContentBuilder({
                                     length: l.length,
                                     url: l.url ?? "",
                                     body: l.body ?? "",
+                                    fileKey: l.fileKey ?? "",
+                                    file: null,
                                   })
                                 }
                               >
@@ -289,12 +415,13 @@ export function ContentBuilder({
                                 size="icon-sm"
                                 variant="ghost"
                                 aria-label="Delete lesson"
-                                onClick={() => {
-                                  setLessons((all) =>
-                                    all.filter((x) => x.id !== l.id),
+                                disabled={pending}
+                                onClick={() =>
+                                  run(
+                                    () => deleteLesson({ id: l.id }),
+                                    "Lesson removed",
                                   )
-                                  toast.success("Lesson removed")
-                                }}
+                                }
                               >
                                 <Trash2 />
                               </Button>
@@ -319,16 +446,43 @@ export function ContentBuilder({
           })}
         </TabsContent>
 
+        <TabsContent value="questions">
+          <LessonQuestionsInbox
+            questions={courseQuestions}
+            canAnswer={canEdit}
+          />
+        </TabsContent>
+
         <TabsContent value="library">
           <Card className="gap-0 p-0">
-            <div className="flex items-center justify-between gap-3 border-b p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
               <p className="text-sm text-muted-foreground">
                 Shared files for everyone on this course: slides, handbooks,
-                past papers.
+                past papers. Up to 4 MB each; share videos as a link.
               </p>
               {canEdit && (
-                <>
-                  <Button size="sm" onClick={() => fileRef.current?.click()}>
+                <div className="flex items-center gap-2">
+                  <Select
+                    value={kind}
+                    items={materialKinds.map((k) => ({ value: k, label: k }))}
+                    onValueChange={(v) => v && setKind(v as MaterialKind)}
+                  >
+                    <SelectTrigger className="h-8 w-32" aria-label="File kind">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {materialKinds.map((k) => (
+                        <SelectItem key={k} value={k}>
+                          {k}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    size="sm"
+                    disabled={pending}
+                    onClick={() => fileRef.current?.click()}
+                  >
                     <FileUp /> Upload
                   </Button>
                   <input
@@ -337,51 +491,96 @@ export function ContentBuilder({
                     className="sr-only"
                     onChange={(e) => {
                       const f = e.target.files?.[0]
-                      if (!f) return
-                      setResources((r) => [
-                        {
-                          id: `up-${r.length}`,
-                          courseId,
-                          title: f.name,
-                          kind: "Slides",
-                          size: `${Math.max(1, Math.round(f.size / 1024))} KB`,
-                          updated: new Date().toISOString().slice(0, 10),
-                        },
-                        ...r,
-                      ])
-                      toast.success(`${f.name} uploaded`, {
-                        description:
-                          "Stored in the browser only until the backend exists.",
-                      })
+                      if (f) upload(f)
                       e.target.value = ""
                     }}
                   />
-                </>
+                </div>
               )}
             </div>
             <ul className="divide-y">
-              {courseResources.map((r) => (
-                <li key={r.id} className="flex items-center gap-3 px-4 py-3">
+              {courseMaterials.map((m) => (
+                <li key={m.id} className="flex items-center gap-3 px-4 py-3">
                   <LessonTypeIcon type="File" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{r.title}</p>
+                    <p className="truncate text-sm font-medium">{m.title}</p>
                     <p className="text-xs text-muted-foreground">
-                      {r.kind} · {r.size} · updated {formatDate(r.updated)}
+                      {m.kind} · {m.size} · uploaded {formatDate(m.updated)}
                     </p>
                   </div>
                   <Button
                     size="icon-sm"
                     variant="ghost"
-                    aria-label={`Download ${r.title}`}
+                    aria-label={`Download ${m.title}`}
+                    nativeButton={false}
+                    render={
+                      <a
+                        href={fileUrl(m.fileKey)}
+                        target="_blank"
+                        rel="noreferrer"
+                      />
+                    }
                   >
                     <Download />
                   </Button>
+                  {canEdit && (
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={`Remove ${m.title}`}
+                      disabled={pending}
+                      onClick={() =>
+                        run(
+                          () => deleteMaterial({ id: m.id }),
+                          (d) => `${d.title} removed`,
+                        )
+                      }
+                    >
+                      <Trash2 />
+                    </Button>
+                  )}
                 </li>
               ))}
+              {!courseMaterials.length && (
+                <li className="px-4 py-6 text-sm text-muted-foreground">
+                  No files yet.
+                </li>
+              )}
             </ul>
           </Card>
         </TabsContent>
       </Tabs>
+
+      <LessonSettingsSheet
+        lesson={settingsFor}
+        earlier={
+          settingsFor
+            ? courseLessons.slice(
+                0,
+                courseLessons.findIndex((x) => x.id === settingsFor.id),
+              )
+            : []
+        }
+        onClose={() => setSettingsFor(null)}
+        onSave={(id, settings) =>
+          run(
+            () =>
+              saveLessonRule({
+                lessonId: id,
+                release: settings.release?.kind ?? "Immediately",
+                releaseDate:
+                  settings.release?.kind === "On date"
+                    ? settings.release.date
+                    : "",
+                prerequisiteIds: settings.prerequisiteIds ?? [],
+                minutes: settings.minutes ?? null,
+                completeWhen: settings.completeWhen ?? "Viewed",
+              }),
+            "Lesson settings saved",
+            () => setSettingsFor(null),
+          )
+        }
+      />
 
       <Dialog open={!!draft} onOpenChange={(o) => !o && setDraft(null)}>
         <DialogContent className="sm:max-w-lg">
@@ -408,7 +607,7 @@ export function ContentBuilder({
                   <FieldLabel htmlFor="ls-type">Type</FieldLabel>
                   <Select
                     value={draft.type}
-                    items={lessonTypes.map((t) => ({ value: t, label: t }))}
+                    items={addableTypes.map((t) => ({ value: t, label: t }))}
                     onValueChange={(v) =>
                       v && setDraft({ ...draft, type: v as LessonType })
                     }
@@ -417,31 +616,35 @@ export function ContentBuilder({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {lessonTypes.map((t) => (
+                      {addableTypes.map((t) => (
                         <SelectItem key={t} value={t}>
                           {t}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
+                  <FieldDescription>
+                    SCORM / H5P packages are coming later.
+                  </FieldDescription>
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="ls-length">
-                    {draft.type === "File" ? "File size" : "Length"}
+                    {draft.type === "Live" ? "Date and time" : "Length"}
                   </FieldLabel>
                   <Input
                     id="ls-length"
-                    value={draft.length}
-                    placeholder={draft.type === "File" ? "2 MB" : "15 min"}
+                    value={draft.length === "—" ? "" : draft.length}
+                    maxLength={20}
+                    placeholder={draft.type === "File" ? "12 pages" : "15 min"}
                     onChange={(e) =>
                       setDraft({ ...draft, length: e.target.value })
                     }
                   />
                 </Field>
-                {(draft.type === "Video" || draft.type === "Link") && (
+                {urlTypes.includes(draft.type) && (
                   <Field className="sm:col-span-2">
                     <FieldLabel htmlFor="ls-url">
-                      {draft.type === "Video" ? "Video URL" : "Link"}
+                      {draft.type === "Link" ? "Link" : `${draft.type} URL`}
                     </FieldLabel>
                     <Input
                       id="ls-url"
@@ -470,7 +673,30 @@ export function ContentBuilder({
                 {draft.type === "File" && (
                   <Field className="sm:col-span-2">
                     <FieldLabel htmlFor="ls-file">File</FieldLabel>
-                    <Input id="ls-file" type="file" />
+                    {draft.fileKey && !draft.file && (
+                      <a
+                        href={fileUrl(draft.fileKey)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="truncate text-sm text-navy-700 underline dark:text-wave-400"
+                      >
+                        {fileName(draft.fileKey)}
+                      </a>
+                    )}
+                    <Input
+                      id="ls-file"
+                      type="file"
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          file: e.target.files?.[0] ?? null,
+                        })
+                      }
+                    />
+                    <FieldDescription>
+                      PDF, Office, image, ZIP or text — up to 4 MB. Add videos
+                      as a Video lesson with a link.
+                    </FieldDescription>
                   </Field>
                 )}
               </div>
@@ -478,8 +704,19 @@ export function ContentBuilder({
                 <Button variant="outline" onClick={() => setDraft(null)}>
                   Cancel
                 </Button>
-                <Button disabled={draft.title.trim().length < 3} onClick={save}>
-                  {draft.id ? "Save lesson" : "Add lesson"}
+                <Button
+                  disabled={
+                    draft.title.trim().length < 3 ||
+                    pending ||
+                    (draft.type === "File" && !draft.file && !draft.fileKey)
+                  }
+                  onClick={save}
+                >
+                  {pending
+                    ? "Saving…"
+                    : draft.id
+                      ? "Save lesson"
+                      : "Add lesson"}
                 </Button>
               </DialogFooter>
             </>

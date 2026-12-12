@@ -11,7 +11,7 @@ export default function ForgotPasswordPage() {
       <AuthHeader
         icon={KeyRound}
         title="Forgot your password?"
-        description="Enter your email or phone and we'll send you a reset link."
+        description="Enter the email you sign in with and we'll send you a reset link."
       />
       <ForgotPasswordForm />
     </>

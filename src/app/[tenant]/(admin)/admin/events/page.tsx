@@ -1,10 +1,46 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { EventsManager } from "@/components/communication/events-manager"
-import { batches } from "@/lib/mock/academics"
-import { campusEvents, rsvpsFor } from "@/lib/mock/communication"
+import { campusToday } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import { listEvents } from "@/server/modules/comms/events"
 
 export const metadata: Metadata = { title: "Events" }
+
+async function Content() {
+  const ctx = await getContext()
+  const today = campusToday()
+  const [events, canEdit, courses, batches] = await Promise.all([
+    listEvents(ctx),
+    canDo(ctx, "events", "full"),
+    ctx.db.course.findMany({
+      where: { status: "ACTIVE" },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true },
+    }),
+    ctx.db.batch.findMany({
+      where: { status: { not: "COMPLETED" } },
+      orderBy: { code: "asc" },
+      select: { id: true, code: true },
+    }),
+  ])
+  return (
+    <EventsManager
+      initial={events}
+      canEdit={canEdit}
+      today={today}
+      audiences={[
+        { value: "Everyone", label: "Everyone" },
+        { value: "Staff", label: "Staff only" },
+        ...courses.map((c) => ({ value: `Course:${c.id}`, label: c.name })),
+        ...batches.map((b) => ({ value: `Batch:${b.id}`, label: b.code })),
+      ]}
+    />
+  )
+}
 
 export default function EventsPage() {
   return (
@@ -13,18 +49,9 @@ export default function EventsPage() {
         title="Events"
         description="Orientation, workshops, seminars, graduation and parent meetings — with RSVP and attendance."
       />
-      <EventsManager
-        initial={campusEvents.map((e) => ({
-          ...e,
-          going: rsvpsFor(e).filter((r) => r.answer === "Going").length,
-        }))}
-        audiences={[
-          "Everyone",
-          "All students",
-          "Staff only",
-          ...batches.map((b) => b.code),
-        ]}
-      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Content />
+      </Suspense>
     </>
   )
 }

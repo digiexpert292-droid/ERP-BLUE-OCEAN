@@ -1,21 +1,19 @@
+import type { Portal } from "@/lib/navigation"
 import { isPlatformRole, portalForRole, type RoleKey } from "@/lib/rbac"
+import type { SessionRole } from "@/lib/session"
 
-// Who may open which portal. Used by proxy.ts before the institute rewrite; the API
-// checks again once it exists.
+// Who may open which portal.
+// - proxy.ts (optimistic): portals need a session cookie.
+// - requirePortal (server, real check): each role stays in its own portal.
 
-export type GuardResult = {
-  redirect: "/login" | "/forbidden" | "/platform"
-} | null
+export type GuardResult = { redirect: "/login" } | null
 
-export function guardRedirect(
-  portal: string,
-  role: string | null,
-): GuardResult {
-  if (!role) return { redirect: "/login" }
-  if (isPlatformRole(role))
-    return portal === "platform" ? null : { redirect: "/platform" }
-  if (portal === "platform") return { redirect: "/forbidden" }
+export function guardRedirect(hasSession: boolean): GuardResult {
+  return hasSession ? null : { redirect: "/login" }
+}
+
+/** Platform staff use the console; institute roles use their own portal. */
+export function portalAllows(role: SessionRole, portal: Portal) {
+  if (isPlatformRole(role)) return portal === "platform"
   return portal === portalForRole(role as RoleKey)
-    ? null
-    : { redirect: "/forbidden" }
 }

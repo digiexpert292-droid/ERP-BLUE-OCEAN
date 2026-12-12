@@ -25,36 +25,19 @@ import { StatCard } from "@/components/shared/stat-card"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { gradeTone } from "@/components/exams/documents"
 import { SheetActions } from "@/components/exams/results"
-import { batchById } from "@/lib/mock/academics"
-import {
-  examById,
-  gradeRules,
-  resultSheets,
-  sheetById,
-  sheetRows,
-} from "@/lib/mock/exams"
-import { studentById } from "@/lib/mock/people"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import { getContext } from "@/server/context/context"
+import { resultSheet } from "@/server/modules/exams/results"
 
-export function generateStaticParams() {
-  return resultSheets.map((s) => ({ id: s.id }))
-}
-
-export async function generateMetadata({
-  params,
-}: PageProps<"/[tenant]/admin/exams/results/[id]">): Promise<Metadata> {
-  const { id } = await params
-  return { title: sheetById(id)?.unit ?? "Result sheet" }
-}
+export const metadata: Metadata = { title: "Result sheet" }
 
 async function Content({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const sheet = sheetById(id)
+  const sheet = await resultSheet(await getContext(), id)
   if (!sheet) notFound()
-  const batch = batchById(sheet.batchId)
-  const exam = examById(sheet.examId)!
-  const rows = sheetRows(sheet)
+  const rows = sheet.rows
+  const weight = sheet.weight ?? 40
   const passing = rows.filter((r) => r.passing).length
   const avg = rows.length
     ? Math.round(rows.reduce((n, r) => n + r.final, 0) / rows.length)
@@ -67,18 +50,27 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
         backLabel="Results"
         icon={FileCheck2}
         title={`Unit ${sheet.unitNo}: ${sheet.unit}`}
-        subtitle={`${batch.code} result sheet`}
+        subtitle={`${sheet.batch} · ${sheet.course}`}
         meta={[
           { icon: UserRound, label: `Sent by ${sheet.submittedBy}` },
-          { icon: CalendarDays, label: `Exam ${formatDate(exam.date)}` },
+          ...(sheet.publishedOn
+            ? [
+                {
+                  icon: CalendarDays,
+                  label: `Published ${formatDate(sheet.publishedOn)}`,
+                },
+              ]
+            : []),
           ...(sheet.approvedBy
             ? [{ icon: UserRound, label: `Approved by ${sheet.approvedBy}` }]
             : []),
         ]}
         actions={
           <SheetActions
-            initial={sheet.status}
-            label={`${batch.code} · ${sheet.unit}`}
+            id={sheet.id}
+            status={sheet.status}
+            canReview={sheet.canReview}
+            canPublish={sheet.canPublish}
           />
         }
       />
@@ -103,9 +95,9 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
       <Card className="gap-0 py-0">
         <div className="flex flex-wrap gap-x-4 gap-y-1 border-b p-4 text-xs text-muted-foreground">
           <span>
-            Unit result = {100 - exam.weight}% coursework + {exam.weight}% exam
+            Unit result = {100 - weight}% coursework + {weight}% exam
           </span>
-          {gradeRules.map((g) => (
+          {sheet.rules.map((g) => (
             <span key={g.grade}>
               {g.grade} {g.min}+
             </span>
@@ -123,13 +115,13 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
           </TableHeader>
           <TableBody>
             {rows.map((r) => {
-              const s = studentById(r.studentId)!
+              const s = { id: r.studentId, name: r.name, no: r.studentNo }
               return (
                 <TableRow key={r.studentId}>
                   <TableCell>
                     <PersonCell
                       name={s.name}
-                      sub={s.id}
+                      sub={s.no}
                       href={`/admin/students/${s.id}`}
                     />
                   </TableCell>
@@ -140,9 +132,7 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
                     {r.exam !== null ? (
                       `${r.exam}%`
                     ) : (
-                      <span className="text-muted-foreground">
-                        {sheet.status === "Draft" ? "—" : "Absent"}
-                      </span>
+                      <span className="text-muted-foreground">Absent</span>
                     )}
                   </TableCell>
                   <TableCell

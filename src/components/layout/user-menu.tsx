@@ -1,8 +1,16 @@
 "use client"
 
+import { useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ChevronsUpDown, LogOut, Settings, UserRound } from "lucide-react"
+import {
+  ChevronsUpDown,
+  KeyRound,
+  LogOut,
+  Settings,
+  UserRound,
+} from "lucide-react"
+import { ChangePasswordDialog } from "@/components/auth/change-password-dialog"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import {
@@ -19,29 +27,29 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { useSessionUser } from "@/hooks/use-session-user"
+import { useViewer } from "@/components/layout/viewer-provider"
 import { portalMeta, type Portal } from "@/lib/navigation"
-import { roles } from "@/lib/rbac"
-import { endSession } from "@/lib/session"
+import { authClient } from "@/lib/auth-client"
+import { platformRoles, roles } from "@/lib/rbac"
 import { initials } from "@/lib/format"
 
 type UserMenuProps = { portal: Portal; variant: "sidebar" | "topbar" }
 
 export function UserMenu({ portal, variant }: UserMenuProps) {
   const router = useRouter()
-  const sessionUser = useSessionUser()
+  const viewer = useViewer()
+  const [changingPassword, setChangingPassword] = useState(false)
   const { home } = portalMeta[portal]
-  // Falls back to the portal's sample user before the session cookie is read.
-  const user = sessionUser
-    ? {
-        name: sessionUser.name,
-        email: sessionUser.email,
-        role: roles.find((r) => r.key === sessionUser.role)!.label,
-      }
-    : portalMeta[portal].user
+  const user = {
+    name: viewer?.name ?? "",
+    email: viewer?.email ?? "",
+    role:
+      [...roles, ...platformRoles].find((r) => r.key === viewer?.role)?.label ??
+      "",
+  }
 
-  function signOut() {
-    endSession()
+  async function signOut() {
+    await authClient.signOut()
     router.push("/login")
   }
 
@@ -66,45 +74,55 @@ export function UserMenu({ portal, variant }: UserMenuProps) {
         </DropdownMenuLabel>
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
-      {portal !== "student" && (
-        <>
-          <DropdownMenuGroup>
-            {portal === "trainer" ? (
-              <DropdownMenuItem render={<Link href={`${home}/profile`} />}>
-                <UserRound /> My profile
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem render={<Link href="/admin/settings" />}>
-                <Settings /> Settings
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuGroup>
-          <DropdownMenuSeparator />
-        </>
-      )}
+      <DropdownMenuGroup>
+        {portal === "trainer" && (
+          <DropdownMenuItem render={<Link href={`${home}/profile`} />}>
+            <UserRound /> My profile
+          </DropdownMenuItem>
+        )}
+        {portal === "admin" && (
+          <DropdownMenuItem render={<Link href="/admin/settings" />}>
+            <Settings /> Settings
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onClick={() => setChangingPassword(true)}>
+          <KeyRound /> Change password
+        </DropdownMenuItem>
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
       <DropdownMenuItem variant="destructive" onClick={signOut}>
         <LogOut /> Sign out
       </DropdownMenuItem>
     </DropdownMenuContent>
   )
 
+  const passwordDialog = (
+    <ChangePasswordDialog
+      open={changingPassword}
+      onOpenChange={setChangingPassword}
+    />
+  )
+
   if (variant === "topbar") {
     return (
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon"
-              className="rounded-full"
-              aria-label="Account"
-            />
-          }
-        >
-          {avatar}
-        </DropdownMenuTrigger>
-        {content}
-      </DropdownMenu>
+      <>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                className="rounded-full"
+                aria-label="Account"
+              />
+            }
+          >
+            {avatar}
+          </DropdownMenuTrigger>
+          {content}
+        </DropdownMenu>
+        {passwordDialog}
+      </>
     )
   }
 
@@ -120,10 +138,11 @@ export function UserMenu({ portal, variant }: UserMenuProps) {
               </span>
               <span className="truncate text-xs">{user.role}</span>
             </div>
-            <ChevronsUpDown className="ml-auto size-4" />
+            <ChevronsUpDown className="ms-auto size-4" />
           </DropdownMenuTrigger>
           {content}
         </DropdownMenu>
+        {passwordDialog}
       </SidebarMenuItem>
     </SidebarMenu>
   )

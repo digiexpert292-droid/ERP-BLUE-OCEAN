@@ -1,7 +1,8 @@
 "use client"
 
-import { useState } from "react"
-import { BellRing, Percent, Undo2 } from "lucide-react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
+import { HandCoins, Percent, Undo2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
@@ -23,34 +24,23 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import type { PayableInvoice } from "@/components/finance/record-payment-dialog"
-import type { DiscountKind, PaymentMethod } from "@/lib/mock/finance"
-import { discountKinds, paymentMethods } from "@/lib/finance-rules"
+import {
+  discountKinds,
+  paymentMethods,
+  type DiscountKind,
+  type PaymentMethod,
+} from "@/lib/finance-rules"
 import { formatMoney } from "@/lib/format"
 import { useTenant } from "@/components/layout/tenant-provider"
+import type { ActionResult } from "@/server/actions/define-action"
+import {
+  requestDiscount,
+  requestRefund,
+  requestWaiver,
+} from "@/server/modules/fees/actions"
+import type { AdjustableInvoice } from "@/server/modules/fees/adjustments"
 
 export { PrintButton } from "@/components/shared/print-button"
-
-export function ReminderButton({
-  student,
-  amount,
-}: {
-  student: string
-  amount: string
-}) {
-  return (
-    <Button
-      variant="outline"
-      onClick={() =>
-        toast.success(`Reminder sent to ${student}`, {
-          description: `${amount} due · email, SMS & WhatsApp to student and guardian. (Demo)`,
-        })
-      }
-    >
-      <BellRing /> Send reminder
-    </Button>
-  )
-}
 
 function InvoicePicker({
   id,
@@ -60,7 +50,7 @@ function InvoicePicker({
   locked,
 }: {
   id: string
-  options: PayableInvoice[]
+  options: AdjustableInvoice[]
   value: string
   onChange: (v: string) => void
   locked: boolean
@@ -69,8 +59,8 @@ function InvoicePicker({
     <Select
       value={value}
       items={options.map((o) => ({
-        value: o.invoice.id,
-        label: `${o.student} · ${o.invoice.id}`,
+        value: o.id,
+        label: `${o.student} · ${o.number}`,
       }))}
       onValueChange={(v) => v && onChange(v)}
       disabled={locked}
@@ -80,8 +70,8 @@ function InvoicePicker({
       </SelectTrigger>
       <SelectContent>
         {options.map((o) => (
-          <SelectItem key={o.invoice.id} value={o.invoice.id}>
-            {o.student} · {o.invoice.id}
+          <SelectItem key={o.id} value={o.id}>
+            {o.student} · {o.number}
           </SelectItem>
         ))}
       </SelectContent>
@@ -89,54 +79,74 @@ function InvoicePicker({
   )
 }
 
-/** Discount or scholarship request; it waits for Admin approval before the invoice changes. */
+/** Sends a request through a server action, reports errors and refreshes on success. */
+function useRequest() {
+  const router = useRouter()
+  const [saving, start] = useTransition()
+  const send = <T,>(
+    call: () => Promise<ActionResult<T>>,
+    done: (data: T) => void,
+  ) =>
+    start(async () => {
+      const result = await call()
+      if (!result.ok) {
+        const fieldError = Object.values(result.fieldErrors ?? {})[0]?.[0]
+        toast.error(fieldError ?? result.error)
+        return
+      }
+      done(result.data)
+      router.refresh()
+    })
+  return { saving, send }
+}
+
+/** Discount or scholarship request; the invoice changes only once someone else approves it. */
 export function RequestDiscountDialog({
   options,
   defaultInvoiceId,
-  onRequested,
 }: {
-  options: PayableInvoice[]
+  options: AdjustableInvoice[]
   defaultInvoiceId?: string
-  onRequested?: (r: {
-    invoiceId: string
-    kind: DiscountKind
-    percent: number
-    amount: number
-    reason: string
-  }) => void
 }) {
   const [open, setOpen] = useState(false)
   const [invoiceId, setInvoiceId] = useState(
-    defaultInvoiceId ?? options[0]?.invoice.id ?? "",
+    defaultInvoiceId ?? options[0]?.id ?? "",
   )
   const [kind, setKind] = useState<DiscountKind>("Merit scholarship")
   const [percent, setPercent] = useState("10")
   const [reason, setReason] = useState("")
-  const picked = options.find((o) => o.invoice.id === invoiceId)
+  const { saving, send } = useRequest()
+  const picked = options.find((o) => o.id === invoiceId)
   const pct = Math.min(100, Number(percent) || 0)
-  const amount = picked ? Math.round((picked.invoice.subtotal * pct) / 100) : 0
+  const amount = picked ? Math.round((picked.subtotal * pct) / 100) : 0
   const valid = !!picked && pct > 0 && reason.trim().length >= 5
 
-  function submit() {
-    onRequested?.({ invoiceId, kind, percent: pct, amount, reason })
-    toast.success("Discount request sent for approval", {
-      description: `${pct}% ${kind.toLowerCase()} for ${picked!.student}. Admin is notified. (Demo)`,
-    })
-    setOpen(false)
-    setReason("")
-  }
+  const submit = () =>
+    send(
+      () => requestDiscount({ invoiceId, kind, percent: pct, reason }),
+      () => {
+        toast.success("Discount request sent for approval", {
+          description: `${pct}% ${kind.toLowerCase()} for ${picked!.student}.`,
+        })
+        setOpen(false)
+        setReason("")
+      },
+    )
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="outline" size="sm" />}>
+      <DialogTrigger
+        render={<Button variant="outline" size="sm" />}
+        disabled={!options.length}
+      >
         <Percent /> Request discount
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Request discount or scholarship</DialogTitle>
           <DialogDescription>
-            Every discount needs Admin approval. The invoice and instalments
-            change only after it is approved.
+            Someone other than you approves it. The unpaid instalments come down
+            only after it is approved.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -179,7 +189,7 @@ export function RequestDiscountDialog({
             />
             {picked && (
               <FieldDescription>
-                = {formatMoney(amount, picked.invoice.currency)}
+                = {formatMoney(amount, picked.currency)}
               </FieldDescription>
             )}
           </Field>
@@ -198,7 +208,7 @@ export function RequestDiscountDialog({
           <Button variant="outline" onClick={() => setOpen(false)}>
             Cancel
           </Button>
-          <Button disabled={!valid} onClick={submit}>
+          <Button disabled={!valid || saving} onClick={submit}>
             Send for approval
           </Button>
         </DialogFooter>
@@ -207,45 +217,146 @@ export function RequestDiscountDialog({
   )
 }
 
-/** Refund request against money already paid on an invoice; needs Admin approval. */
+/** Write-off of part of what is owed (charged late fees first); needs another approver. */
+export function RequestWaiverDialog({
+  options,
+  defaultInvoiceId,
+}: {
+  options: AdjustableInvoice[]
+  defaultInvoiceId?: string
+}) {
+  const open_ = options.filter((o) => o.balance > 0)
+  const [open, setOpen] = useState(false)
+  const [invoiceId, setInvoiceId] = useState(
+    defaultInvoiceId ?? open_[0]?.id ?? "",
+  )
+  const [amount, setAmount] = useState("")
+  const [reason, setReason] = useState("")
+  const { saving, send } = useRequest()
+  const picked = open_.find((o) => o.id === invoiceId)
+  const value = Number(amount) || 0
+  const tooMuch = !!picked && value > picked.balance
+  const valid = !!picked && value > 0 && !tooMuch && reason.trim().length >= 5
+
+  const submit = () =>
+    send(
+      () => requestWaiver({ invoiceId, amount: value, reason }),
+      () => {
+        toast.success("Waiver request sent for approval", {
+          description: `${formatMoney(value, picked!.currency)} for ${picked!.student}.`,
+        })
+        setOpen(false)
+        setAmount("")
+        setReason("")
+      },
+    )
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger
+        render={<Button variant="outline" size="sm" />}
+        disabled={!open_.length}
+      >
+        <HandCoins /> Request waiver
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Request waiver</DialogTitle>
+          <DialogDescription>
+            A waiver writes off part of what is owed: charged late fees first,
+            then the unpaid fee. Someone other than you approves it.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4">
+          <Field>
+            <FieldLabel htmlFor="wv-inv">Invoice</FieldLabel>
+            <InvoicePicker
+              id="wv-inv"
+              options={open_}
+              value={invoiceId}
+              onChange={setInvoiceId}
+              locked={!!defaultInvoiceId}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="wv-amount">
+              Amount ({picked?.currency ?? "PKR"})
+            </FieldLabel>
+            <Input
+              id="wv-amount"
+              inputMode="numeric"
+              value={amount}
+              aria-invalid={tooMuch || undefined}
+              onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))}
+            />
+            {picked && (
+              <FieldDescription
+                className={tooMuch ? "text-destructive" : undefined}
+              >
+                Up to {formatMoney(picked.balance, picked.currency)} owed
+              </FieldDescription>
+            )}
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="wv-reason">Reason</FieldLabel>
+            <Textarea
+              id="wv-reason"
+              rows={3}
+              placeholder="e.g. Late fee charged during the bank strike"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </Field>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+          <Button disabled={!valid || saving} onClick={submit}>
+            Send for approval
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Refund request against money already paid on an invoice; needs another approver. */
 export function RequestRefundDialog({
   options,
   defaultInvoiceId,
-  onRequested,
 }: {
-  options: PayableInvoice[]
+  options: AdjustableInvoice[]
   defaultInvoiceId?: string
-  onRequested?: (r: {
-    invoiceId: string
-    amount: number
-    method: PaymentMethod
-    reason: string
-  }) => void
 }) {
-  const refundable = options.filter((o) => o.invoice.paid > 0)
+  const refundable = options.filter((o) => o.refundable > 0)
   const [open, setOpen] = useState(false)
   const homeCurrency = useTenant().settings.currency
   const [invoiceId, setInvoiceId] = useState(
-    defaultInvoiceId ?? refundable[0]?.invoice.id ?? "",
+    defaultInvoiceId ?? refundable[0]?.id ?? "",
   )
   const [amount, setAmount] = useState("")
   const [method, setMethod] = useState<PaymentMethod>("Bank transfer")
   const [reason, setReason] = useState("")
-  const picked = refundable.find((o) => o.invoice.id === invoiceId)
+  const { saving, send } = useRequest()
+  const picked = refundable.find((o) => o.id === invoiceId)
   const value = Number(amount) || 0
-  const max = picked ? picked.invoice.paid - picked.invoice.refunded : 0
+  const max = picked?.refundable ?? 0
   const valid =
     !!picked && value > 0 && value <= max && reason.trim().length >= 5
 
-  function submit() {
-    onRequested?.({ invoiceId, amount: value, method, reason })
-    toast.success("Refund request sent for approval", {
-      description: `${formatMoney(value, picked!.invoice.currency)} for ${picked!.student}. (Demo)`,
-    })
-    setOpen(false)
-    setAmount("")
-    setReason("")
-  }
+  const submit = () =>
+    send(
+      () => requestRefund({ invoiceId, amount: value, method, reason }),
+      (r) => {
+        toast.success(`Refund ${r.number} sent for approval`, {
+          description: `${formatMoney(value, picked!.currency)} for ${picked!.student}.`,
+        })
+        setOpen(false)
+        setAmount("")
+        setReason("")
+      },
+    )
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -259,7 +370,8 @@ export function RequestRefundDialog({
         <DialogHeader>
           <DialogTitle>Request refund</DialogTitle>
           <DialogDescription>
-            Admin approves the refund, then Accounts pays it and marks it paid.
+            Someone other than you approves it, then Accounts pays it and marks
+            it paid.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -275,7 +387,7 @@ export function RequestRefundDialog({
           </Field>
           <Field>
             <FieldLabel htmlFor="rfd-amount">
-              Amount ({picked?.invoice.currency ?? homeCurrency})
+              Amount ({picked?.currency ?? homeCurrency})
             </FieldLabel>
             <Input
               id="rfd-amount"
@@ -288,7 +400,7 @@ export function RequestRefundDialog({
               <FieldDescription
                 className={value > max ? "text-destructive" : undefined}
               >
-                Up to {formatMoney(max, picked.invoice.currency)} paid
+                Up to {formatMoney(max, picked.currency)} paid
               </FieldDescription>
             )}
           </Field>
@@ -326,7 +438,7 @@ export function RequestRefundDialog({
           <Button variant="outline" onClick={() => setOpen(false)}>
             Cancel
           </Button>
-          <Button disabled={!valid} onClick={submit}>
+          <Button disabled={!valid || saving} onClick={submit}>
             Send for approval
           </Button>
         </DialogFooter>

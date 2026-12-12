@@ -1,0 +1,84 @@
+import "server-only"
+import type { ModuleId } from "@/lib/modules"
+import { levelAllows, type AccessLevel, type ModuleKey } from "@/lib/rbac"
+import type { Context, Viewer } from "@/server/context/context"
+
+// Checks every server action runs before it touches data. Each failure is an
+// AccessError whose code maps to one fixed message for the person.
+
+export type AccessCode =
+  "SIGN_IN" | "NOT_MEMBER" | "MODULE_LOCKED" | "FORBIDDEN"
+
+export const ACCESS_MESSAGES: Record<AccessCode, string> = {
+  SIGN_IN: "Please sign in.",
+  NOT_MEMBER: "You don't have access to this institute.",
+  MODULE_LOCKED: "This feature isn't in your plan.",
+  FORBIDDEN: "You don't have permission to do this.",
+}
+
+export class AccessError extends Error {
+  constructor(readonly code: AccessCode) {
+    super(ACCESS_MESSAGES[code])
+    this.name = "AccessError"
+  }
+}
+
+/** The signed-in member, or an AccessError (signed out / not a member). */
+export function requireViewer(ctx: Context): Viewer {
+  if (!ctx.authUserId) throw new AccessError("SIGN_IN")
+  if (!ctx.viewer) throw new AccessError("NOT_MEMBER")
+  return ctx.viewer
+}
+
+export function requireModule(ctx: Context, id: ModuleId): void {
+  if (!ctx.modules.has(id)) throw new AccessError("MODULE_LOCKED")
+}
+
+/**
+ * The viewer's level for a permission row: their personal override if one is
+ * set, otherwise their role's level. A missing row means no access.
+ */
+async function levelFor(ctx: Context, viewer: Viewer, module: ModuleKey) {
+  const permission = { key: module }
+  const [override, fromRole] = await Promise.all([
+    ctx.db.userPermission.findFirst({
+      where: { userId: viewer.membershipId, permission },
+      select: { level: true },
+    }),
+    ctx.db.rolePermission.findFirst({
+      where: { role: { key: viewer.role }, permission },
+      select: { level: true },
+    }),
+  ])
+  const level = override?.level ?? fromRole?.level ?? "NONE"
+  return level.toLowerCase() as AccessLevel
+}
+
+/** The viewer's access level for a permission row ("none" when signed out). */
+export async function accessLevel(
+  ctx: Context,
+  module: ModuleKey,
+): Promise<AccessLevel> {
+  return ctx.viewer ? levelFor(ctx, ctx.viewer, module) : "none"
+}
+
+/** Whether the viewer may do this; for showing or hiding a control. */
+export async function canDo(
+  ctx: Context,
+  module: ModuleKey,
+  needed: "view" | "full",
+): Promise<boolean> {
+  if (!ctx.viewer) return false
+  return levelAllows(await levelFor(ctx, ctx.viewer, module), needed)
+}
+
+export async function requirePermission(
+  ctx: Context,
+  module: ModuleKey,
+  needed: "view" | "full",
+): Promise<void> {
+  if (!(await canDo(ctx, module, needed))) {
+    requireViewer(ctx)
+    throw new AccessError("FORBIDDEN")
+  }
+}

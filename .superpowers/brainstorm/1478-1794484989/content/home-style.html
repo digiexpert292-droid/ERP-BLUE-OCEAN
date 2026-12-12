@@ -1,0 +1,107 @@
+<style>
+  .hp{font-family:Inter,system-ui,sans-serif;color:#0f172a;background:#fff;border-radius:10px;overflow:hidden;font-size:12px;line-height:1.5;text-align:left}
+  .hp h4{margin:0 0 6px;font-size:16px}
+  .hp p{margin:0}
+  .hp .sec{padding:22px 24px;border-top:1px solid #eef2f7}
+  .hp .lbl{font-size:10px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;margin-bottom:4px}
+  .hp .grid{display:grid;gap:10px}
+  .hp .g3{grid-template-columns:repeat(3,1fr)}
+  .hp .g4{grid-template-columns:repeat(4,1fr)}
+  .hp .g2{grid-template-columns:1fr 1fr}
+  .hp .btn{display:inline-block;padding:7px 14px;border-radius:6px;font-weight:600;font-size:11px}
+  .hp .tag{display:inline-block;font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:99px}
+  /* A: Classic */
+  .a .nav{display:flex;align-items:center;gap:10px;padding:10px 24px;background:#13336b;color:#fff}
+  .a .nav .links{margin-left:auto;display:flex;gap:14px;font-size:11px;opacity:.9}
+  .a .hero{display:grid;grid-template-columns:1.2fr 1fr;gap:18px;padding:30px 24px;background:#f5f7fb}
+  .a .hero h2{font-family:Georgia,serif;font-size:26px;line-height:1.15;color:#13336b;margin:6px 0}
+  .a .pic{border-radius:8px;background:linear-gradient(135deg,#c7d6ee,#8fb0dd);min-height:140px;display:flex;align-items:flex-end;padding:10px;color:#13336b;font-size:10px;font-weight:600}
+  .a .lbl{color:#b8860b}
+  .a h4{font-family:Georgia,serif;color:#13336b}
+  .a .card{border:1px solid #e2e8f0;border-radius:6px;padding:10px}
+  .a .stat b{display:block;font-family:Georgia,serif;font-size:20px;color:#13336b}
+  .a .foot{background:#0d2550;color:#cbd5e1;padding:14px 24px;font-size:10.5px}
+  /* B: Modern */
+  .b{background:#fafbff}
+  .b .nav{display:flex;align-items:center;gap:10px;padding:12px 24px;background:#fff;box-shadow:0 1px 0 #eef2f7}
+  .b .nav .links{margin-left:auto;display:flex;gap:14px;font-size:11px;color:#475569}
+  .b .hero{padding:38px 24px;text-align:center;color:#fff;background:radial-gradient(circle at 20% 20%,#4fa3e0,transparent 55%),linear-gradient(135deg,#13336b,#2563eb)}
+  .b .hero h2{font-size:28px;font-weight:800;line-height:1.1;margin:8px 0}
+  .b .lbl{color:#2563eb}
+  .b .card{background:#fff;border-radius:12px;padding:12px;box-shadow:0 2px 10px rgba(15,23,42,.06)}
+  .b .stat{background:#fff;border-radius:12px;padding:12px;text-align:center;box-shadow:0 2px 10px rgba(15,23,42,.06)}
+  .b .stat b{display:block;font-size:22px;font-weight:800;color:#2563eb}
+  .b .foot{background:#0f172a;color:#94a3b8;padding:14px 24px;font-size:10.5px}
+  .logo{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;font-weight:800;font-size:11px}
+  .map{border-radius:8px;min-height:90px;background:repeating-linear-gradient(45deg,#e8eef7 0 10px,#f1f5fb 10px 20px);display:grid;place-items:center;color:#64748b;font-size:10px}
+</style>
+
+<h2>Home page: kaunsa style pasand hai?</h2>
+<p class="subtitle">Dono mein same 7 sections hain, sirf look alag hai. Misaal ke liye Green Valley School ka data. Koi form ya Apply nahi, sirf maloomat aur Login. Pasand wale par click karein.</p>
+
+<div class="cards">
+<div class="card" data-choice="classic" onclick="toggleSelect(this)">
+<div class="card-image" style="padding:0;background:none">
+<div class="hp a">
+  <div class="nav"><div class="logo" style="background:#fff;color:#13336b">GV</div><b>Green Valley School System</b>
+    <div class="links"><span>About</span><span>Classes</span><span>Contact</span><span class="btn" style="background:#b8860b;color:#fff;padding:4px 10px">Login</span></div></div>
+  <div class="hero">
+    <div><div class="lbl">Est. 1998 · Lahore</div>
+      <h2>Building bright futures, one class at a time</h2>
+      <p style="color:#475569">Playgroup to Matric, affiliated with BISE Lahore.</p>
+      <div style="margin-top:12px;display:flex;gap:8px"><span class="btn" style="background:#13336b;color:#fff">📞 Call us</span><span class="btn" style="border:1px solid #13336b;color:#13336b">WhatsApp</span></div></div>
+    <div class="pic">Institute photo</div>
+  </div>
+  <div class="sec grid g2"><div><div class="lbl">About us</div><h4>25 years of trusted education</h4></div>
+    <p style="color:#475569">A caring school with qualified teachers, safe campuses and strong board results across three campuses.</p></div>
+  <div class="sec"><div class="lbl">Our classes</div><h4>Admissions open for 2026–27</h4>
+    <div class="grid g4" style="margin-top:8px">
+      <div class="card"><b>Playgroup – KG</b><br><span class="tag" style="background:#e7f6ec;color:#15803d">Admission open</span></div>
+      <div class="card"><b>Class 1 – 5</b><br><span class="tag" style="background:#e7f6ec;color:#15803d">Admission open</span></div>
+      <div class="card"><b>Class 6 – 8</b><br><span class="tag" style="background:#e7f6ec;color:#15803d">Admission open</span></div>
+      <div class="card"><b>Matric (9–10)</b><br><span class="tag" style="background:#fdecec;color:#b91c1c">Closed</span></div></div></div>
+  <div class="sec"><div class="lbl">Why us</div>
+    <div class="grid g4 stat" style="text-align:center"><div><b>1,200+</b>Students</div><div><b>85</b>Teachers</div><div><b>98%</b>Matric pass 2025</div><div><b>3</b>Campuses</div></div></div>
+  <div class="sec"><div class="lbl">What parents say</div>
+    <div class="grid g2"><div class="card">“My son's results improved in one year.” <br><b>— Mrs. Rafiq, parent</b></div><div class="card">“Teachers really care.” <br><b>— Ali Raza, Class 9</b></div></div></div>
+  <div class="sec"><div class="lbl">FAQ</div>
+    <div class="card" style="margin-bottom:5px">▸ What are the school timings?</div><div class="card">▸ Is transport available?</div></div>
+  <div class="sec grid g2"><div><div class="lbl">Contact</div><h4>Visit us</h4>
+    <p>📍 Main Boulevard, Lahore<br>📞 042-111-222-333<br>💬 WhatsApp 0300-1234567<br>🕘 Mon–Sat, 8am – 2pm</p></div><div class="map">Google map</div></div>
+  <div class="foot">© Green Valley School System · Facebook · Instagram · Powered by Blue Ocean</div>
+</div></div>
+<div class="card-body"><h3>A. Classic</h3><p>Navy aur sunehri rang, serif headings. Seedha aur bharosemand look, schools aur colleges par khoob jachta hai.</p></div>
+</div>
+
+<div class="card" data-choice="modern" onclick="toggleSelect(this)">
+<div class="card-image" style="padding:0;background:none">
+<div class="hp b">
+  <div class="nav"><div class="logo" style="background:#2563eb;color:#fff">GV</div><b>Green Valley School System</b>
+    <div class="links"><span>About</span><span>Classes</span><span>Contact</span><span class="btn" style="background:#2563eb;color:#fff;padding:4px 10px">Login</span></div></div>
+  <div class="hero">
+    <div class="lbl" style="color:#bcdcf5">Est. 1998 · Lahore</div>
+    <h2>Building bright futures,<br>one class at a time</h2>
+    <p style="opacity:.85">Playgroup to Matric, affiliated with BISE Lahore.</p>
+    <div style="margin-top:14px;display:flex;gap:8px;justify-content:center"><span class="btn" style="background:#fff;color:#13336b">📞 Call us</span><span class="btn" style="background:#22c55e;color:#fff">WhatsApp</span></div>
+  </div>
+  <div class="sec grid g2"><div><div class="lbl">About us</div><h4>25 years of trusted education</h4></div>
+    <p style="color:#475569">A caring school with qualified teachers, safe campuses and strong board results across three campuses.</p></div>
+  <div class="sec"><div class="lbl">Our classes</div><h4>Admissions open for 2026–27</h4>
+    <div class="grid g4" style="margin-top:8px">
+      <div class="card"><b>Playgroup – KG</b><br><span class="tag" style="background:#e7f6ec;color:#15803d">Admission open</span></div>
+      <div class="card"><b>Class 1 – 5</b><br><span class="tag" style="background:#e7f6ec;color:#15803d">Admission open</span></div>
+      <div class="card"><b>Class 6 – 8</b><br><span class="tag" style="background:#e7f6ec;color:#15803d">Admission open</span></div>
+      <div class="card"><b>Matric (9–10)</b><br><span class="tag" style="background:#fdecec;color:#b91c1c">Closed</span></div></div></div>
+  <div class="sec"><div class="lbl">Why us</div>
+    <div class="grid g4"><div class="stat"><b>1,200+</b>Students</div><div class="stat"><b>85</b>Teachers</div><div class="stat"><b>98%</b>Matric pass 2025</div><div class="stat"><b>3</b>Campuses</div></div></div>
+  <div class="sec"><div class="lbl">What parents say</div>
+    <div class="grid g2"><div class="card">⭐⭐⭐⭐⭐<br>“My son's results improved in one year.” <b>— Mrs. Rafiq</b></div><div class="card">⭐⭐⭐⭐⭐<br>“Teachers really care.” <b>— Ali Raza, Class 9</b></div></div></div>
+  <div class="sec"><div class="lbl">FAQ</div>
+    <div class="card" style="margin-bottom:5px">＋ What are the school timings?</div><div class="card">＋ Is transport available?</div></div>
+  <div class="sec grid g2"><div><div class="lbl">Contact</div><h4>Visit us</h4>
+    <p>📍 Main Boulevard, Lahore<br>📞 042-111-222-333<br>💬 WhatsApp 0300-1234567<br>🕘 Mon–Sat, 8am – 2pm</p></div><div class="map">Google map</div></div>
+  <div class="foot">© Green Valley School System · Facebook · Instagram · Powered by Blue Ocean</div>
+</div></div>
+<div class="card-body"><h3>B. Modern</h3><p>Neela gradient banner, gol kone aur halke saaye. Taaza aur naya look, academies aur coaching par khoob jachta hai.</p></div>
+</div>
+</div>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import { ArrowLeft, MessageSquarePlus, Search, Send } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -25,28 +25,31 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { EmptyState } from "@/components/shared/empty-state"
-import type { Thread } from "@/lib/mock/communication"
+import type { Contact, Thread } from "@/lib/comms-rules"
 import { initials } from "@/lib/format"
-import { TODAY, formatDate } from "@/lib/time"
+import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
-
-export type Contact = { name: string; role: string }
-
-const stamp = (at: string) =>
-  at.slice(0, 10) === TODAY
-    ? at.slice(11)
-    : `${formatDate(at.slice(0, 10), { day: "numeric", month: "short" })} ${at.slice(11)}`
+import { readThread, sendMessage } from "@/server/modules/comms/actions"
 
 /** Direct messages between staff, trainers, students and parents (where permissions allow). */
 export function MessagesInbox({
   initial,
   contacts,
+  now,
 }: {
   initial: Thread[]
   contacts: Contact[]
+  /** Campus "YYYY-MM-DD HH:MM" when the page loaded. */
+  now: string
 }) {
+  const today = now.slice(0, 10)
+  const stamp = (at: string) =>
+    at.slice(0, 10) === today
+      ? at.slice(11)
+      : `${formatDate(at.slice(0, 10), { day: "numeric", month: "short" })} ${at.slice(11)}`
+  const [pending, startTransition] = useTransition()
   const [threads, setThreads] = useState(initial)
-  const [openId, setOpenId] = useState<string | null>(initial[0]?.id ?? null)
+  const [openId, setOpenId] = useState<string | null>(null)
   const [query, setQuery] = useState("")
   const [draft, setDraft] = useState("")
   const [composing, setComposing] = useState(false)
@@ -59,52 +62,82 @@ export function MessagesInbox({
     `${t.with} ${t.subject}`.toLowerCase().includes(query.toLowerCase()),
   )
 
+  const nowStamp = () => {
+    const d = new Date()
+    const time = d.toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "Asia/Karachi",
+    })
+    const date = d.toLocaleDateString("en-CA", { timeZone: "Asia/Karachi" })
+    return `${date} ${time}`
+  }
+
   function open(id: string) {
     setOpenId(id)
+    if (!threads.find((t) => t.id === id)?.unread) return
     setThreads((all) => all.map((t) => (t.id === id ? { ...t, unread: 0 } : t)))
+    startTransition(() => void readThread({ threadId: id }))
   }
 
   function send() {
     if (!current || !draft.trim()) return
-    const msg = {
-      from: "me",
-      body: draft.trim(),
-      at: `${TODAY} ${new Date().toTimeString().slice(0, 5)}`,
-    }
+    const body = draft.trim()
+    const msg = { from: "me", body, at: nowStamp() }
     setThreads((all) =>
       all.map((t) =>
         t.id === current.id ? { ...t, messages: [...t.messages, msg] } : t,
       ),
     )
     setDraft("")
+    startTransition(async () => {
+      const r = await sendMessage({ threadId: current.id, body })
+      if (!r.ok) {
+        toast.error(r.error)
+        setThreads((all) =>
+          all.map((t) =>
+            t.id === current.id
+              ? { ...t, messages: t.messages.filter((m) => m !== msg) }
+              : t,
+          ),
+        )
+        setDraft(body)
+      }
+    })
   }
 
   function startThread() {
-    const contact = contacts.find((c) => c.name === to)!
-    const id = `th-new-${threads.length}`
-    setThreads((all) => [
-      {
-        id,
-        with: contact.name,
-        withRole: contact.role,
-        subject: subject.trim(),
-        unread: 0,
-        messages: [
-          {
-            from: "me",
-            body: first.trim(),
-            at: `${TODAY} ${new Date().toTimeString().slice(0, 5)}`,
-          },
-        ],
-      },
-      ...all,
-    ])
-    setOpenId(id)
-    setComposing(false)
-    setSubject("")
-    setFirst("")
-    setTo(null)
-    toast.success(`Message sent to ${contact.name}`)
+    const contact = contacts.find((c) => c.id === to)!
+    const body = first.trim()
+    const title = subject.trim()
+    startTransition(async () => {
+      const r = await sendMessage({
+        toUserId: contact.id,
+        subject: title,
+        body,
+      })
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      setThreads((all) => [
+        {
+          id: r.data.threadId,
+          with: contact.name,
+          withRole: contact.role,
+          subject: title,
+          unread: 0,
+          messages: [{ from: "me", body, at: nowStamp() }],
+        },
+        ...all,
+      ])
+      setOpenId(r.data.threadId)
+      setComposing(false)
+      setSubject("")
+      setFirst("")
+      setTo(null)
+      toast.success(`Message sent to ${contact.name}`)
+    })
   }
 
   return (
@@ -134,8 +167,13 @@ export function MessagesInbox({
             </Button>
           </div>
           <ul className="flex-1 overflow-y-auto">
+            {!shown.length && (
+              <li className="px-3 py-6 text-center text-sm text-muted-foreground">
+                No conversations yet.
+              </li>
+            )}
             {shown.map((t) => {
-              const last = t.messages.at(-1)!
+              const last = t.messages.at(-1) ?? { from: "", body: "", at: now }
               return (
                 <li key={t.id}>
                   <button
@@ -260,7 +298,7 @@ export function MessagesInbox({
                   type="submit"
                   size="icon"
                   aria-label="Send"
-                  disabled={!draft.trim()}
+                  disabled={!draft.trim() || pending}
                 >
                   <Send />
                 </Button>
@@ -290,7 +328,7 @@ export function MessagesInbox({
               <Select
                 value={to}
                 items={contacts.map((c) => ({
-                  value: c.name,
+                  value: c.id,
                   label: `${c.name} · ${c.role}`,
                 }))}
                 onValueChange={setTo}
@@ -300,7 +338,7 @@ export function MessagesInbox({
                 </SelectTrigger>
                 <SelectContent>
                   {contacts.map((c) => (
-                    <SelectItem key={c.name} value={c.name}>
+                    <SelectItem key={c.id} value={c.id}>
                       {c.name} · {c.role}
                     </SelectItem>
                   ))}
@@ -330,7 +368,9 @@ export function MessagesInbox({
               Cancel
             </Button>
             <Button
-              disabled={!to || subject.trim().length < 2 || !first.trim()}
+              disabled={
+                pending || !to || subject.trim().length < 2 || !first.trim()
+              }
               onClick={startThread}
             >
               <Send /> Send

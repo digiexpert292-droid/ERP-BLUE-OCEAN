@@ -20,7 +20,9 @@ export type InstituteRow = {
   studentLimit: number
   usage: number
   campuses: number
-  mrr: number
+  staff: number
+  /** Plan price for the current students (no billing yet). */
+  bill: number
   createdOn: string
   lastActive: string
 }
@@ -85,10 +87,13 @@ const columns: ColumnDef<InstituteRow>[] = [
     },
   },
   { accessorKey: "campuses", header: "Campuses" },
+  { accessorKey: "staff", header: "Staff logins" },
   {
-    accessorKey: "mrr",
-    header: ({ column }) => <SortableHeader column={column} title="MRR" />,
-    meta: { label: "MRR" },
+    accessorKey: "bill",
+    header: ({ column }) => (
+      <SortableHeader column={column} title="Plan price" />
+    ),
+    meta: { label: "Plan price" },
     cell: ({ getValue }) => {
       const v = getValue<number>()
       return v ? (

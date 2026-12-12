@@ -2,16 +2,20 @@ import { Suspense } from "react"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { AppSidebar } from "@/components/layout/app-sidebar"
 import { AppTopbar } from "@/components/layout/app-topbar"
+import { BottomNav } from "@/components/layout/bottom-nav"
 import { IdleLogout } from "@/components/layout/idle-logout"
-import { DemoDataBanner } from "@/components/layout/demo-data-banner"
 import { ModuleGate } from "@/components/layout/module-gate"
+import { ViewerProvider } from "@/components/layout/viewer-provider"
 import { portalMeta, type Portal } from "@/lib/navigation"
+import { cn } from "@/lib/utils"
+import { requirePortal } from "@/server/auth/viewer"
+import { getContext } from "@/server/context/context"
+import { myNotifications } from "@/server/modules/comms/notifications"
 
-// Sidebar and topbar read the URL, so the shell sits in one Suspense boundary.
-// Menu pages know the URL at build time; the fallback only shows for unknown
-// URLs (which then render the 404 page). The provider must be inside the same
-// boundary: its mobile flag updates right after hydration, and a boundary that
-// had not hydrated yet would then mismatch the server HTML.
+// The shell reads the session (and the sidebar reads the URL), so it sits in one
+// Suspense boundary. The provider must be inside the same boundary: its mobile
+// flag updates right after hydration, and a boundary that had not hydrated yet
+// would then mismatch the server HTML.
 export function PortalShell({
   portal,
   children,
@@ -21,19 +25,45 @@ export function PortalShell({
 }) {
   return (
     <Suspense fallback={<div className="min-h-svh w-full bg-muted/40" />}>
+      <SignedInShell portal={portal}>{children}</SignedInShell>
+    </Suspense>
+  )
+}
+
+/** Signed out → sign-in; another role's portal → the person's own home. */
+async function SignedInShell({
+  portal,
+  children,
+}: {
+  portal: Portal
+  children: React.ReactNode
+}) {
+  const { name, email, role } = await requirePortal(portal)
+  const notifications =
+    portal === "platform"
+      ? { items: [], unread: 0 }
+      : await myNotifications(await getContext(), { limit: 4 })
+  const hasBottomNav = portal === "student" || portal === "parent"
+  return (
+    <ViewerProvider viewer={{ name, email, role }}>
       <SidebarProvider>
         <AppSidebar portal={portal} />
         <SidebarInset className="min-w-0 bg-muted/40 dark:bg-background">
-          <AppTopbar portal={portal} />
-          <div className="mx-auto w-full max-w-[1400px] flex-1 p-4 sm:p-6">
-            <DemoDataBanner />
+          <AppTopbar portal={portal} notifications={notifications} />
+          <div
+            className={cn(
+              "mx-auto w-full max-w-[1400px] flex-1 p-4 sm:p-6",
+              hasBottomNav && "pb-24 md:pb-6",
+            )}
+          >
             <ModuleGate homeHref={portalMeta[portal].home}>
               {children}
             </ModuleGate>
           </div>
         </SidebarInset>
+        {hasBottomNav && <BottomNav portal={portal} />}
         <IdleLogout />
       </SidebarProvider>
-    </Suspense>
+    </ViewerProvider>
   )
 }

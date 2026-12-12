@@ -1,16 +1,20 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { RoomsManager } from "@/components/academics/rooms-manager"
-import { batches, rooms } from "@/lib/mock/academics"
+import { getContext } from "@/server/context/context"
+import { listRooms } from "@/server/modules/academics/rooms"
 
 export const metadata: Metadata = { title: "Rooms" }
 
+async function Rooms() {
+  return <RoomsManager initial={await listRooms(await getContext())} />
+}
+
 export default function RoomsPage() {
   return (
-    <RoomsManager
-      initial={rooms.map((r) => ({
-        ...r,
-        batches: batches.filter((b) => b.roomId === r.id).map((b) => b.code),
-      }))}
-    />
+    <Suspense fallback={<DetailSkeleton />}>
+      <Rooms />
+    </Suspense>
   )
 }

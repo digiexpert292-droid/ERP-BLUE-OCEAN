@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import { Award, CheckCircle2, Eye, XCircle } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -33,26 +34,12 @@ import {
   CertificateView,
   type CertificateData,
 } from "@/components/exams/exam-ui"
-import type { CertificateTemplate, Check } from "@/lib/mock/exams"
-import { TODAY } from "@/lib/time"
+import type { CertificateTemplate, Check } from "@/lib/exam-rules"
+import { campusToday } from "@/lib/time"
+import { EmptyState } from "@/components/shared/empty-state"
+import type { Candidate } from "@/server/modules/certificates/issue"
+import { issueCertificates } from "@/server/modules/certificates/actions"
 import { cn } from "@/lib/utils"
-
-export type Candidate = {
-  studentId: string
-  name: string
-  fatherName: string
-  batchId: string
-  batch: string
-  course: string
-  programme: string
-  award: string | null
-  credits: number
-  results: Check
-  attendance: Check
-  fees: Check
-  /** Certificate numbers already issued, by template. */
-  issued: Record<string, string>
-}
 
 function CheckCell({ check, required }: { check: Check; required: boolean }) {
   const Icon = check.ok ? CheckCircle2 : XCircle
@@ -80,20 +67,34 @@ export function IssueCertificates({
   templates,
   batches,
   candidates,
-  firstNumber,
+  canIssue,
 }: {
   templates: CertificateTemplate[]
   batches: { id: string; code: string }[]
   candidates: Candidate[]
-  firstNumber: number
+  canIssue: boolean
 }) {
-  const [templateId, setTemplateId] = useState(templates[0]!.id)
-  const [batchId, setBatchId] = useState(batches[0]!.id)
+  const router = useRouter()
+  const [pending, start] = useTransition()
+  const [templateId, setTemplateId] = useState(templates[0]?.id ?? "")
+  const [batchId, setBatchId] = useState(batches[0]?.id ?? "")
   const [selected, setSelected] = useState<string[]>([])
   const [issued, setIssued] = useState<Record<string, string>>({})
-  const [counter, setCounter] = useState(firstNumber)
   const [preview, setPreview] = useState<CertificateData | null>(null)
-  const t = templates.find((x) => x.id === templateId)!
+  const t = templates.find((x) => x.id === templateId)
+
+  if (!t || !batches.length)
+    return (
+      <EmptyState
+        icon={Award}
+        title={!t ? "No active certificate template" : "No students to certify"}
+        description={
+          !t
+            ? "Create a template and turn it on under Certificate templates."
+            : "Students on running batches appear here."
+        }
+      />
+    )
 
   const rows = candidates
     .filter((c) => c.batchId === batchId)
@@ -110,32 +111,35 @@ export function IssueCertificates({
   const dataFor = (c: Candidate, number: string): CertificateData => ({
     number,
     studentName: c.name,
-    studentId: c.studentId,
+    studentId: c.studentNo,
     fatherName: c.fatherName,
     course: c.course,
     programme: c.programme,
     award: c.award ?? undefined,
     credits: c.credits,
     batch: c.batch,
-    issued: TODAY,
+    issued: campusToday(),
   })
 
   function issue() {
-    const next = { ...issued }
-    let n = counter
-    selected.forEach((id) => {
-      next[`${templateId}:${id}`] = `BOIQ-2026-${String(n++).padStart(5, "0")}`
+    start(async () => {
+      const r = await issueCertificates({ templateId, studentIds: selected })
+      if (!r.ok) return void toast.error(r.error)
+      const next = { ...issued }
+      for (const x of r.data.issued)
+        next[`${templateId}:${x.studentId}`] = x.number
+      setIssued(next)
+      const n = r.data.issued.length
+      toast.success(`${n} certificate${n === 1 ? "" : "s"} issued`, {
+        description: r.data.skipped.length
+          ? `${r.data.skipped.length} skipped: ${r.data.skipped
+              .map((x) => x.reason)
+              .join("; ")}`
+          : "Students can download them from their portal.",
+      })
+      setSelected([])
+      router.refresh()
     })
-    setIssued(next)
-    setCounter(n)
-    toast.success(
-      `${selected.length} certificate${selected.length === 1 ? "" : "s"} issued`,
-      {
-        description:
-          "Numbers and QR codes created; students can download them from their portal. (Demo)",
-      },
-    )
-    setSelected([])
   }
 
   return (
@@ -183,7 +187,11 @@ export function IssueCertificates({
             ))}
           </SelectContent>
         </Select>
-        <Button className="ml-auto" disabled={!selected.length} onClick={issue}>
+        <Button
+          className="ml-auto"
+          disabled={!canIssue || pending || !selected.length}
+          onClick={issue}
+        >
           <Award /> Issue {selected.length || ""} certificate
           {selected.length === 1 ? "" : "s"}
         </Button>
@@ -236,7 +244,7 @@ export function IssueCertificates({
                 <TableCell>
                   <PersonCell
                     name={r.name}
-                    sub={r.studentId}
+                    sub={r.studentNo}
                     href={`/admin/students/${r.studentId}`}
                   />
                 </TableCell>

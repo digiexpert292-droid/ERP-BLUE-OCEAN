@@ -1,3 +1,5 @@
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import type { Metadata } from "next"
 import Link from "next/link"
 import {
@@ -5,11 +7,11 @@ import {
   Clock,
   CreditCard,
   FileQuestion,
-  Megaphone,
   NotebookPen,
   Video,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Progress } from "@/components/ui/progress"
 import {
   Card,
   CardAction,
@@ -21,58 +23,45 @@ import {
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { StatusBadge } from "@/components/shared/status-badge"
-import { gradeTone } from "@/components/exams/documents"
-import {
-  batchById,
-  courseById,
-  intakeById,
-  programmeOf,
-  roomById,
-} from "@/lib/mock/academics"
-import { announcements } from "@/lib/mock/communication"
-import { exams, resultsFor } from "@/lib/mock/exams"
-import { feeSummaryFor } from "@/lib/mock/finance"
-import { assignments, quizzes, submissionsFor } from "@/lib/mock/lms"
-import { CURRENT_STUDENT_ID, studentById, trainerById } from "@/lib/mock/people"
-import { NOW_TIME, sessionsForBatch } from "@/lib/mock/sessions"
+import { gradeTone } from "@/components/exams/exam-ui"
+import { LatestAnnouncements } from "@/components/communication/latest-announcements"
+import { listAnnouncements } from "@/server/modules/comms/announcements"
+import { myResults, upcomingExams } from "@/server/modules/exams/transcripts"
 import { formatMoney } from "@/lib/format"
-import { TODAY, formatDate, minutes } from "@/lib/time"
+import { addDays, campusToday, formatDate } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { ownStudentFees } from "@/server/modules/fees/stats"
+import { studentAttendance } from "@/server/modules/schedule/attendance-stats"
+import { ownStudent } from "@/server/modules/students/own"
+import { studentLearning } from "@/server/modules/lms/stats"
+import { listSessions } from "@/server/modules/schedule/sessions"
 
 export const metadata: Metadata = { title: "Dashboard" }
 
 const short = (d: string) => formatDate(d, { day: "numeric", month: "short" })
 
-export default function StudentDashboard() {
-  const me = studentById(CURRENT_STUDENT_ID)!
-  const batch = batchById(me.batchId)
-  const course = courseById(batch.courseId)
-  const fee = feeSummaryFor(me)
-  const due = fee.nextDue
-
-  const next = sessionsForBatch(batch.id).find(
-    (s) =>
-      (s.status === "Live" || s.status === "Scheduled") &&
-      (s.date > TODAY ||
-        (s.date === TODAY && minutes(s.end) > minutes(NOW_TIME))),
+async function StudentDashboardContent() {
+  const ctx = await getContext()
+  const today = campusToday()
+  const [upcoming, me, [fee], learning, [mine], exams, sent] =
+    await Promise.all([
+      listSessions(ctx, { from: today, to: addDays(today, 13) }),
+      ownStudent(ctx),
+      ownStudentFees(ctx),
+      studentLearning(ctx),
+      myResults(ctx),
+      upcomingExams(ctx, { days: 90 }),
+      listAnnouncements(ctx),
+    ])
+  const due = fee?.nextDue ?? null
+  const next = upcoming.find(
+    (s) => s.status === "Live" || s.status === "Scheduled",
   )
-  const startsIn =
-    next && next.date === TODAY ? minutes(next.start) - minutes(NOW_TIME) : null
+  const attendance = me ? (await studentAttendance(ctx, me.id)).rate : null
 
-  const work = assignments
-    .filter((a) => a.batchId === batch.id && a.status === "Published")
-    .filter(
-      (a) =>
-        submissionsFor(a).find((s) => s.studentId === me.id)?.status ===
-        "Not submitted",
-    )
-  const openQuizzes = quizzes.filter(
-    (q) =>
-      q.batchId === batch.id &&
-      q.status === "Published" &&
-      q.opens <= TODAY &&
-      q.closes >= TODAY,
-  )
-  const nextExam = exams.find((e) => e.batchId === batch.id && e.date >= TODAY)
+  // Assignments, quizzes and progress come from the database.
+  const { dueSoon: work, openQuizzes, progress } = learning
+  const nextExam = exams[0]
   const todo = [
     ...work.map((a) => ({
       key: a.id,
@@ -101,31 +90,20 @@ export default function StudentDashboard() {
       : []),
   ].sort((a, b) => a.due.localeCompare(b.due))
 
-  const news = announcements
-    .filter(
-      (a) =>
-        a.status === "Sent" &&
-        (a.audience.kind === "Everyone" ||
-          (a.audience.kind === "Role" && a.audience.value === "Students") ||
-          (a.audience.kind === "Batch" && a.audience.value === batch.code) ||
-          (a.audience.kind === "Course" && a.audience.value === course.name)),
-    )
-    .sort(
-      (a, b) =>
-        Number(b.pinned) - Number(a.pinned) || b.sendAt.localeCompare(a.sendAt),
-    )
-    .slice(0, 3)
-  const marks = resultsFor(me)
-    .filter((r) => r.published)
-    .reverse()
-    .slice(0, 4)
-  const low = me.attendance > 0 && me.attendance < 75
+  // Sent announcements addressed to this student, pinned first.
+  const news = sent.filter((a) => a.status === "Sent").slice(0, 3)
+  const marks = (mine?.results ?? []).slice().reverse().slice(0, 4)
+  const low = attendance !== null && attendance < 75
 
   return (
     <>
       <PageHeader
-        title={`Welcome back, ${me.name.split(" ")[0]}`}
-        description={`${programmeOf(course.id).short} · ${batch.code} · ${intakeById(batch.intakeId).name} intake`}
+        title={me ? `Welcome back, ${me.name.split(" ")[0]}` : "Welcome"}
+        description={
+          me?.batch
+            ? `${me.batch.programme} · ${me.batch.code} · ${me.batch.intake} intake`
+            : "You are not enrolled in a batch yet."
+        }
       />
 
       {next && (
@@ -137,16 +115,11 @@ export default function StudentDashboard() {
             <div className="flex-1">
               <p className="text-xs font-medium tracking-wider text-wave-400 uppercase">
                 {next.status === "Live" ? "Live now" : "Next class"} ·{" "}
-                {next.date === TODAY ? "today" : short(next.date)} {next.start}{" "}
-                PKT
+                {next.date === today ? "today" : short(next.date)} {next.start}
               </p>
               <p className="mt-1 text-lg font-semibold">{next.topic}</p>
               <p className="text-sm text-white/70">
-                {trainerById(next.trainerId ?? "")?.name ?? "Trainer"} ·{" "}
-                {roomById(next.roomId).name}
-                {startsIn !== null &&
-                  startsIn > 0 &&
-                  ` · starts in ${startsIn} min`}
+                {next.trainers.join(", ") || "Trainer"} · {next.room}
               </p>
             </div>
             {next.joinUrl && (
@@ -167,7 +140,7 @@ export default function StudentDashboard() {
       <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Attendance"
-          value={me.attendance ? `${me.attendance}%` : "—"}
+          value={attendance === null ? "—" : `${attendance}%`}
           icon={CalendarCheck}
           tone={low ? "danger" : "success"}
           hint={low ? "below 75% limit" : "keep it above 75%"}
@@ -177,7 +150,7 @@ export default function StudentDashboard() {
           value={String(work.length)}
           icon={NotebookPen}
           tone="ocean"
-          hint={work[0] ? `next due ${short(work[0].due)}` : "all caught up"}
+          hint={work[0] ? `next due ${short(work[0].due)}` : "nothing due this week"}
         />
         <StatCard
           label="Open quizzes"
@@ -192,19 +165,17 @@ export default function StudentDashboard() {
         />
         <StatCard
           label="Fee due"
-          value={
-            due
-              ? formatMoney(due.amount + due.lateFee - due.paid, fee.currency)
-              : "—"
-          }
+          value={due ? formatMoney(due.amount, due.currency) : "—"}
           icon={CreditCard}
           tone={
-            due?.status === "Overdue" ? "danger" : due ? "warning" : "success"
+            fee?.status === "Overdue" ? "danger" : due ? "warning" : "success"
           }
           hint={
             due
-              ? `${due.label.toLowerCase()} · ${short(due.due)}`
-              : "all fees paid"
+              ? `${due.label.toLowerCase()} · ${short(due.dueOn)}`
+              : fee?.invoices.length
+                ? "all fees paid"
+                : "no fees yet"
           }
         />
       </div>
@@ -240,14 +211,14 @@ export default function StudentDashboard() {
                     </span>
                     <StatusBadge
                       status={
-                        p.due === TODAY
+                        p.due === today
                           ? "Due today"
                           : p.type === "Exam"
                             ? "Upcoming"
                             : "Pending"
                       }
                       tone={
-                        p.due === TODAY
+                        p.due === today
                           ? "danger"
                           : p.type === "Exam"
                             ? "info"
@@ -259,7 +230,7 @@ export default function StudentDashboard() {
               ))}
               {!todo.length && (
                 <li className="py-3 text-sm text-muted-foreground">
-                  Nothing due right now.
+                  Nothing due this week.
                 </li>
               )}
             </ul>
@@ -269,25 +240,47 @@ export default function StudentDashboard() {
           <CardHeader>
             <CardTitle>Announcements</CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-3">
-            {news.map((a) => (
-              <div key={a.id} className="flex gap-3">
-                <Megaphone className="mt-0.5 size-4 shrink-0 text-ocean-500" />
-                <div>
-                  <p className="text-sm font-medium">{a.title}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {formatDate(a.sendAt.slice(0, 10), {
-                      day: "numeric",
-                      month: "short",
-                    })}{" "}
-                    · {a.author}
-                  </p>
-                </div>
-              </div>
-            ))}
+          <CardContent>
+            <LatestAnnouncements items={news} />
           </CardContent>
         </Card>
       </div>
+
+      {progress.length > 0 && (
+        <Card className="mt-4">
+          <CardHeader>
+            <CardTitle>My progress</CardTitle>
+            <CardDescription>Lessons completed per course</CardDescription>
+            <CardAction>
+              <Button
+                variant="ghost"
+                size="sm"
+                nativeButton={false}
+                render={<Link href="/student/courses" />}
+              >
+                My courses
+              </Button>
+            </CardAction>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2">
+            {progress.map((c) => (
+              <Link
+                key={c.id}
+                href={`/student/courses/${c.id}`}
+                className="grid gap-2 hover:text-ocean-600 dark:hover:text-wave-400"
+              >
+                <span className="flex items-center justify-between gap-3 text-sm">
+                  <span className="truncate font-medium">{c.name}</span>
+                  <span className="text-muted-foreground tabular-nums">
+                    {c.percent}%
+                  </span>
+                </span>
+                <Progress value={c.percent} />
+              </Link>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="mt-4">
         <CardHeader>
@@ -336,5 +329,13 @@ export default function StudentDashboard() {
         </CardContent>
       </Card>
     </>
+  )
+}
+
+export default function StudentDashboard() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <StudentDashboardContent />
+    </Suspense>
   )
 }

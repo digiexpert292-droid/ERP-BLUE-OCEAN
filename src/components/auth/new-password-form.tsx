@@ -4,7 +4,8 @@ import { useState } from "react"
 import Link from "next/link"
 import { Controller, useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { CheckCircle2, KeyRound, Loader2 } from "lucide-react"
+import { AlertCircle, CheckCircle2, KeyRound, Loader2 } from "lucide-react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
   Field,
@@ -23,10 +24,15 @@ import {
   type NewPasswordValues,
 } from "@/lib/validators/auth"
 
+export type NewPasswordResult =
+  { ok: true; note?: string } | { ok: false; error: string }
+
 type NewPasswordFormProps = {
   submitLabel: string
   successTitle: string
   successText: string
+  /** Saves the password; a note replaces the success text. */
+  submit: (values: NewPasswordValues) => Promise<NewPasswordResult>
 }
 
 /** Shared by reset-password and invite set-password. */
@@ -34,25 +40,29 @@ export function NewPasswordForm({
   submitLabel,
   successTitle,
   successText,
+  submit,
 }: NewPasswordFormProps) {
-  const [done, setDone] = useState(false)
+  const [done, setDone] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const form = useForm<NewPasswordValues>({
     resolver: zodResolver(newPasswordSchema),
     defaultValues: { password: "", confirm: "" },
   })
   const password = useWatch({ control: form.control, name: "password" })
 
-  async function onSubmit() {
-    await new Promise((r) => setTimeout(r, 600)) // stands in for the API call
-    setDone(true)
+  async function onSubmit(values: NewPasswordValues) {
+    setError(null)
+    const result = await submit(values)
+    if (result.ok) setDone(result.note ?? successText)
+    else setError(result.error)
   }
 
-  if (done) {
+  if (done !== null) {
     return (
       <div className="rounded-xl border bg-card p-6 text-center">
         <CheckCircle2 className="mx-auto size-10 text-success" />
         <h2 className="mt-3 font-semibold">{successTitle}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{successText}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{done}</p>
         <Button
           className="mt-5 w-full"
           nativeButton={false}
@@ -67,6 +77,12 @@ export function NewPasswordForm({
   return (
     <form onSubmit={form.handleSubmit(onSubmit)} noValidate>
       <FieldGroup className="gap-5">
+        {error && (
+          <Alert variant="destructive">
+            <AlertCircle />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
         <Controller
           name="password"
           control={form.control}

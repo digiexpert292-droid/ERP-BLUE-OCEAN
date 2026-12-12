@@ -1,68 +1,73 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import { FileClock, FileWarning, FileX2, Files } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { ContractsTable } from "@/components/hr/contracts-table"
-import { contractState, contracts, employeeById } from "@/lib/mock/hr"
-import { formatMoney } from "@/lib/format"
+import { campusToday } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import { listContracts } from "@/server/modules/hr/contracts"
 
 export const metadata: Metadata = { title: "Contracts" }
 
-export default function ContractsPage() {
-  const rows = contracts.map((c) => {
-    const e = employeeById(c.employeeId)!
-    return {
-      employeeId: e.id,
-      name: e.name,
-      designation: e.designation,
-      href:
-        e.kind === "Staff" ? `/admin/staff/${e.id}` : `/admin/trainers/${e.id}`,
-      kind: c.kind,
-      start: c.start,
-      end: c.end,
-      pay:
-        e.payBasis === "Hourly"
-          ? `${formatMoney(e.rate!)} / hour`
-          : `${formatMoney(e.salary!)} / month`,
-      state: contractState(c),
-      documents: c.documents,
-      missing: c.documents.filter((d) => !d.uploaded).length,
-    }
-  })
+async function Contracts() {
+  const ctx = await getContext()
+  const today = campusToday()
+  const [rows, canEdit] = await Promise.all([
+    listContracts(ctx),
+    canDo(ctx, "staff", "full"),
+  ])
+  const count = (state: string) => rows.filter((r) => r.state === state).length
   return (
     <>
-      <PageHeader
-        title="Contracts & documents"
-        description="Employment terms used by payroll, with signed copies and ID documents."
-      />
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Contracts" value={String(rows.length)} icon={Files} />
+        <StatCard
+          label="Contracts"
+          value={String(rows.length - count("No contract"))}
+          icon={Files}
+        />
         <StatCard
           label="Ending in 90 days"
-          value={String(rows.filter((r) => r.state === "Ending soon").length)}
+          value={String(count("Ending soon"))}
           icon={FileClock}
           tone="warning"
         />
         <StatCard
           label="Expired"
-          value={String(rows.filter((r) => r.state === "Expired").length)}
+          value={String(count("Expired"))}
           icon={FileX2}
           tone="danger"
         />
         <StatCard
-          label="Missing documents"
-          value={String(rows.reduce((n, r) => n + r.missing, 0))}
+          label="No contract yet"
+          value={String(count("No contract"))}
           icon={FileWarning}
           tone="ocean"
-          hint={`${rows.filter((r) => r.missing).length} people`}
+          hint={`${rows.filter((r) => r.kind && !r.fileKey).length} without a signed copy`}
         />
       </div>
       <Card className="gap-0 py-0">
         <CardContent className="p-4">
-          <ContractsTable initial={rows} />
+          <ContractsTable rows={rows} today={today} canEdit={canEdit} />
         </CardContent>
       </Card>
+    </>
+  )
+}
+
+export default function ContractsPage() {
+  return (
+    <>
+      <PageHeader
+        title="Contracts"
+        description="Employment terms payroll uses: pay, allowances, leave and the signed copy. Staff and trainers need a login to be on HR."
+      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Contracts />
+      </Suspense>
     </>
   )
 }

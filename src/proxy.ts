@@ -1,21 +1,26 @@
 import { NextResponse, type NextRequest } from "next/server"
+import { getSessionCookie } from "better-auth/cookies"
 import { guardRedirect } from "@/lib/guard"
-import { SESSION_COOKIE, decodeSession } from "@/lib/session"
-import { tenantRewrite } from "@/lib/tenancy"
+import { lockedModuleFor } from "@/lib/modules"
+import { resolveTenantSlug, tenantRewrite } from "@/lib/tenancy"
+import { enabledModulesFor } from "@/server/tenants/modules-cache"
 
-const portals = new Set(["admin", "trainer", "student", "platform"])
+const portals = new Set(["admin", "trainer", "student", "parent", "platform"])
 
-// 1. Optimistic route guard: signed-out visitors go to sign-in, and each role stays
-//    in its own portal. Real authorization is enforced again in the API (backend phase).
-// 2. The institute comes from the sub-domain and is added as the first path segment
-//    (`greenvalley.localhost/admin` → `/greenvalley/admin`), so visible URLs never change.
-export function proxy(request: NextRequest) {
+// 1. Optimistic route guard: portals need a session cookie, so signed-out
+//    visitors go straight to sign-in. The server checks the session itself and
+//    the person's role in each portal layout (requirePortal).
+// 2. Module locks: a path whose module is switched off for the institute is
+//    rewritten to the locked screen, so that page never renders or sends data.
+// 3. The institute is added as the first path segment (`/admin` →
+//    `/blue-ocean/admin`), so visible URLs never change.
+export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl
   const portal = pathname.split("/")[1] ?? ""
 
   if (portals.has(portal)) {
-    const session = decodeSession(request.cookies.get(SESSION_COOKIE)?.value)
-    const verdict = guardRedirect(portal, session?.role ?? null)
+    const hasSession = !!getSessionCookie(request, { cookiePrefix: "bo" })
+    const verdict = guardRedirect(hasSession)
     if (verdict) {
       const url = new URL(verdict.redirect, request.url)
       if (verdict.redirect === "/login")
@@ -28,6 +33,12 @@ export function proxy(request: NextRequest) {
   if (!target) return NextResponse.next()
   const url = request.nextUrl.clone()
   url.pathname = target
+
+  const slug = resolveTenantSlug(request.headers.get("host"))
+  const enabled = slug ? await enabledModulesFor(slug) : null
+  const locked = enabled ? lockedModuleFor(pathname, enabled) : null
+  if (locked) url.pathname = `/${slug}/locked/${locked}`
+
   return NextResponse.rewrite(url)
 }
 

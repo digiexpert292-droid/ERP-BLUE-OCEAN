@@ -20,7 +20,7 @@ export type ClassRow = {
   trainer: string
   room: string
   status: string
-  joinUrl?: string
+  joinUrl: string | null
 }
 
 const columns: ColumnDef<ClassRow>[] = [

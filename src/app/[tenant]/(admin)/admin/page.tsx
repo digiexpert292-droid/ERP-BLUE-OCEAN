@@ -1,6 +1,5 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
-import { cookies } from "next/headers"
 import Link from "next/link"
 import { Plus, UserPlus } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -13,9 +12,28 @@ import {
   HrDashboard,
   OwnerDashboard,
 } from "@/components/dashboard/role-dashboards"
-import { users } from "@/lib/mock/users"
+import { DailySummary } from "@/components/ai/daily-summary"
+import { SetupChecklist } from "@/components/setup/setup-checklist"
+import { getContext } from "@/server/context/context"
+import { listTickets } from "@/server/modules/comms/tickets"
+import { canReadFees } from "@/server/modules/fees/access"
+import { dashboardMoney } from "@/server/modules/fees/stats"
+import { monthlyIncomeExpense } from "@/server/modules/accounting/statements"
+import { deskLearning } from "@/server/modules/lms/stats"
+import { deskExams } from "@/server/modules/exams/results"
+import { deskHr, hrHome } from "@/server/modules/hr/home"
+import { payrollRuns } from "@/server/modules/hr/payroll"
+import { upcomingExams } from "@/server/modules/exams/transcripts"
+import { setupDone } from "@/server/modules/setup/setup"
+import { studentNumbers } from "@/server/modules/students/dashboard"
+import { canDo } from "@/server/guards/guards"
+import { dashboardInsights } from "@/server/modules/insights/dashboard"
+import { lowAttendance } from "@/server/modules/schedule/attendance-stats"
+import { listSessions } from "@/server/modules/schedule/sessions"
+import { campusGreeting, campusToday } from "@/lib/time"
+import { getTenant } from "@/lib/tenant-server"
 import { roles, type RoleKey } from "@/lib/rbac"
-import { SESSION_COOKIE, decodeSession } from "@/lib/session"
+import { getViewer } from "@/lib/viewer-server"
 import { cn } from "@/lib/utils"
 
 export const metadata: Metadata = { title: "Dashboard" }
@@ -30,17 +48,17 @@ const views = [
 
 type ViewKey = (typeof views)[number]["key"]
 
-const greeting = "Good morning"
-
 async function Dashboard({
+  params,
   searchParams,
 }: {
+  params: Promise<{ tenant: string }>
   searchParams: Promise<{ as?: string }>
 }) {
-  const session = decodeSession((await cookies()).get(SESSION_COOKIE)?.value)
-  // Platform staff never reach this page (proxy sends them to /platform).
-  const role = (session?.role ?? "super_admin") as RoleKey
-  const user = users.find((u) => u.id === session?.userId)
+  const tenant = await getTenant(params)
+  const viewer = await getViewer()
+  // The portal shell only lets institute admins in; builds have no viewer.
+  const role: RoleKey = viewer?.role ?? "super_admin"
   const own =
     views.find((v) => (v.roles as readonly string[]).includes(role))?.key ??
     "owner"
@@ -51,14 +69,60 @@ async function Dashboard({
     canSwitch && views.some((v) => v.key === asParam)
       ? (asParam as ViewKey)
       : own
-  const first = (user?.name ?? "Ayesha Khan")
-    .replace(/^Dr\.\s+/, "")
-    .split(" ")[0]
+  const ctx = await getContext()
+  const today = campusToday()
+  const wantsMoney = view === "owner" || view === "accounts"
+  const wantsLearning = view === "owner" || view === "coordinator"
+  const [
+    numbers,
+    done,
+    classes,
+    money,
+    months,
+    desk,
+    exams,
+    hr,
+    payroll,
+    tickets,
+    insights,
+    low,
+  ] = await Promise.all([
+    studentNumbers(ctx),
+    view === "owner" ? setupDone(ctx) : [],
+    (await canDo(ctx, "timetable", "view"))
+      ? listSessions(ctx, { from: today, to: today })
+      : [],
+    wantsMoney && (await canReadFees(ctx)) ? dashboardMoney(ctx) : null,
+    wantsMoney && (await canDo(ctx, "expenses", "view"))
+      ? monthlyIncomeExpense(ctx)
+      : null,
+    wantsLearning
+      ? Promise.all([deskExams(ctx), deskLearning(ctx)]).then((x) => x.flat())
+      : [],
+    view === "coordinator" ? upcomingExams(ctx, { days: 21 }) : [],
+    view === "hr" && (await canDo(ctx, "staff", "view"))
+      ? Promise.all([hrHome(ctx), deskHr(ctx)])
+      : null,
+    view === "accounts" &&
+    (await canDo(ctx, "expenses", "view")) &&
+    ctx.modules.has("payroll")
+      ? payrollRuns(ctx).then((r) => r[0] ?? null)
+      : null,
+    view === "front_desk"
+      ? listTickets(ctx).then((t) => t.filter((x) => x.status !== "Resolved"))
+      : [],
+    dashboardInsights(ctx),
+    view === "coordinator" && (await canDo(ctx, "attendance", "view"))
+      ? lowAttendance(ctx)
+      : [],
+  ])
+  const learning = desk
+  const first = (viewer?.name ?? "").replace(/^Dr\.\s+/, "").split(" ")[0]
 
   return (
     <>
       <PageHeader
-        title={`${greeting}, ${first}`}
+        title={`${campusGreeting()}, ${first}`}
         description={`${roles.find((r) => r.key === role)?.label ?? "Admin"} · here is what needs you today.`}
         actions={
           view === "owner" && (
@@ -101,16 +165,53 @@ async function Dashboard({
           ))}
         </nav>
       )}
-      {view === "owner" && <OwnerDashboard />}
-      {view === "coordinator" && <CoordinatorDashboard />}
-      {view === "accounts" && <AccountsDashboard />}
-      {view === "front_desk" && <FrontDeskDashboard />}
-      {view === "hr" && <HrDashboard />}
+      {view === "owner" && (
+        <SetupChecklist name={tenant.branding.displayName} done={done} />
+      )}
+      {view === "owner" && <DailySummary />}
+      {view === "owner" && (
+        <OwnerDashboard
+          numbers={numbers}
+          classes={classes}
+          money={money}
+          months={months}
+          learning={learning}
+          insights={insights}
+        />
+      )}
+      {view === "coordinator" && (
+        <CoordinatorDashboard
+          classes={classes}
+          learning={learning}
+          exams={exams}
+          insights={insights}
+          low={low}
+        />
+      )}
+      {view === "accounts" && (
+        <AccountsDashboard
+          money={money}
+          months={months}
+          payroll={payroll}
+          financeApprovals={insights.financeApprovals}
+        />
+      )}
+      {view === "front_desk" && (
+        <FrontDeskDashboard
+          numbers={numbers}
+          classes={classes}
+          tickets={tickets}
+        />
+      )}
+      {view === "hr" && (
+        <HrDashboard home={hr?.[0] ?? null} desk={hr?.[1] ?? []} />
+      )}
     </>
   )
 }
 
 export default function AdminDashboard({
+  params,
   searchParams,
 }: PageProps<"/[tenant]/admin">) {
   return (
@@ -127,7 +228,7 @@ export default function AdminDashboard({
         </div>
       }
     >
-      <Dashboard searchParams={searchParams} />
+      <Dashboard params={params} searchParams={searchParams} />
     </Suspense>
   )
 }

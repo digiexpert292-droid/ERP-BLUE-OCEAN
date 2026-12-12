@@ -5,20 +5,7 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { DataTable, SortableHeader } from "@/components/shared/data-table"
 import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
 import { formatDate } from "@/lib/time"
-
-export type QuizRow = {
-  id: string
-  title: string
-  batch: string
-  questions: number
-  marks: number
-  timeLimit: number
-  opens: string
-  closes: string
-  attempts: number
-  status: string
-  createdBy: string
-}
+import type { QuizRow } from "@/server/modules/lms/quizzes"
 
 const tones: Record<string, StatusTone> = {
   Draft: "neutral",

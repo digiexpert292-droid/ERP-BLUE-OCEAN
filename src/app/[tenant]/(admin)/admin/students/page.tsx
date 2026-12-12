@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import Link from "next/link"
 import {
   AlertTriangle,
@@ -10,45 +11,24 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
+import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
-import {
-  StudentsTable,
-  type StudentRow,
-} from "@/components/people/students-table"
-import {
-  batchById,
-  intakeById,
-  programmeOf,
-  programmes,
-} from "@/lib/mock/academics"
-import { feeSummaryFor } from "@/lib/mock/finance"
-import { students } from "@/lib/mock/people"
+import { StudentsTable } from "@/components/people/students-table"
+import { getContext } from "@/server/context/context"
+import { listStudents } from "@/server/modules/students/students"
 
 export const metadata: Metadata = { title: "Students" }
 
-export default function StudentsPage() {
-  const rows: StudentRow[] = students.map((s) => {
-    const batch = batchById(s.batchId)
-    const fee = feeSummaryFor(s)
-    return {
-      id: s.id,
-      name: s.name,
-      programme: programmeOf(batch.courseId).short,
-      batch: batch.code,
-      intake: intakeById(batch.intakeId).name,
-      attendance: s.attendance,
-      feeStatus: fee.status,
-      balance: fee.balance,
-      currency: fee.currency,
-      status: s.status,
-    }
-  })
-  const active = students.filter((s) => s.status === "Active").length
-  const low = students.filter(
-    (s) => s.attendance > 0 && s.attendance < 75,
-  ).length
+async function Students() {
+  const rows = await listStudents(await getContext())
+  const active = rows.filter((s) => s.status === "Active").length
+  const low = rows.filter((s) => s.attendance > 0 && s.attendance < 75).length
   const overdue = rows.filter((r) => r.feeStatus === "Overdue").length
+  const programmes = [
+    ...new Set(rows.map((r) => r.programme).filter((p) => p !== "—")),
+  ].sort()
 
   return (
     <>
@@ -76,7 +56,7 @@ export default function StudentsPage() {
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="All students"
-          value={String(students.length)}
+          value={String(rows.length)}
           icon={GraduationCap}
         />
         <StatCard
@@ -98,14 +78,27 @@ export default function StudentsPage() {
           tone="danger"
         />
       </div>
-      <Card className="gap-0 py-0">
-        <CardContent className="p-4">
-          <StudentsTable
-            data={rows}
-            programmes={programmes.map((p) => p.short)}
-          />
-        </CardContent>
-      </Card>
+      {rows.length === 0 ? (
+        <EmptyState
+          icon={GraduationCap}
+          title="No students yet"
+          description="Add a student, or import a list from a CSV file."
+        />
+      ) : (
+        <Card className="gap-0 py-0">
+          <CardContent className="p-4">
+            <StudentsTable data={rows} programmes={programmes} />
+          </CardContent>
+        </Card>
+      )}
     </>
+  )
+}
+
+export default function StudentsPage() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <Students />
+    </Suspense>
   )
 }

@@ -1,12 +1,16 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import { CheckCheck, Lock, Save } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { PersonCell } from "@/components/shared/person-cell"
-import type { AttendanceRow, Mark } from "@/lib/mock/sessions"
+import { HealthAlertBadge } from "@/components/health/alert-badge"
+import type { Mark } from "@/lib/schedule-rules"
+import { saveAttendance } from "@/server/modules/schedule/actions"
+import type { RosterRow } from "@/server/modules/schedule/sessions"
 import { cn } from "@/lib/utils"
 
 const markStyle: Record<Mark, string> = {
@@ -22,21 +26,50 @@ const markStyle: Record<Mark, string> = {
 const markList: Mark[] = ["Present", "Late", "Absent", "Excused"]
 
 type AttendanceMarkerProps = {
-  initial: AttendanceRow[]
+  sessionId: string
+  initial: RosterRow[]
   /** Why marking is closed, e.g. class not started, cancelled or older than 24 hours. */
   lockedReason?: string
   /** Link students to their profile (admin only). */
   linkStudents?: boolean
+  /** Allergy or condition alerts by student id, shown as a badge (health module). */
+  healthAlerts?: Record<string, string>
 }
 
 export function AttendanceMarker({
+  sessionId,
   initial,
   lockedReason,
   linkStudents,
+  healthAlerts,
 }: AttendanceMarkerProps) {
   const [rows, setRows] = useState(initial)
   const [dirty, setDirty] = useState(false)
+  const [saving, startSaving] = useTransition()
+  const router = useRouter()
   const locked = !!lockedReason
+
+  const save = () =>
+    startSaving(async () => {
+      const result = await saveAttendance({
+        sessionId,
+        marks: rows.flatMap((r) =>
+          r.mark ? [{ studentId: r.studentId, mark: r.mark }] : [],
+        ),
+      })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      setDirty(false)
+      const absent = result.data.absent
+      toast.success("Attendance saved", {
+        description: absent
+          ? `${absent} absent. Absence alerts are sent once messaging is set up.`
+          : "Everyone was marked.",
+      })
+      router.refresh()
+    })
 
   function set(studentId: string, mark: Mark) {
     setRows((r) =>
@@ -74,18 +107,10 @@ export function AttendanceMarker({
               </Button>
               <Button
                 size="sm"
-                disabled={!dirty || unmarked > 0}
-                onClick={() => {
-                  setDirty(false)
-                  const alerts = rows.filter((r) => r.mark === "Absent").length
-                  toast.success("Attendance saved", {
-                    description: alerts
-                      ? `${alerts} absence alert(s) queued for students and guardians. (Demo)`
-                      : "Everyone was marked. (Demo)",
-                  })
-                }}
+                disabled={!dirty || unmarked > 0 || saving}
+                onClick={save}
               >
-                <Save /> Save
+                <Save /> {saving ? "Saving…" : "Save"}
               </Button>
             </div>
           )}
@@ -106,10 +131,14 @@ export function AttendanceMarker({
               <div className="min-w-0 flex-1">
                 <PersonCell
                   name={r.name}
-                  sub={r.studentId}
+                  sub={r.studentNo}
                   href={
                     linkStudents ? `/admin/students/${r.studentId}` : undefined
                   }
+                />
+                <HealthAlertBadge
+                  alert={healthAlerts?.[r.studentId] ?? null}
+                  className="mt-1"
                 />
               </div>
               <div

@@ -6,23 +6,20 @@ import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { TicketThread, ticketTone } from "@/components/communication/tickets"
-import { ticketById, tickets } from "@/lib/mock/communication"
-import { staff } from "@/lib/mock/people"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import { ticketAssignees, ticketDetail } from "@/server/modules/comms/tickets"
 
-export function generateStaticParams() {
-  return tickets.map((t) => ({ id: t.id }))
-}
-
-export async function generateMetadata({
-  params,
-}: PageProps<"/[tenant]/admin/tickets/[id]">): Promise<Metadata> {
-  const { id } = await params
-  return { title: ticketById(id)?.subject ?? "Ticket" }
-}
+export const metadata: Metadata = { title: "Ticket" }
 
 async function Content({ params }: { params: Promise<{ id: string }> }) {
+  const ctx = await getContext()
   const { id } = await params
-  const t = ticketById(id)
+  const [t, assignees, desk] = await Promise.all([
+    ticketDetail(ctx, decodeURIComponent(id)),
+    ticketAssignees(ctx),
+    canDo(ctx, "students", "full"),
+  ])
   if (!t) notFound()
   return (
     <>
@@ -39,10 +36,10 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
         ]}
       />
       <TicketThread
+        key={`${t.id}-${t.updated}`}
         ticket={t}
-        me="Ayesha Khan"
-        staffView
-        assignees={staff.map((s) => s.name)}
+        staffView={desk}
+        assignees={assignees}
       />
     </>
   )

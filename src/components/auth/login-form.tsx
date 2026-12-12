@@ -17,16 +17,14 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { PasswordInput } from "@/components/auth/password-input"
-import { DEMO_PASSWORD, demoAccounts, findUserByLogin } from "@/lib/mock/users"
-import { isStaffRole } from "@/lib/rbac"
-import {
-  homeForRole,
-  safeNext,
-  startPending2fa,
-  startSession,
-} from "@/lib/session"
+import { authClient } from "@/lib/auth-client"
+import { safeNext } from "@/lib/session"
+import { completeSignIn } from "@/server/auth/actions"
 import { loginSchema, type LoginValues } from "@/lib/validators/auth"
 import { useTenant } from "@/components/layout/tenant-provider"
+
+/** sessionStorage key: the email waiting for its 2-step code. */
+export const TWO_FACTOR_EMAIL = "bo_2fa_email"
 
 export function LoginForm() {
   const emailDomain = useTenant().settings.supportEmail.split("@")[1]
@@ -43,32 +41,39 @@ export function LoginForm() {
 
   async function onSubmit(values: LoginValues) {
     setError(null)
-    await new Promise((r) => setTimeout(r, 500)) // stands in for the API round trip
-    const user = findUserByLogin(values.login)
-    if (!user || values.password !== DEMO_PASSWORD) {
-      setError("Email/phone or password is incorrect.")
+    const { data, error: signInError } = await authClient.signIn.email({
+      email: values.login,
+      password: values.password,
+      rememberMe: values.remember,
+    })
+    if (signInError || !data) {
+      // Only a rejected email/password is "incorrect"; anything else (server
+      // down, blocked origin) must not look like a wrong password.
+      const status = signInError?.status
+      setError(
+        status === 429
+          ? "Too many attempts. Please wait a minute and try again."
+          : status === 401 || status === 400
+            ? "Email or password is incorrect."
+            : "Something went wrong. Please try again.",
+      )
       return
     }
-    if (user.status === "Deactivated") {
-      setError("This account is deactivated. Please contact the front desk.")
-      return
-    }
-    const session = { userId: user.id, role: user.role }
-    // Staff sign in with a second step (plan: two-step login for staff).
-    if (isStaffRole(user.role)) {
-      startPending2fa(session, values.remember)
+    // Accounts with 2-step sign-in get a code first.
+    if ("twoFactorRedirect" in data && data.twoFactorRedirect) {
+      sessionStorage.setItem(TWO_FACTOR_EMAIL, values.login)
       router.push(
         next ? `/verify-2fa?next=${encodeURIComponent(next)}` : "/verify-2fa",
       )
       return
     }
-    startSession(session, values.remember)
-    router.push(next ?? homeForRole(user.role))
-  }
-
-  function fillDemo(email: string) {
-    form.setValue("login", email, { shouldValidate: true })
-    form.setValue("password", DEMO_PASSWORD, { shouldValidate: true })
+    const result = await completeSignIn()
+    if (!result.ok) {
+      setError(result.error)
+      return
+    }
+    router.push(next ?? result.home)
+    router.refresh()
   }
 
   return (
@@ -94,10 +99,11 @@ export function LoginForm() {
           control={form.control}
           render={({ field, fieldState }) => (
             <Field data-invalid={fieldState.invalid}>
-              <FieldLabel htmlFor="login">Email or phone</FieldLabel>
+              <FieldLabel htmlFor="login">Email</FieldLabel>
               <Input
                 {...field}
                 id="login"
+                type="email"
                 autoComplete="username"
                 placeholder={`you@${emailDomain}`}
                 aria-invalid={fieldState.invalid}
@@ -160,29 +166,6 @@ export function LoginForm() {
           {isSubmitting ? "Signing in…" : "Sign in"}
         </Button>
       </FieldGroup>
-
-      <div className="mt-8 rounded-xl border border-dashed p-4">
-        <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          Demo accounts
-        </p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {demoAccounts.map((a) => (
-            <Button
-              key={a.email}
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => fillDemo(a.email)}
-            >
-              {a.label}
-            </Button>
-          ))}
-        </div>
-        <p className="mt-3 text-xs text-muted-foreground">
-          Fills the form with sample data. Staff accounts then ask for a 2-step
-          code (shown on the next screen).
-        </p>
-      </div>
     </form>
   )
 }

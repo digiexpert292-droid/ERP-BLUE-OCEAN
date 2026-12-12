@@ -4,23 +4,13 @@ import Link from "next/link"
 import type { ColumnDef } from "@tanstack/react-table"
 import { DataTable, SortableHeader } from "@/components/shared/data-table"
 import { StatusBadge } from "@/components/shared/status-badge"
-import { formatMoney } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import type { BatchListRow } from "@/server/modules/academics/batches"
+import type { CourseListRow } from "@/server/modules/academics/courses"
 
 const linkCls = "font-medium hover:text-ocean-500 dark:hover:text-wave-400"
 
-export type CourseRow = {
-  id: string
-  code: string
-  name: string
-  programme: string
-  pathway: string
-  academy: string
-  units: number
-  fee: number
-  batches: number
-  status: string
-}
+export type CourseRow = CourseListRow
 
 const courseColumns: ColumnDef<CourseRow>[] = [
   {
@@ -43,27 +33,10 @@ const courseColumns: ColumnDef<CourseRow>[] = [
   { accessorKey: "programme", header: "Programme", filterFn: "equalsString" },
   { accessorKey: "pathway", header: "Pathway", filterFn: "equalsString" },
   {
-    accessorKey: "academy",
-    header: "Academy",
-    cell: ({ getValue }) => (
-      <span className="text-muted-foreground">{getValue<string>()}</span>
-    ),
-  },
-  {
     accessorKey: "units",
     header: "Units",
     cell: ({ getValue }) => (
       <span className="tabular-nums">{getValue<number>()}</span>
-    ),
-  },
-  {
-    accessorKey: "fee",
-    header: ({ column }) => (
-      <SortableHeader column={column} title="Total fee" />
-    ),
-    meta: { label: "Total fee (PKR)" },
-    cell: ({ getValue }) => (
-      <span className="tabular-nums">{formatMoney(getValue<number>())}</span>
     ),
   },
   {
@@ -105,19 +78,7 @@ export function CoursesTable({
   )
 }
 
-export type BatchRow = {
-  id: string
-  code: string
-  course: string
-  intake: string
-  mode: string
-  trainers: string
-  students: number
-  capacity: number
-  room: string
-  start: string
-  status: string
-}
+export type BatchRow = BatchListRow
 
 const batchColumns: ColumnDef<BatchRow>[] = [
   {

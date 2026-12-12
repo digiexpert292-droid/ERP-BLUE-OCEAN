@@ -6,21 +6,17 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { DataTable } from "@/components/shared/data-table"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
-import {
-  auditLog,
-  loginHistory,
-  type AuditEntry,
-  type LoginEntry,
-} from "@/lib/mock/users"
 import { modules } from "@/lib/rbac"
+import type {
+  AuditRow as AuditEntry,
+  LoginRow as LoginEntry,
+} from "@/server/modules/access/audit"
 
-const actionTones: Record<AuditEntry["action"], StatusTone> = {
+const actionTones: Record<string, StatusTone> = {
   Created: "success",
   Updated: "info",
   Deleted: "danger",
   Approved: "success",
-  Published: "info",
-  "Permission changed": "warning",
 }
 
 const muted = (v: string) => (
@@ -45,8 +41,8 @@ const auditColumns: ColumnDef<AuditEntry>[] = [
     header: "Action",
     filterFn: "equalsString",
     cell: ({ getValue }) => {
-      const a = getValue<AuditEntry["action"]>()
-      return <StatusBadge status={a} tone={actionTones[a]} />
+      const a = getValue<string>()
+      return <StatusBadge status={a} tone={actionTones[a] ?? "neutral"} />
     },
   },
   { accessorKey: "module", header: "Module", filterFn: "equalsString" },
@@ -60,15 +56,6 @@ const auditColumns: ColumnDef<AuditEntry>[] = [
           {row.original.detail}
         </p>
       </div>
-    ),
-  },
-  {
-    accessorKey: "ip",
-    header: "IP",
-    cell: ({ getValue }) => (
-      <span className="font-mono text-xs text-muted-foreground">
-        {getValue<string>()}
-      </span>
     ),
   },
 ]
@@ -87,41 +74,34 @@ const loginColumns: ColumnDef<LoginEntry>[] = [
     ),
   },
   { accessorKey: "role", header: "Role" },
-  { accessorKey: "method", header: "Method", filterFn: "equalsString" },
   {
     accessorKey: "device",
     header: "Device",
     cell: ({ getValue }) => muted(getValue<string>()),
   },
   {
-    accessorKey: "location",
-    header: "Location",
-    cell: ({ getValue }) => muted(getValue<string>()),
-  },
-  {
-    accessorKey: "result",
-    header: "Result",
-    filterFn: "equalsString",
-    cell: ({ getValue }) => {
-      const r = getValue<LoginEntry["result"]>()
-      return (
-        <StatusBadge
-          status={r}
-          tone={
-            r === "Success" ? "success" : r === "Failed" ? "warning" : "danger"
-          }
-        />
-      )
-    },
+    accessorKey: "ip",
+    header: "IP",
+    cell: ({ getValue }) => (
+      <span className="font-mono text-xs text-muted-foreground">
+        {getValue<string>()}
+      </span>
+    ),
   },
 ]
 
-export function AuditLogView() {
+export function AuditLogView({
+  audit,
+  logins,
+}: {
+  audit: AuditEntry[]
+  logins: LoginEntry[]
+}) {
   return (
     <>
       <PageHeader
         title="Audit log & logins"
-        description="Every important change — marks, attendance edits, payments and permissions — and every sign-in."
+        description="Every saved change — who, what and when — and recent sign-ins. Newest first, last 500."
       />
       <Tabs defaultValue="audit">
         <TabsList className="mb-4">
@@ -133,7 +113,7 @@ export function AuditLogView() {
             <CardContent className="p-4">
               <DataTable
                 columns={auditColumns}
-                data={auditLog}
+                data={audit}
                 searchPlaceholder="Search person, record, change…"
                 filters={[
                   {
@@ -157,20 +137,8 @@ export function AuditLogView() {
             <CardContent className="p-4">
               <DataTable
                 columns={loginColumns}
-                data={loginHistory}
-                searchPlaceholder="Search user, device, location…"
-                filters={[
-                  {
-                    columnId: "result",
-                    title: "Results",
-                    options: ["Success", "Failed", "Locked"],
-                  },
-                  {
-                    columnId: "method",
-                    title: "Methods",
-                    options: ["Password", "Password + 2FA"],
-                  },
-                ]}
+                data={logins}
+                searchPlaceholder="Search user or device…"
                 exportFileName="login-history"
               />
             </CardContent>

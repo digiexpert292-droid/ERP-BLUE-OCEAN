@@ -1,8 +1,9 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import type { ColumnDef } from "@tanstack/react-table"
-import { FileCheck2, FileX2, RefreshCw, Upload } from "lucide-react"
+import { FileCheck2, FilePlus2, FileX2, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
@@ -15,39 +16,134 @@ import {
 } from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { ChoiceField, InputField } from "@/components/shared/choice-field"
 import { DataTable, SortableHeader } from "@/components/shared/data-table"
 import { PersonCell } from "@/components/shared/person-cell"
-import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
-import type { ContractKind } from "@/lib/mock/hr"
+import { StatusBadge } from "@/components/shared/status-badge"
+import { contractTone } from "@/components/hr/hr-tones"
+import type { ContractKind, ContractRow, PayBasis } from "@/lib/hr-rules"
 import { formatMoney } from "@/lib/format"
 import { formatDate } from "@/lib/time"
+import { saveContract, uploadHrFile } from "@/server/modules/hr/actions"
 
-export type ContractRow = {
-  employeeId: string
-  name: string
-  designation: string
-  href: string
+export const payLabel = (r: {
+  payBasis: PayBasis
+  salary?: number
+  rate?: number
+}) =>
+  r.payBasis === "Hourly"
+    ? r.rate
+      ? `${formatMoney(r.rate)} / hour`
+      : "—"
+    : r.salary
+      ? `${formatMoney(r.salary)} / month`
+      : "—"
+
+type Form = {
   kind: ContractKind
-  start: string
-  end?: string
-  pay: string
-  state: "Active" | "Ending soon" | "Expired"
-  documents: { name: string; uploaded: boolean }[]
-  missing: number
+  designation: string
+  startDate: string
+  endDate: string
+  payBasis: PayBasis
+  salary: string
+  hourlyRate: string
+  allowances: string
+  noticeDays: string
+  annual: string
+  casual: string
+  sick: string
+  bankAccount: string
 }
 
-const stateTone: Record<ContractRow["state"], StatusTone> = {
-  Active: "success",
-  "Ending soon": "warning",
-  Expired: "danger",
+function formFor(r: ContractRow, today: string): Form {
+  const renewing = !!r.kind
+  return {
+    kind: r.kind ?? (r.payBasis === "Hourly" ? "Visiting" : "Permanent"),
+    designation: r.designation,
+    startDate: renewing && r.end && r.end >= today ? r.end : today,
+    endDate: "",
+    payBasis: r.payBasis,
+    salary: r.salary ? String(r.salary) : "",
+    hourlyRate: r.rate ? String(r.rate) : "",
+    allowances: String(r.allowances || 0),
+    noticeDays: String(r.noticeDays),
+    annual: String(r.leave.Annual),
+    casual: String(r.leave.Casual),
+    sick: String(r.leave.Sick),
+    bankAccount: r.bankAccount,
+  }
 }
 
-export function ContractsTable({ initial }: { initial: ContractRow[] }) {
-  const [rows, setRows] = useState(initial)
-  const [docs, setDocs] = useState<ContractRow | null>(null)
-  const [renew, setRenew] = useState<ContractRow | null>(null)
-  const [newEnd, setNewEnd] = useState("")
-  const [salary, setSalary] = useState("")
+/** Latest contract per person; HR adds or renews one (old rows are kept). */
+export function ContractsTable({
+  rows,
+  today,
+  canEdit,
+}: {
+  rows: ContractRow[]
+  today: string
+  canEdit: boolean
+}) {
+  const router = useRouter()
+  const [editing, setEditing] = useState<ContractRow | null>(null)
+  const [form, setForm] = useState<Form | null>(null)
+  const [file, setFile] = useState<File | null>(null)
+  const [errors, setErrors] = useState<Record<string, string[]>>({})
+  const [saving, start] = useTransition()
+  const set = (patch: Partial<Form>) => setForm((f) => f && { ...f, ...patch })
+
+  function open(r: ContractRow) {
+    setEditing(r)
+    setForm(formFor(r, today))
+    setFile(null)
+    setErrors({})
+  }
+
+  function save() {
+    if (!editing || !form) return
+    start(async () => {
+      let fileKey: string | undefined
+      if (file) {
+        const data = new FormData()
+        data.set("file", file)
+        const up = await uploadHrFile(data)
+        if (!up.ok) {
+          toast.error(up.error)
+          return
+        }
+        fileKey = up.data.key
+      }
+      const r = await saveContract({
+        userId: editing.userId,
+        kind: form.kind,
+        designation: form.designation,
+        startDate: form.startDate,
+        endDate: form.endDate,
+        payBasis: form.payBasis,
+        salary: form.salary || undefined,
+        hourlyRate: form.hourlyRate || undefined,
+        allowances: form.allowances || 0,
+        noticeDays: form.noticeDays || 0,
+        leavePolicy: {
+          annual: form.annual || 0,
+          casual: form.casual || 0,
+          sick: form.sick || 0,
+        },
+        bankAccount: form.bankAccount,
+        fileKey,
+      })
+      if (!r.ok) {
+        setErrors(r.fieldErrors ?? {})
+        toast.error(r.error)
+        return
+      }
+      toast.success(`Contract saved for ${editing.name}`, {
+        description: "Payroll uses these terms from the next run.",
+      })
+      setEditing(null)
+      router.refresh()
+    })
+  }
 
   const columns: ColumnDef<ContractRow>[] = [
     {
@@ -62,73 +158,86 @@ export function ContractsTable({ initial }: { initial: ContractRow[] }) {
         />
       ),
     },
-    { accessorKey: "kind", header: "Contract", filterFn: "equalsString" },
+    {
+      accessorKey: "kind",
+      header: "Contract",
+      filterFn: "equalsString",
+      cell: ({ getValue }) => getValue<string>() ?? "—",
+    },
     {
       accessorKey: "start",
       header: "Started",
-      cell: ({ getValue }) => formatDate(getValue<string>()),
+      cell: ({ getValue }) =>
+        getValue<string>() ? formatDate(getValue<string>()) : "—",
     },
     {
       accessorKey: "end",
       header: ({ column }) => <SortableHeader column={column} title="Ends" />,
       meta: { label: "Ends" },
       sortUndefined: "last",
-      cell: ({ getValue }) =>
-        getValue<string>() ? formatDate(getValue<string>()) : "No end date",
+      cell: ({ row }) =>
+        row.original.end
+          ? formatDate(row.original.end)
+          : row.original.kind
+            ? "No end date"
+            : "—",
     },
-    { accessorKey: "pay", header: "Pay" },
     {
-      accessorKey: "missing",
-      header: "Documents",
-      cell: ({ row }) => (
-        <button
-          type="button"
-          className="inline-flex items-center gap-1.5 text-sm hover:underline"
-          onClick={() => setDocs(row.original)}
-        >
-          {row.original.missing ? (
-            <>
-              <FileX2 className="size-4 text-warning" />
-              {row.original.missing} missing
-            </>
-          ) : (
-            <>
-              <FileCheck2 className="size-4 text-success" /> Complete
-            </>
-          )}
-        </button>
-      ),
+      id: "pay",
+      header: "Pay",
+      cell: ({ row }) => payLabel(row.original),
+    },
+    {
+      id: "file",
+      header: "Signed copy",
+      cell: ({ row }) =>
+        row.original.fileKey ? (
+          <a
+            href={`/api/files/${row.original.fileKey}`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 text-sm hover:underline"
+          >
+            <FileCheck2 className="size-4 text-success" /> View
+          </a>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+            <FileX2 className="size-4 text-warning" /> Not uploaded
+          </span>
+        ),
     },
     {
       accessorKey: "state",
       header: "Status",
       filterFn: "equalsString",
-      cell: ({ getValue }) => (
+      cell: ({ row }) => (
         <StatusBadge
-          status={getValue<string>()}
-          tone={stateTone[getValue<ContractRow["state"]>()]}
+          status={row.original.state}
+          tone={contractTone[row.original.state]}
         />
       ),
     },
     {
-      id: "renew",
+      id: "actions",
       header: "",
       cell: ({ row }) =>
-        row.original.end && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setRenew(row.original)
-              setNewEnd("")
-              setSalary("")
-            }}
-          >
-            <RefreshCw /> Renew
+        canEdit && (
+          <Button variant="ghost" size="sm" onClick={() => open(row.original)}>
+            {row.original.kind ? (
+              <>
+                <RefreshCw /> Renew
+              </>
+            ) : (
+              <>
+                <FilePlus2 /> Add contract
+              </>
+            )}
           </Button>
         ),
     },
   ]
+
+  const err = (k: string) => errors[k]?.[0]
 
   return (
     <>
@@ -146,135 +255,159 @@ export function ContractsTable({ initial }: { initial: ContractRow[] }) {
           {
             columnId: "state",
             title: "Statuses",
-            options: Object.keys(stateTone),
+            options: Object.keys(contractTone),
           },
         ]}
       />
 
-      <Dialog open={!!docs} onOpenChange={(o) => !o && setDocs(null)}>
-        <DialogContent className="sm:max-w-md">
+      <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Documents · {docs?.name}</DialogTitle>
+            <DialogTitle>
+              {editing?.kind ? "Renew contract" : "Add contract"} ·{" "}
+              {editing?.name}
+            </DialogTitle>
             <DialogDescription>
-              Kept with the contract for audits.
+              A new contract row is added; earlier contracts stay as history.
             </DialogDescription>
           </DialogHeader>
-          <ul className="grid gap-2">
-            {docs?.documents.map((doc) => (
-              <li
-                key={doc.name}
-                className="flex items-center justify-between gap-2 rounded-lg border p-3 text-sm"
-              >
-                <span className="inline-flex items-center gap-2">
-                  {doc.uploaded ? (
-                    <FileCheck2 className="size-4 text-success" />
-                  ) : (
-                    <FileX2 className="size-4 text-warning" />
-                  )}
-                  {doc.name}
-                </span>
-                {doc.uploaded ? (
-                  <span className="text-xs text-muted-foreground">PDF</span>
-                ) : (
-                  <label className="inline-flex cursor-pointer items-center gap-1 text-xs text-ocean-600 hover:underline dark:text-wave-400">
-                    <Upload className="size-3.5" /> Upload
-                    <input
-                      type="file"
-                      accept=".pdf,image/*"
-                      className="sr-only"
-                      onChange={(e) => {
-                        if (!e.target.files?.[0] || !docs) return
-                        const update = (r: ContractRow) => {
-                          const documents = r.documents.map((x) =>
-                            x.name === doc.name ? { ...x, uploaded: true } : x,
-                          )
-                          return {
-                            ...r,
-                            documents,
-                            missing: documents.filter((x) => !x.uploaded)
-                              .length,
-                          }
-                        }
-                        setRows((list) =>
-                          list.map((r) =>
-                            r.employeeId === docs.employeeId ? update(r) : r,
-                          ),
-                        )
-                        setDocs(update(docs))
-                        toast.success(`${doc.name} uploaded`)
-                      }}
-                    />
-                  </label>
-                )}
-              </li>
-            ))}
-          </ul>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={!!renew} onOpenChange={(o) => !o && setRenew(null)}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Renew contract · {renew?.name}</DialogTitle>
-            <DialogDescription>
-              Current end {renew?.end ? formatDate(renew.end) : "—"} ·{" "}
-              {renew?.pay}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-4">
-            <Field>
-              <FieldLabel htmlFor="renew-end">New end date</FieldLabel>
-              <Input
-                id="renew-end"
+          {form && (
+            <div className="grid max-h-[60vh] gap-4 overflow-y-auto sm:grid-cols-2">
+              <ChoiceField
+                id="ct-kind"
+                label="Contract type"
+                value={form.kind}
+                options={["Permanent", "Fixed term", "Visiting"]}
+                onChange={(v) => set({ kind: v as ContractKind })}
+              />
+              <InputField
+                id="ct-designation"
+                label="Designation"
+                value={form.designation}
+                error={err("designation")}
+                onChange={(v) => set({ designation: v })}
+              />
+              <InputField
+                id="ct-start"
+                label="Start date"
                 type="date"
-                min={renew?.end}
-                value={newEnd}
-                onChange={(e) => setNewEnd(e.target.value)}
+                value={form.startDate}
+                error={err("startDate")}
+                onChange={(v) => set({ startDate: v })}
               />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="renew-pay">
-                New monthly salary or hourly rate (optional)
-              </FieldLabel>
-              <Input
-                id="renew-pay"
+              <InputField
+                id="ct-end"
+                label={
+                  form.kind === "Fixed term"
+                    ? "End date"
+                    : "End date (optional)"
+                }
+                type="date"
+                min={form.startDate}
+                value={form.endDate}
+                error={err("endDate")}
+                onChange={(v) => set({ endDate: v })}
+              />
+              <ChoiceField
+                id="ct-basis"
+                label="Pay basis"
+                value={form.payBasis}
+                options={["Monthly", "Hourly"]}
+                onChange={(v) => set({ payBasis: v as PayBasis })}
+              />
+              {form.payBasis === "Monthly" ? (
+                <InputField
+                  id="ct-salary"
+                  label="Monthly salary (PKR)"
+                  inputMode="numeric"
+                  value={form.salary}
+                  error={err("salary")}
+                  onChange={(v) => set({ salary: v.replace(/\D/g, "") })}
+                />
+              ) : (
+                <InputField
+                  id="ct-rate"
+                  label="Hourly rate (PKR)"
+                  inputMode="numeric"
+                  value={form.hourlyRate}
+                  error={err("hourlyRate")}
+                  onChange={(v) => set({ hourlyRate: v.replace(/\D/g, "") })}
+                />
+              )}
+              {form.payBasis === "Monthly" && (
+                <InputField
+                  id="ct-allowances"
+                  label="Monthly allowances (PKR)"
+                  inputMode="numeric"
+                  value={form.allowances}
+                  onChange={(v) => set({ allowances: v.replace(/\D/g, "") })}
+                />
+              )}
+              {form.payBasis === "Monthly" && (
+                <InputField
+                  id="ct-rate-extra"
+                  label="Rate for extra hours (trainers)"
+                  inputMode="numeric"
+                  value={form.hourlyRate}
+                  onChange={(v) => set({ hourlyRate: v.replace(/\D/g, "") })}
+                />
+              )}
+              <InputField
+                id="ct-notice"
+                label="Notice period (days)"
                 inputMode="numeric"
-                value={salary}
-                onChange={(e) => setSalary(e.target.value.replace(/\D/g, ""))}
+                value={form.noticeDays}
+                onChange={(v) => set({ noticeDays: v.replace(/\D/g, "") })}
               />
-            </Field>
-          </div>
+              <InputField
+                id="ct-bank"
+                label="Salary account"
+                value={form.bankAccount}
+                maxLength={40}
+                onChange={(v) => set({ bankAccount: v })}
+              />
+              <div className="grid grid-cols-3 gap-3 sm:col-span-2">
+                <InputField
+                  id="ct-annual"
+                  label="Annual leave"
+                  inputMode="numeric"
+                  value={form.annual}
+                  onChange={(v) => set({ annual: v.replace(/\D/g, "") })}
+                />
+                <InputField
+                  id="ct-casual"
+                  label="Casual leave"
+                  inputMode="numeric"
+                  value={form.casual}
+                  onChange={(v) => set({ casual: v.replace(/\D/g, "") })}
+                />
+                <InputField
+                  id="ct-sick"
+                  label="Sick leave"
+                  inputMode="numeric"
+                  value={form.sick}
+                  onChange={(v) => set({ sick: v.replace(/\D/g, "") })}
+                />
+              </div>
+              <Field className="sm:col-span-2">
+                <FieldLabel htmlFor="ct-file">
+                  Signed copy (optional)
+                </FieldLabel>
+                <Input
+                  id="ct-file"
+                  type="file"
+                  accept=".pdf,image/*"
+                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                />
+              </Field>
+            </div>
+          )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setRenew(null)}>
+            <Button variant="outline" onClick={() => setEditing(null)}>
               Cancel
             </Button>
-            <Button
-              disabled={!newEnd || (!!renew?.end && newEnd <= renew.end)}
-              onClick={() => {
-                setRows((list) =>
-                  list.map((r) =>
-                    r.employeeId === renew!.employeeId
-                      ? {
-                          ...r,
-                          end: newEnd,
-                          state: "Active",
-                          pay: salary
-                            ? r.kind === "Visiting"
-                              ? `${formatMoney(Number(salary))} / hour`
-                              : `${formatMoney(Number(salary))} / month`
-                            : r.pay,
-                        }
-                      : r,
-                  ),
-                )
-                toast.success(`Contract renewed to ${formatDate(newEnd)}`, {
-                  description:
-                    "A renewal letter is ready to sign. Payroll uses the new pay from next month. (Demo)",
-                })
-                setRenew(null)
-              }}
-            >
-              Renew
+            <Button disabled={saving} onClick={save}>
+              {saving ? "Saving…" : "Save contract"}
             </Button>
           </DialogFooter>
         </DialogContent>

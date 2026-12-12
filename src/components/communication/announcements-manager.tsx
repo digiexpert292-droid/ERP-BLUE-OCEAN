@@ -1,7 +1,8 @@
 "use client"
 
-import { useState } from "react"
-import { CalendarClock, Eye, Megaphone, Pin, Send } from "lucide-react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
+import { CalendarClock, Eye, Megaphone, Pencil, Pin, Send } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -30,26 +31,33 @@ import { Textarea } from "@/components/ui/textarea"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
-import type { Announcement, Audience, Channel } from "@/lib/mock/communication"
-import { TODAY, formatDate } from "@/lib/time"
+import type {
+  Announcement,
+  Audience,
+  AudienceOptions,
+  Channel,
+  Receipt,
+} from "@/lib/comms-rules"
+import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
-
-export type Receipt = {
-  id: string
-  name: string
-  sub: string
-  readAt: string | null
-}
-
-type AudienceOptions = { roles: string[]; courses: string[]; batches: string[] }
+import {
+  announcementReceipts,
+  saveAnnouncement,
+} from "@/server/modules/comms/actions"
 
 type AnnouncementsManagerProps = {
   initial: Announcement[]
-  receipts: Record<string, Receipt[]>
   audiences: AudienceOptions
-  author: string
+  /** The viewer's user id: their own drafts and scheduled posts can be edited. */
+  me: string
+  /** Shows "New announcement" (desk, or a trainer with the switch on). */
+  canPost: boolean
+  /** Edits any draft or scheduled post (the desk). */
+  canEditAll?: boolean
   /** Trainers post only to their own batches. */
   batchOnly?: boolean
+  /** Campus "YYYY-MM-DDTHH:MM" now, for the schedule picker. */
+  now: string
 }
 
 const channels: { value: Channel; later?: boolean }[] = [
@@ -59,20 +67,27 @@ const channels: { value: Channel; later?: boolean }[] = [
   { value: "SMS", later: true },
 ]
 
-const audienceLabel = (a: Audience) =>
-  a.kind === "Everyone" ? "Everyone" : a.value
-
 export function AnnouncementsManager({
   initial,
-  receipts,
   audiences,
-  author,
+  me,
+  canPost,
+  canEditAll,
   batchOnly,
+  now,
 }: AnnouncementsManagerProps) {
-  const [list, setList] = useState(initial)
+  const list = initial
   const [filter, setFilter] = useState("all")
   const [composing, setComposing] = useState(false)
+  const [editing, setEditing] = useState<Announcement | null>(null)
   const [viewing, setViewing] = useState<Announcement | null>(null)
+  const [receipts, setReceipts] = useState<Receipt[] | null>(null)
+
+  function openReceipts(a: Announcement) {
+    setViewing(a)
+    setReceipts(null)
+    announcementReceipts(a.id).then(setReceipts)
+  }
 
   const shown = list
     .filter((a) => filter === "all" || a.status === filter)
@@ -93,13 +108,29 @@ export function AnnouncementsManager({
             ))}
           </TabsList>
         </Tabs>
-        <Button className="sm:ml-auto" onClick={() => setComposing(true)}>
-          <Megaphone /> New announcement
-        </Button>
+        {canPost && (
+          <Button
+            className="sm:ml-auto"
+            onClick={() => {
+              setEditing(null)
+              setComposing(true)
+            }}
+          >
+            <Megaphone /> New announcement
+          </Button>
+        )}
       </div>
 
       {!shown.length && (
-        <EmptyState icon={Megaphone} title="No announcements here" />
+        <EmptyState
+          icon={Megaphone}
+          title="No announcements here"
+          description={
+            canPost
+              ? "Post a message to everyone, a role, a course or a batch."
+              : "Announcements sent to you show up here."
+          }
+        />
       )}
       <div className="grid gap-3">
         {shown.map((a) => {
@@ -136,18 +167,34 @@ export function AnnouncementsManager({
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
                 <span>{a.author}</span>
                 <span className="rounded-full bg-muted px-2 py-0.5 font-medium text-foreground">
-                  {audienceLabel(a.audience)}
+                  {a.audienceName}
                 </span>
                 <span>{a.channels.join(" · ")}</span>
                 <span className="inline-flex items-center gap-1">
                   <CalendarClock className="size-3" />
                   {a.status === "Scheduled" ? "Sends " : ""}
-                  {formatDate(a.sendAt, { day: "numeric", month: "short" })}
+                  {formatDate(a.sendAt.slice(0, 10), {
+                    day: "numeric",
+                    month: "short",
+                  })}{" "}
+                  {a.status === "Scheduled" && a.sendAt.slice(11)}
                 </span>
-                {a.status === "Sent" && (
+                {a.status !== "Sent" && (canEditAll || a.authorId === me) && (
                   <button
                     type="button"
-                    onClick={() => setViewing(a)}
+                    onClick={() => {
+                      setEditing(a)
+                      setComposing(true)
+                    }}
+                    className="ml-auto inline-flex items-center gap-1 font-medium text-ocean-500 hover:underline dark:text-wave-400"
+                  >
+                    <Pencil className="size-3.5" /> Edit
+                  </button>
+                )}
+                {a.status === "Sent" && (canEditAll || a.authorId === me) && (
+                  <button
+                    type="button"
+                    onClick={() => openReceipts(a)}
                     className="ml-auto inline-flex items-center gap-2 font-medium text-ocean-500 hover:underline dark:text-wave-400"
                   >
                     <Progress value={pct} className="w-20" />
@@ -161,26 +208,13 @@ export function AnnouncementsManager({
       </div>
 
       <ComposeSheet
+        key={editing?.id ?? "new"}
         open={composing}
         onOpenChange={setComposing}
         audiences={audiences}
         batchOnly={batchOnly}
-        onSave={(a) => {
-          setList((l) => [{ ...a, author }, ...l])
-          toast.success(
-            a.status === "Sent"
-              ? "Announcement sent"
-              : a.status === "Scheduled"
-                ? "Announcement scheduled"
-                : "Draft saved",
-            {
-              description:
-                a.status === "Sent"
-                  ? `Delivered by ${a.channels.join(" and ")}. (Demo)`
-                  : undefined,
-            },
-          )
-        }}
+        editing={editing}
+        now={now}
       />
 
       <Sheet open={!!viewing} onOpenChange={(o) => !o && setViewing(null)}>
@@ -195,7 +229,17 @@ export function AnnouncementsManager({
                 </SheetDescription>
               </SheetHeader>
               <ul className="flex-1 divide-y overflow-y-auto">
-                {(receipts[viewing.id] ?? []).map((r) => (
+                {receipts === null && (
+                  <li className="px-4 py-3 text-sm text-muted-foreground">
+                    Loading…
+                  </li>
+                )}
+                {receipts?.length === 0 && (
+                  <li className="px-4 py-3 text-sm text-muted-foreground">
+                    No one received this announcement.
+                  </li>
+                )}
+                {(receipts ?? []).map((r) => (
                   <li
                     key={r.id}
                     className="flex items-center gap-3 px-4 py-2.5"
@@ -205,7 +249,12 @@ export function AnnouncementsManager({
                     </div>
                     {r.readAt ? (
                       <span className="text-xs text-success">
-                        Read {r.readAt.slice(5)}
+                        Read{" "}
+                        {formatDate(r.readAt.slice(0, 10), {
+                          day: "numeric",
+                          month: "short",
+                        })}{" "}
+                        {r.readAt.slice(11)}
                       </span>
                     ) : (
                       <span className="text-xs text-muted-foreground">
@@ -228,31 +277,43 @@ function ComposeSheet({
   onOpenChange,
   audiences,
   batchOnly,
-  onSave,
+  editing,
+  now,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   audiences: AudienceOptions
   batchOnly?: boolean
-  onSave: (a: Announcement) => void
+  editing: Announcement | null
+  now: string
 }) {
-  const [title, setTitle] = useState("")
-  const [body, setBody] = useState("")
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [title, setTitle] = useState(editing?.title ?? "")
+  const [body, setBody] = useState(editing?.body ?? "")
   const [kind, setKind] = useState<Audience["kind"]>(
-    batchOnly ? "Batch" : "Everyone",
+    editing?.audience.kind ?? (batchOnly ? "Batch" : "Everyone"),
   )
-  const [value, setValue] = useState<string | null>(null)
-  const [picked, setPicked] = useState<Channel[]>(["Portal", "Email"])
-  const [pinned, setPinned] = useState(false)
-  const [later, setLater] = useState(false)
-  const [sendAt, setSendAt] = useState(TODAY)
+  const [value, setValue] = useState<string | null>(
+    editing && editing.audience.kind !== "Everyone"
+      ? editing.audience.value
+      : null,
+  )
+  const [picked, setPicked] = useState<Channel[]>(
+    editing?.channels ?? ["Portal", "Email"],
+  )
+  const [pinned, setPinned] = useState(editing?.pinned ?? false)
+  const [later, setLater] = useState(editing?.status === "Scheduled")
+  const [sendAt, setSendAt] = useState(
+    editing?.status === "Scheduled" ? editing.sendAt.replace(" ", "T") : now,
+  )
 
   const kinds = (
     batchOnly ? ["Batch"] : ["Everyone", "Role", "Course", "Batch"]
   ) as Audience["kind"][]
-  const values =
+  const values: { id: string; name: string }[] =
     kind === "Role"
-      ? audiences.roles
+      ? audiences.roles.map((r) => ({ id: r, name: r }))
       : kind === "Course"
         ? audiences.courses
         : kind === "Batch"
@@ -264,35 +325,48 @@ function ComposeSheet({
     (kind === "Everyone" || !!value) &&
     picked.length > 0
 
-  function save(status: Announcement["status"]) {
+  function save(send: boolean) {
     const audience = (
       kind === "Everyone" ? { kind } : { kind, value: value! }
     ) as Audience
-    onSave({
-      id: `an-new-${Math.round(performance.now())}`,
-      title: title.trim(),
-      body: body.trim(),
-      author: "",
-      audience,
-      channels: picked,
-      pinned,
-      status,
-      sendAt: status === "Scheduled" ? sendAt : TODAY,
-      recipients: 0,
-      reads: 0,
+    startTransition(async () => {
+      const r = await saveAnnouncement({
+        id: editing?.id,
+        title: title.trim(),
+        body: body.trim(),
+        audience,
+        channels: picked,
+        pinned,
+        sendAt: send && later ? sendAt : undefined,
+        send,
+      })
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      toast.success(
+        r.data.status === "Sent"
+          ? "Announcement sent"
+          : r.data.status === "Scheduled"
+            ? "Announcement scheduled"
+            : "Draft saved",
+      )
+      setTitle("")
+      setBody("")
+      setPinned(false)
+      setLater(false)
+      onOpenChange(false)
+      router.refresh()
     })
-    setTitle("")
-    setBody("")
-    setPinned(false)
-    setLater(false)
-    onOpenChange(false)
   }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full gap-0 sm:max-w-lg">
         <SheetHeader className="border-b">
-          <SheetTitle>New announcement</SheetTitle>
+          <SheetTitle>
+            {editing ? "Edit announcement" : "New announcement"}
+          </SheetTitle>
           <SheetDescription>
             Shows in the portal and goes out on the channels you pick.
           </SheetDescription>
@@ -345,7 +419,7 @@ function ComposeSheet({
                 <FieldLabel htmlFor="an-value">{kind}</FieldLabel>
                 <Select
                   value={value}
-                  items={values.map((v) => ({ value: v, label: v }))}
+                  items={values.map((v) => ({ value: v.id, label: v.name }))}
                   onValueChange={setValue}
                 >
                   <SelectTrigger id="an-value" className="w-full">
@@ -353,8 +427,8 @@ function ComposeSheet({
                   </SelectTrigger>
                   <SelectContent>
                     {values.map((v) => (
-                      <SelectItem key={v} value={v}>
-                        {v}
+                      <SelectItem key={v.id} value={v.id}>
+                        {v.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -385,7 +459,7 @@ function ComposeSheet({
                   {c.value}
                   {c.later && (
                     <span className="ml-auto text-[10px] text-muted-foreground">
-                      later phase
+                      coming later
                     </span>
                   )}
                 </label>
@@ -407,16 +481,16 @@ function ComposeSheet({
             <div className="flex-1">
               <FieldLabel htmlFor="an-later">Schedule for later</FieldLabel>
               <FieldDescription>
-                Sends automatically on the chosen date.
+                Sends automatically at the chosen time.
               </FieldDescription>
             </div>
             <Switch id="an-later" checked={later} onCheckedChange={setLater} />
           </Field>
           {later && (
             <Input
-              type="date"
-              aria-label="Send date"
-              min={TODAY}
+              type="datetime-local"
+              aria-label="Send date and time"
+              min={now}
               value={sendAt}
               onChange={(e) => setSendAt(e.target.value)}
             />
@@ -425,14 +499,14 @@ function ComposeSheet({
         <SheetFooter className="flex-row justify-end border-t">
           <Button
             variant="outline"
-            disabled={title.trim().length < 3}
-            onClick={() => save("Draft")}
+            disabled={pending || title.trim().length < 3}
+            onClick={() => save(false)}
           >
             Save draft
           </Button>
           <Button
-            disabled={!valid || (later && sendAt <= TODAY)}
-            onClick={() => save(later ? "Scheduled" : "Sent")}
+            disabled={pending || !valid || (later && sendAt <= now)}
+            onClick={() => save(true)}
           >
             {later ? <CalendarClock /> : <Send />}{" "}
             {later ? "Schedule" : "Send now"}

@@ -17,7 +17,8 @@ import {
   showCampusSwitcher,
   type CampusChoice,
 } from "@/lib/campus"
-import { SESSION_COOKIE, decodeSession, readCookie } from "@/lib/session"
+import { useViewer } from "@/components/layout/viewer-provider"
+import { readCookie } from "@/lib/session"
 
 // Campus picked in the topbar, kept in a cookie so the server can filter by it
 // once the API exists. Lists filter by campus module by module in later phases.
@@ -30,10 +31,6 @@ function subscribe(listener: () => void) {
 }
 
 const readChoice = (): CampusChoice => readCookie(CAMPUS_COOKIE) ?? "all"
-const readCanSeeAll = () => {
-  const role = decodeSession(readCookie(SESSION_COOKIE))?.role
-  return role ? seesAllCampuses(role) : false
-}
 
 /** The campus being viewed ("all" for institute-wide roles by default). */
 export function useCampus() {
@@ -47,7 +44,8 @@ export function useCampus() {
 
 export function CampusSwitcher() {
   const campuses = useOptionalTenant()?.campuses ?? []
-  const canSeeAll = useSyncExternalStore(subscribe, readCanSeeAll, () => false)
+  const role = useViewer()?.role
+  const canSeeAll = role ? seesAllCampuses(role) : false
   const { campusId, setCampus } = useCampus()
   if (!showCampusSwitcher(campuses, canSeeAll)) return null
 

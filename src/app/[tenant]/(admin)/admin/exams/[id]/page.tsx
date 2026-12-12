@@ -25,41 +25,28 @@ import { PersonCell } from "@/components/shared/person-cell"
 import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { examTone, resultTone } from "@/components/exams/documents"
-import { batchById, courseById } from "@/lib/mock/academics"
-import {
-  examById,
-  examRoomName,
-  exams,
-  gradeFor,
-  marksFor,
-  resultSheets,
-} from "@/lib/mock/exams"
-import { studentById } from "@/lib/mock/people"
+import { CancelExam } from "@/components/exams/cancel-exam"
+import { gradeFor } from "@/lib/exam-rules"
 import { formatDate } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { examDetail } from "@/server/modules/exams/exams"
+import { gradeRulesFor } from "@/server/modules/exams/grades"
 
-export function generateStaticParams() {
-  return exams.map((e) => ({ id: e.id }))
-}
-
-export async function generateMetadata({
-  params,
-}: PageProps<"/[tenant]/admin/exams/[id]">): Promise<Metadata> {
-  const { id } = await params
-  const e = examById(id)
-  return { title: e ? `${e.unit} exam` : "Exam" }
-}
+export const metadata: Metadata = { title: "Exam" }
 
 async function Content({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const e = examById(id)
+  const ctx = await getContext()
+  const e = await examDetail(ctx, id)
   if (!e) notFound()
-  const batch = batchById(e.batchId)
-  const marks = marksFor(e)
-  const sheet = resultSheets.find((s) => s.examId === e.id)
+  const rules = await gradeRulesFor(ctx.db)
+  const marks = e.candidatesList
+  const sheet = e.sheet
   const entered = marks.filter((m) => m.marks !== null || m.absent)
   const sat = marks.filter((m) => m.marks !== null)
+  const pct = (m: number) => Math.round((m / e.maxMarks) * 100)
   const avg = sat.length
-    ? Math.round(sat.reduce((n, m) => n + m.marks!, 0) / sat.length)
+    ? Math.round(sat.reduce((n, m) => n + pct(m.marks!), 0) / sat.length)
     : null
 
   return (
@@ -69,14 +56,14 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
         backLabel="Exam schedule"
         icon={ClipboardPen}
         title={`Unit ${e.unitNo}: ${e.unit}`}
-        subtitle={`${batch.code} · ${courseById(batch.courseId).name}`}
+        subtitle={`${e.batch} · ${e.course}`}
         badges={<StatusBadge status={e.status} tone={examTone[e.status]} />}
         meta={[
           {
             icon: CalendarDays,
-            label: `${formatDate(e.date, { weekday: "long", day: "numeric", month: "long" })} · ${e.start}–${e.end} PKT`,
+            label: `${formatDate(e.date, { weekday: "long", day: "numeric", month: "long" })} · ${e.start}–${e.end}`,
           },
-          { icon: DoorOpen, label: examRoomName(e) },
+          { icon: DoorOpen, label: e.room },
           { icon: UsersRound, label: `${marks.length} candidates` },
         ]}
         actions={
@@ -90,7 +77,10 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
                 <FileCheck2 /> Result sheet
               </Button>
             )}
-            {e.status !== "Scheduled" && (
+            {e.canEdit && e.status !== "Cancelled" && !sheet && (
+              <CancelExam id={e.id} />
+            )}
+            {e.status !== "Scheduled" && e.status !== "Cancelled" && (
               <Button
                 nativeButton={false}
                 render={<Link href={`/admin/exams/marks?exam=${e.id}`} />}
@@ -123,7 +113,7 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
             </TableHeader>
             <TableBody>
               {marks.map((m, i) => {
-                const s = studentById(m.studentId)!
+                const s = { id: m.studentId, name: m.name, no: m.studentNo }
                 return (
                   <TableRow key={m.studentId}>
                     <TableCell className="text-muted-foreground tabular-nums">
@@ -132,7 +122,7 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
                     <TableCell>
                       <PersonCell
                         name={s.name}
-                        sub={s.id}
+                        sub={s.no}
                         href={`/admin/students/${s.id}`}
                       />
                     </TableCell>
@@ -147,7 +137,7 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
                         </TableCell>
                         <TableCell>
                           {m.marks !== null ? (
-                            gradeFor(m.marks).grade
+                            gradeFor(pct(m.marks), rules).grade
                           ) : (
                             <span className="text-muted-foreground">
                               {m.absent ? "—" : "Not entered"}

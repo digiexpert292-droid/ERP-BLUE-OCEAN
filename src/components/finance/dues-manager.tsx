@@ -1,12 +1,12 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import Link from "next/link"
-import { BellRing, Clock } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { Clock, Gavel, Info } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Table,
@@ -19,66 +19,59 @@ import {
 import { EmptyState } from "@/components/shared/empty-state"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
-import type { DueRow } from "@/lib/mock/finance"
 import { formatMoney } from "@/lib/format"
-import { TODAY, addDays, formatDate } from "@/lib/time"
-import { cn } from "@/lib/utils"
-
-export type DueView = DueRow & { student: string; phone: string; batch: string }
+import { addDays, formatDate } from "@/lib/time"
+import { chargeLateFees } from "@/server/modules/fees/actions"
+import type { DueRow } from "@/server/modules/fees/dues"
 
 type View = "overdue" | "soon" | "all"
 
-export function DuesManager({ rows }: { rows: DueView[] }) {
+const inView = (r: DueRow, v: View, soonLimit: string) =>
+  v === "overdue"
+    ? r.status === "Overdue"
+    : v === "soon"
+      ? r.status !== "Overdue" && r.due <= soonLimit
+      : true
+
+/** Open instalments by urgency, with the audited "Charge late fees" action. */
+export function DuesManager({
+  rows,
+  today,
+  canCharge,
+}: {
+  rows: DueRow[]
+  /** Campus date. */
+  today: string
+  /** Full fee access: may charge late fees. */
+  canCharge: boolean
+}) {
+  const router = useRouter()
   const [view, setView] = useState<View>("overdue")
-  const [selected, setSelected] = useState<string[]>([])
-  const [reminded, setReminded] = useState<Record<string, string>>({})
+  const [charging, startCharging] = useTransition()
+  const soonLimit = addDays(today, 30)
+  const shown = rows.filter((r) => inView(r, view, soonLimit))
+  const pending = rows.filter((r) => r.lateFeeDue > 0)
+  const count = (v: View) => rows.filter((r) => inView(r, v, soonLimit)).length
 
-  const soonLimit = addDays(TODAY, 30)
-  const shown = rows.filter((r) =>
-    view === "overdue"
-      ? r.status === "Overdue"
-      : view === "soon"
-        ? r.status !== "Overdue" && r.due <= soonLimit
-        : true,
-  )
-  const allPicked =
-    shown.length > 0 && shown.every((r) => selected.includes(r.key))
-
-  function remind(keys: string[]) {
-    const picked = rows.filter((r) => keys.includes(r.key))
-    setReminded((m) => ({
-      ...m,
-      ...Object.fromEntries(keys.map((k) => [k, TODAY])),
-    }))
-    setSelected([])
-    toast.success(
-      `${picked.length} reminder${picked.length === 1 ? "" : "s"} sent`,
-      {
-        description:
-          "Email, SMS and WhatsApp to students and guardians using the “Fee due” template. (Demo)",
-      },
-    )
-  }
-
-  const count = (v: View) =>
-    rows.filter((r) =>
-      v === "overdue"
-        ? r.status === "Overdue"
-        : v === "soon"
-          ? r.status !== "Overdue" && r.due <= soonLimit
-          : true,
-    ).length
+  const charge = () =>
+    startCharging(async () => {
+      const result = await chargeLateFees()
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(
+        result.data.charged
+          ? `Late fees charged on ${result.data.charged} instalment${result.data.charged === 1 ? "" : "s"}`
+          : "No late fees to charge today",
+      )
+      router.refresh()
+    })
 
   return (
     <Card className="gap-0 py-0">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
-        <Tabs
-          value={view}
-          onValueChange={(v) => {
-            setView(v as View)
-            setSelected([])
-          }}
-        >
+        <Tabs value={view} onValueChange={(v) => setView(v as View)}>
           <TabsList>
             <TabsTrigger value="overdue">
               Overdue ({count("overdue")})
@@ -89,121 +82,91 @@ export function DuesManager({ rows }: { rows: DueView[] }) {
             <TabsTrigger value="all">All open ({count("all")})</TabsTrigger>
           </TabsList>
         </Tabs>
-        <Button
-          size="sm"
-          disabled={!selected.length}
-          onClick={() => remind(selected)}
-        >
-          <BellRing /> Send reminder{selected.length > 1 ? "s" : ""}
-          {selected.length > 0 && ` (${selected.length})`}
-        </Button>
+        {canCharge && (
+          <Button
+            size="sm"
+            disabled={!pending.length || charging}
+            onClick={charge}
+          >
+            <Gavel /> Charge late fees
+            {pending.length > 0 && ` (${pending.length})`}
+          </Button>
+        )}
       </div>
+      <p className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+        <Info className="size-3.5 shrink-0" />
+        Fee reminders by email, SMS and WhatsApp start once messaging is set up.
+      </p>
       {shown.length ? (
         <Table>
           <TableHeader className="bg-muted/50">
             <TableRow>
-              <TableHead className="w-10">
-                <Checkbox
-                  checked={allPicked}
-                  onCheckedChange={(c) =>
-                    setSelected(c ? shown.map((r) => r.key) : [])
-                  }
-                  aria-label="Select all"
-                />
-              </TableHead>
               <TableHead>Student</TableHead>
               <TableHead>Instalment</TableHead>
               <TableHead>Due</TableHead>
               <TableHead className="text-right">Outstanding</TableHead>
               <TableHead>Last reminder</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {shown.map((r) => {
-              const last = reminded[r.key] ?? r.remindedOn
-              return (
-                <TableRow
-                  key={r.key}
-                  data-state={selected.includes(r.key) ? "selected" : undefined}
-                >
-                  <TableCell>
-                    <Checkbox
-                      checked={selected.includes(r.key)}
-                      onCheckedChange={(c) =>
-                        setSelected((s) =>
-                          c ? [...s, r.key] : s.filter((k) => k !== r.key),
-                        )
-                      }
-                      aria-label={`Select ${r.student}`}
-                    />
-                  </TableCell>
-                  <TableCell>
-                    <PersonCell
-                      name={r.student}
-                      sub={`${r.studentId} · ${r.batch}`}
-                      href={`/admin/students/${r.studentId}`}
-                    />
-                  </TableCell>
-                  <TableCell>
-                    <p>{r.label}</p>
-                    <Link
-                      href={`/admin/finance/invoices/${r.invoiceId}`}
-                      className="font-mono text-xs text-muted-foreground hover:text-ocean-500 dark:hover:text-wave-400"
-                    >
-                      {r.invoiceId}
-                    </Link>
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    <p>{formatDate(r.due)}</p>
-                    {r.daysOverdue > 0 && (
-                      <p className="text-xs text-destructive">
-                        {r.daysOverdue} days late
-                      </p>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    <p className="font-medium">
-                      {formatMoney(r.outstanding, r.currency)}
-                    </p>
-                    {r.lateFee > 0 && (
-                      <p className="text-xs text-destructive">
-                        incl. {formatMoney(r.lateFee, r.currency)} late fee
-                      </p>
-                    )}
-                  </TableCell>
-                  <TableCell
-                    className={cn(
-                      "whitespace-nowrap text-muted-foreground",
-                      last === TODAY && "text-success",
-                    )}
+            {shown.map((r) => (
+              <TableRow key={r.key}>
+                <TableCell>
+                  <PersonCell
+                    name={r.student}
+                    sub={`${r.studentNo} · ${r.batch}`}
+                    href={`/admin/students/${r.studentId}`}
+                  />
+                </TableCell>
+                <TableCell>
+                  <p>{r.label}</p>
+                  <Link
+                    href={`/admin/finance/invoices/${r.invoiceId}`}
+                    className="font-mono text-xs text-muted-foreground hover:text-ocean-500 dark:hover:text-wave-400"
                   >
-                    {last ? (
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="size-3.5" />
-                        {last === TODAY ? "Today" : formatDate(last)}
-                      </span>
-                    ) : (
-                      "—"
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <StatusBadge status={r.status} />
-                  </TableCell>
-                  <TableCell>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Remind ${r.student}`}
-                      onClick={() => remind([r.key])}
-                    >
-                      <BellRing />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              )
-            })}
+                    {r.invoiceNumber}
+                  </Link>
+                </TableCell>
+                <TableCell className="whitespace-nowrap">
+                  <p>{formatDate(r.due)}</p>
+                  {r.daysOverdue > 0 && (
+                    <p className="text-xs text-destructive">
+                      {r.daysOverdue} days late
+                    </p>
+                  )}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  <p className="font-medium">
+                    {formatMoney(r.outstanding, r.currency)}
+                  </p>
+                  {r.lateFee > 0 && (
+                    <p className="text-xs text-destructive">
+                      incl. {formatMoney(r.lateFee, r.currency)} late fee
+                    </p>
+                  )}
+                  {r.lateFeeDue > 0 && (
+                    <p className="text-xs text-warning">
+                      +{formatMoney(r.lateFeeDue, r.currency)} late fee to
+                      charge
+                    </p>
+                  )}
+                </TableCell>
+                <TableCell className="whitespace-nowrap text-muted-foreground">
+                  {r.remindedOn ? (
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="size-3.5" />
+                      {formatDate(r.remindedOn)}
+                    </span>
+                  ) : (
+                    "—"
+                  )}
+                </TableCell>
+                <TableCell>
+                  <StatusBadge status={r.status} />
+                </TableCell>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       ) : (

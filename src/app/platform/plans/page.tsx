@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import { Check, Minus } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -9,38 +10,45 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { SectionTitle } from "@/components/shared/info-list"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatusBadge } from "@/components/shared/status-badge"
-import { PlansEditor, type PlanUsage } from "@/components/platform/plans-editor"
-import { addOns, coupons, statsFor } from "@/lib/mock/platform"
-import { tenants } from "@/lib/mock/tenants"
-import { moduleDefs, plans } from "@/lib/modules"
+import { moduleDefs } from "@/lib/modules"
+import { formatMoney } from "@/lib/format"
+import { listPlans } from "@/server/platform/platform"
 
 export const metadata: Metadata = { title: "Plans & pricing" }
 
-export default function PlansPage() {
-  const usage = Object.fromEntries(
-    plans.map((p) => {
-      const on = tenants.filter((t) => t.planId === p.id)
-      return [
-        p.id,
-        {
-          institutes: on.length,
-          mrr: on.reduce((sum, t) => sum + (statsFor(t.slug)?.mrr ?? 0), 0),
-        },
-      ]
-    }),
-  ) as PlanUsage
-
+async function Plans() {
+  const plans = await listPlans()
   return (
     <>
-      <PageHeader
-        title="Plans & pricing"
-        description="What each plan costs and includes. Institutes pay per active student, never below the plan minimum."
-      />
-      <PlansEditor usage={usage} />
-
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {plans.map((p) => (
+          <Card key={p.id} className="gap-0 p-5">
+            <div className="flex items-start justify-between gap-2">
+              <p className="font-semibold">{p.name}</p>
+              {!p.active && <StatusBadge status="Not sold" tone="neutral" />}
+            </div>
+            <p className="mt-2 text-2xl font-semibold tabular-nums">
+              {formatMoney(p.pricePerStudent)}
+              <span className="text-sm font-normal text-muted-foreground">
+                {" "}
+                / student / month
+              </span>
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Minimum {formatMoney(p.minimum)} a month · {p.modules.length}{" "}
+              modules
+            </p>
+            <p className="mt-3 text-sm">
+              {p.institutes} institute{p.institutes === 1 ? "" : "s"} on this
+              plan
+            </p>
+          </Card>
+        ))}
+      </div>
       <Card className="mt-6">
         <CardContent>
           <SectionTitle
@@ -92,74 +100,20 @@ export default function PlansPage() {
           </div>
         </CardContent>
       </Card>
+    </>
+  )
+}
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardContent>
-            <SectionTitle
-              title="Add-ons"
-              description="Any plan, billed monthly."
-            />
-            <ul className="divide-y">
-              {addOns.map((a) => (
-                <li
-                  key={a.id}
-                  className="flex flex-wrap gap-x-3 py-2.5 text-sm"
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{a.name}</span>
-                    <span className="block text-xs text-muted-foreground">
-                      {a.note}
-                    </span>
-                  </span>
-                  <span className="tabular-nums">{a.price}</span>
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent>
-            <SectionTitle
-              title="Coupons"
-              description="Discounts on the plan price for new institutes."
-            />
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Code</TableHead>
-                    <TableHead>Off</TableHead>
-                    <TableHead>Months</TableHead>
-                    <TableHead>Uses</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {coupons.map((c) => (
-                    <TableRow key={c.code}>
-                      <TableCell className="font-mono text-xs">
-                        {c.code}
-                      </TableCell>
-                      <TableCell>{c.percentOff}%</TableCell>
-                      <TableCell>{c.months}</TableCell>
-                      <TableCell className="tabular-nums">
-                        {c.uses} / {c.maxUses}
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge
-                          status={c.active ? "Active" : "Ended"}
-                          tone={c.active ? "success" : "neutral"}
-                        />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+export default function PlansPage() {
+  return (
+    <>
+      <PageHeader
+        title="Plans & pricing"
+        description="What each plan costs and includes. Institutes pay per active student, never below the plan minimum. Billing is not set up yet."
+      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Plans />
+      </Suspense>
     </>
   )
 }

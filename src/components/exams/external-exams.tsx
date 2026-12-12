@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import type { ColumnDef } from "@tanstack/react-table"
 import { ClipboardCheck, Plus } from "lucide-react"
 import { toast } from "sonner"
@@ -30,29 +31,34 @@ import type {
   ExternalBody,
   ExternalExam,
   ExternalStatus,
-} from "@/lib/mock/exams"
+} from "@/lib/exam-rules"
 import { externalCatalogue } from "@/lib/exam-rules"
 import { formatMoney } from "@/lib/format"
-import { TODAY, formatDate } from "@/lib/time"
+import { campusToday, formatDate } from "@/lib/time"
 import { useTenant } from "@/components/layout/tenant-provider"
+import { EmptyState } from "@/components/shared/empty-state"
+import { saveExternal, setExternalStatus } from "@/server/modules/exams/actions"
 
 const bodies = Object.keys(externalCatalogue) as ExternalBody[]
 const statuses = Object.keys(externalTone) as ExternalStatus[]
 const WALK_IN = "__walk_in__"
 
 export function ExternalExams({
-  initial,
+  rows,
   students,
+  canEdit,
 }: {
-  initial: ExternalExam[]
-  students: { id: string; name: string }[]
+  rows: ExternalExam[]
+  students: { id: string; name: string; studentNo: string }[]
+  canEdit: boolean
 }) {
-  const [rows, setRows] = useState(initial)
+  const router = useRouter()
+  const [pending, start] = useTransition()
   const homeCurrency = useTenant().settings.currency
   const [adding, setAdding] = useState(false)
   const [updating, setUpdating] = useState<ExternalExam | null>(null)
   const [d, setD] = useState({
-    studentId: students[0]!.id,
+    studentId: students[0]?.id ?? WALK_IN,
     candidate: "",
     body: "IELTS" as ExternalBody,
     exam: externalCatalogue.IELTS[0]!,
@@ -76,7 +82,7 @@ export function ExternalExams({
       cell: ({ row }) => (
         <PersonCell
           name={row.original.candidate}
-          sub={row.original.studentId ?? "Walk-in candidate"}
+          sub={row.original.studentNo ?? "Walk-in candidate"}
           href={
             row.original.studentId
               ? `/admin/students/${row.original.studentId}`
@@ -145,6 +151,7 @@ export function ExternalExams({
       id: "update",
       header: "",
       cell: ({ row }) =>
+        canEdit &&
         row.original.status !== "Cancelled" &&
         row.original.status !== "Result received" && (
           <Button
@@ -173,67 +180,74 @@ export function ExternalExams({
   const walkIn = d.studentId === WALK_IN
   const valid =
     (!walkIn || d.candidate.trim().length > 2) &&
-    Number(d.fee) > 0 &&
+    d.fee !== "" &&
     d.centre.trim().length > 2
 
   function add() {
     const name = walkIn
       ? d.candidate.trim()
       : students.find((s) => s.id === d.studentId)!.name
-    setRows((list) => [
-      {
-        id: `EXT-${201 + list.length}`,
+    start(async () => {
+      const r = await saveExternal({
         studentId: walkIn ? undefined : d.studentId,
-        candidate: name,
+        candidateName: walkIn ? d.candidate : undefined,
         body: d.body,
         exam: d.exam,
-        testDate: d.testDate || undefined,
-        centre: d.centre.trim(),
+        testDate: d.testDate,
+        centre: d.centre,
         fee: Number(d.fee),
         currency: homeCurrency,
-        status: d.testDate ? "Booked" : "Registered",
-      },
-      ...list,
-    ])
-    toast.success(`${name} registered for ${d.exam}`)
-    setAdding(false)
+      })
+      if (!r.ok) return void toast.error(r.error)
+      toast.success(`${name} registered for ${d.exam}`)
+      setAdding(false)
+      router.refresh()
+    })
   }
 
   function saveUpdate() {
     if (!updating) return
-    setRows((list) =>
-      list.map((r) =>
-        r.id === updating.id
-          ? {
-              ...r,
-              status: u.status,
-              bookingRef: u.bookingRef || r.bookingRef,
-              result: u.status === "Result received" ? u.result : r.result,
-            }
-          : r,
-      ),
-    )
-    toast.success(`${updating.candidate}: ${u.status.toLowerCase()}`)
-    setUpdating(null)
+    const who = updating.candidate
+    start(async () => {
+      const r = await setExternalStatus({
+        id: updating.id,
+        status: u.status,
+        bookingRef: u.bookingRef,
+        result: u.result,
+      })
+      if (!r.ok) return void toast.error(r.error)
+      toast.success(`${who}: ${u.status.toLowerCase()}`)
+      setUpdating(null)
+      router.refresh()
+    })
   }
 
   return (
     <>
-      <div className="mb-3 flex justify-end">
-        <Button onClick={() => setAdding(true)}>
-          <Plus /> Register candidate
-        </Button>
-      </div>
-      <DataTable
-        columns={columns}
-        data={rows}
-        searchPlaceholder="Search candidate, exam, centre, booking…"
-        exportFileName="external-exams"
-        filters={[
-          { columnId: "body", title: "Bodies", options: bodies },
-          { columnId: "status", title: "Statuses", options: statuses },
-        ]}
-      />
+      {canEdit && (
+        <div className="mb-3 flex justify-end">
+          <Button onClick={() => setAdding(true)}>
+            <Plus /> Register candidate
+          </Button>
+        </div>
+      )}
+      {rows.length ? (
+        <DataTable
+          columns={columns}
+          data={rows}
+          searchPlaceholder="Search candidate, exam, centre, booking…"
+          exportFileName="external-exams"
+          filters={[
+            { columnId: "body", title: "Bodies", options: bodies },
+            { columnId: "status", title: "Statuses", options: statuses },
+          ]}
+        />
+      ) : (
+        <EmptyState
+          title="No external candidates yet"
+          description="Register IELTS, Cambridge, Goethe or PMI candidates here."
+        />
+      )}
 
       <Dialog open={adding} onOpenChange={setAdding}>
         <DialogContent className="sm:max-w-lg">
@@ -252,7 +266,7 @@ export function ExternalExams({
                 items={[
                   ...students.map((s) => ({
                     value: s.id,
-                    label: `${s.name} · ${s.id}`,
+                    label: `${s.name} · ${s.studentNo}`,
                   })),
                   { value: WALK_IN, label: "Walk-in (not a student)" },
                 ]}
@@ -264,7 +278,7 @@ export function ExternalExams({
                 <SelectContent>
                   {students.map((s) => (
                     <SelectItem key={s.id} value={s.id}>
-                      {s.name} · {s.id}
+                      {s.name} · {s.studentNo}
                     </SelectItem>
                   ))}
                   <SelectItem value={WALK_IN}>
@@ -338,7 +352,7 @@ export function ExternalExams({
               <Input
                 id="ext-date"
                 type="date"
-                min={TODAY}
+                min={campusToday()}
                 value={d.testDate}
                 onChange={(e) => setD({ ...d, testDate: e.target.value })}
               />
@@ -350,7 +364,7 @@ export function ExternalExams({
                 inputMode="numeric"
                 value={d.fee}
                 onChange={(e) =>
-                  setD({ ...d, fee: e.target.value.replace(/\D/g, "") })
+                  setD({ ...d, fee: e.target.value.replace(/[^\d.]/g, "") })
                 }
               />
             </Field>
@@ -368,7 +382,7 @@ export function ExternalExams({
             <Button variant="outline" onClick={() => setAdding(false)}>
               Cancel
             </Button>
-            <Button disabled={!valid} onClick={add}>
+            <Button disabled={!valid || pending} onClick={add}>
               Register
             </Button>
           </DialogFooter>
@@ -431,7 +445,9 @@ export function ExternalExams({
               Cancel
             </Button>
             <Button
-              disabled={u.status === "Result received" && !u.result.trim()}
+              disabled={
+                pending || (u.status === "Result received" && !u.result.trim())
+              }
               onClick={saveUpdate}
             >
               Save

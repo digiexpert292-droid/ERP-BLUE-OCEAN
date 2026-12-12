@@ -1,8 +1,9 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import { ExternalLink, Pause, Play, Tags } from "lucide-react"
+import { Pause, Play, Tags } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -21,49 +22,65 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { plans, type PlanId } from "@/lib/modules"
-import { monthlyBill } from "@/lib/platform-rules"
 import { formatMoney } from "@/lib/format"
 import type { TenantStatus } from "@/lib/tenancy"
+import {
+  changeInstitutePlan,
+  setInstituteStatus,
+} from "@/server/platform/actions"
 
-/** Header actions on an institute page: sign in as its admin, change plan, suspend. */
+type PlanChoice = {
+  id: string
+  name: string
+  pricePerStudent: number
+  minimum: number
+}
+
+const bill = (p: PlanChoice | undefined, students: number) =>
+  p ? Math.max(p.minimum, students * p.pricePerStudent) : 0
+
+/** Header actions on an institute page: change plan, suspend or reactivate. */
 export function InstituteActions({
+  slug,
   name,
-  subdomain,
   status,
   planId,
   activeStudents,
+  plans,
 }: {
+  slug: string
   name: string
-  subdomain: string
   status: TenantStatus
-  planId: PlanId
+  planId: string
   activeStudents: number
+  plans: PlanChoice[]
 }) {
-  const [current, setCurrent] = useState(status)
-  const suspended = current === "suspended"
+  const router = useRouter()
+  const [pending, startPending] = useTransition()
+  const suspended = status === "suspended"
 
-  function openAsAdmin() {
-    const { protocol, host } = window.location
-    window.open(
-      `${protocol}//${subdomain}.${host}/login?next=/admin`,
-      "_blank",
-      "noopener",
-    )
-    toast.info(`Opened ${name} in a new tab`, {
-      description: "Real sign-in-as comes with the backend.",
+  const toggleStatus = () =>
+    startPending(async () => {
+      const result = await setInstituteStatus({
+        slug,
+        status: suspended ? "active" : "suspended",
+      })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(suspended ? `${name} reactivated` : `${name} suspended`)
+      router.refresh()
     })
-  }
 
   return (
     <>
-      <Button variant="outline" onClick={openAsAdmin}>
-        <ExternalLink /> Open as admin
-      </Button>
       <ChangePlanDialog
+        slug={slug}
         name={name}
         planId={planId}
         activeStudents={activeStudents}
+        plans={plans}
       />
       <ConfirmDialog
         trigger={
@@ -78,20 +95,15 @@ export function InstituteActions({
           )
         }
         destructive={!suspended}
+        pending={pending}
         title={suspended ? `Reactivate ${name}?` : `Suspend ${name}?`}
         description={
           suspended
-            ? "Staff and students can sign in again straight away."
-            : "Nobody at this institute can sign in until it is reactivated. Their data is kept."
+            ? "Staff, trainers, students and parents can sign in again straight away."
+            : "Nobody at this institute can sign in until it is reactivated (people already signed in are signed out on their next page). Their data is kept."
         }
         confirm={suspended ? "Reactivate" : "Suspend institute"}
-        onConfirm={() => {
-          setCurrent(suspended ? "active" : "suspended")
-          toast.success(
-            suspended ? `${name} reactivated` : `${name} suspended`,
-            { description: "Saved in the audit log. (Demo)" },
-          )
-        }}
+        onConfirm={toggleStatus}
       />
     </>
   )
@@ -103,6 +115,7 @@ function ConfirmDialog({
   description,
   confirm,
   destructive,
+  pending,
   onConfirm,
 }: {
   trigger: React.ReactNode
@@ -110,6 +123,7 @@ function ConfirmDialog({
   description: string
   confirm: string
   destructive?: boolean
+  pending: boolean
   onConfirm: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -131,6 +145,7 @@ function ConfirmDialog({
           </Button>
           <Button
             variant={destructive ? "destructive" : "default"}
+            disabled={pending}
             onClick={() => {
               onConfirm()
               setOpen(false)
@@ -145,19 +160,45 @@ function ConfirmDialog({
 }
 
 function ChangePlanDialog({
+  slug,
   name,
   planId,
   activeStudents,
+  plans,
 }: {
+  slug: string
   name: string
-  planId: PlanId
+  planId: string
   activeStudents: number
+  plans: PlanChoice[]
 }) {
+  const router = useRouter()
   const [open, setOpen] = useState(false)
-  const [next, setNext] = useState<PlanId>(planId)
+  const [next, setNext] = useState(planId)
+  const [saving, startSaving] = useTransition()
   const items = plans.map((p) => ({ value: p.id, label: p.name }))
-  const before = monthlyBill(planId, activeStudents)
-  const after = monthlyBill(next, activeStudents)
+  const before = bill(
+    plans.find((p) => p.id === planId),
+    activeStudents,
+  )
+  const after = bill(
+    plans.find((p) => p.id === next),
+    activeStudents,
+  )
+
+  const save = () =>
+    startSaving(async () => {
+      const result = await changeInstitutePlan({ slug, planId: next })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(
+        `${name} moved to ${plans.find((p) => p.id === next)?.name}`,
+      )
+      setOpen(false)
+      router.refresh()
+    })
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -168,8 +209,8 @@ function ChangePlanDialog({
         <DialogHeader>
           <DialogTitle>Change plan</DialogTitle>
           <DialogDescription>
-            {name} moves to the new plan from the next invoice. Modules of the
-            new plan switch on; add-ons stay as they are.
+            {name} moves to the new plan now. Its modules stay as they are;
+            change them on the Modules tab.
           </DialogDescription>
         </DialogHeader>
         <Field>
@@ -177,7 +218,7 @@ function ChangePlanDialog({
           <Select
             value={next}
             items={items}
-            onValueChange={(v) => v && setNext(v as PlanId)}
+            onValueChange={(v) => v && setNext(v)}
           >
             <SelectTrigger id="plan-next" className="w-full">
               <SelectValue />
@@ -191,27 +232,19 @@ function ChangePlanDialog({
             </SelectContent>
           </Select>
           <FieldDescription>
-            Monthly bill for {activeStudents} students: {formatMoney(before)} →{" "}
+            Plan price for {activeStudents} students: {formatMoney(before)} →{" "}
             <span className="font-medium text-foreground">
               {formatMoney(after)}
-            </span>
+            </span>{" "}
+            a month.
           </FieldDescription>
         </Field>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>
             Cancel
           </Button>
-          <Button
-            disabled={next === planId}
-            onClick={() => {
-              toast.success(
-                `${name} moves to ${plans.find((p) => p.id === next)!.name}`,
-                { description: "From the next invoice. (Demo)" },
-              )
-              setOpen(false)
-            }}
-          >
-            Change plan
+          <Button disabled={next === planId || saving} onClick={save}>
+            {saving ? "Saving…" : "Change plan"}
           </Button>
         </DialogFooter>
       </DialogContent>

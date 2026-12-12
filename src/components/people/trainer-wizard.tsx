@@ -14,19 +14,26 @@ import { SelectField, TextField } from "@/components/forms/form-fields"
 import { InfoList } from "@/components/shared/info-list"
 import { Stepper } from "@/components/shared/stepper"
 import { TrainerSwitchList } from "@/components/access/access-level"
-import { batches, courseById, intakeById } from "@/lib/mock/academics"
+import { InviteLinkDialog } from "@/components/access/invite-link-dialog"
 import { defaultTrainerSwitches, trainerPermissions } from "@/lib/rbac"
 import { formatMoney } from "@/lib/format"
 import { trainerSchema, type TrainerFormValues } from "@/lib/validators/people"
 import { cn } from "@/lib/utils"
+import { sendInvite } from "@/server/modules/access/actions"
+import type { InviteSent } from "@/server/modules/access/invites"
+import { createTrainer } from "@/server/modules/trainers/actions"
+import type { AssignableBatch } from "@/server/modules/trainers/trainers"
 
 const STEPS = ["Details", "Permissions", "Batches", "Review & invite"]
 
-export function TrainerWizard() {
+export function TrainerWizard({ batches }: { batches: AssignableBatch[] }) {
   const router = useRouter()
   const [step, setStep] = useState(0)
   const [switches, setSwitches] = useState(defaultTrainerSwitches)
   const [batchIds, setBatchIds] = useState<string[]>([])
+  // The new trainer's page, opened once the invite link has been seen.
+  const [created, setCreated] = useState<string | null>(null)
+  const [link, setLink] = useState<InviteSent | null>(null)
   const [sending, setSending] = useState(false)
   const form = useForm<TrainerFormValues>({
     resolver: zodResolver(trainerSchema),
@@ -50,12 +57,39 @@ export function TrainerWizard() {
 
   async function invite() {
     setSending(true)
-    await new Promise((r) => setTimeout(r, 700)) // stands in for the API call
-    toast.success(`Invite sent to ${values.email}`, {
-      description:
-        "They set a password from the link and see only their batches. (Demo)",
+    const result = await createTrainer({ ...values, switches, batchIds })
+    setSending(false)
+    if (!result.ok) {
+      const fields = Object.entries(result.fieldErrors ?? {})
+      for (const [field, messages] of fields)
+        form.setError(field as keyof TrainerFormValues, {
+          message: messages[0],
+        })
+      // Detail errors (email, phone) are fixed on the first step.
+      if (fields.length) setStep(0)
+      toast.error(result.error)
+      return
+    }
+    toast.success(`${values.name} added`, {
+      description: "They will see only their batches.",
     })
-    router.push("/admin/trainers")
+    const page = `/admin/trainers/${result.data.id}`
+    // The login invite: shown here so the office can share it while email is off.
+    const sent = await sendInvite({ userId: result.data.userId })
+    if (!sent.ok) {
+      toast.error(sent.error, {
+        description: "Send the invite later from User access.",
+      })
+      openPage(page)
+      return
+    }
+    setCreated(page)
+    setLink(sent.data)
+  }
+
+  function openPage(page: string) {
+    router.push(page)
+    router.refresh()
   }
 
   const enabled = trainerPermissions.filter((p) => switches[p.key])
@@ -145,45 +179,45 @@ export function TrainerWizard() {
                 co-trainer on a batch that already has one.
               </p>
               <div className="grid gap-3 sm:grid-cols-2">
-                {batches
-                  .filter((b) => b.status !== "Completed")
-                  .map((b) => {
-                    const checked = batchIds.includes(b.id)
-                    return (
-                      <label
-                        key={b.id}
-                        className={cn(
-                          "flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors hover:bg-accent/50",
-                          checked &&
-                            "border-primary bg-wave-50 dark:bg-wave-400/10",
-                        )}
-                      >
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={(c) =>
-                            setBatchIds((ids) =>
-                              c
-                                ? [...ids, b.id]
-                                : ids.filter((x) => x !== b.id),
-                            )
-                          }
-                          className="mt-0.5"
-                        />
-                        <div className="min-w-0">
-                          <p className="font-medium">{b.code}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {courseById(b.courseId).name} ·{" "}
-                            {intakeById(b.intakeId).name} · {b.mode}
-                          </p>
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            {b.trainerIds.length
-                              ? `${b.trainerIds.length} trainer already · join as co-trainer`
-                              : "No trainer yet"}
-                          </p>
-                        </div>
-                      </label>
-                    )
-                  })}
+                {batches.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    No open batches yet. Batches can be assigned later.
+                  </p>
+                )}
+                {batches.map((b) => {
+                  const checked = batchIds.includes(b.id)
+                  return (
+                    <label
+                      key={b.id}
+                      className={cn(
+                        "flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors hover:bg-accent/50",
+                        checked &&
+                          "border-primary bg-wave-50 dark:bg-wave-400/10",
+                      )}
+                    >
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={(c) =>
+                          setBatchIds((ids) =>
+                            c ? [...ids, b.id] : ids.filter((x) => x !== b.id),
+                          )
+                        }
+                        className="mt-0.5"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-medium">{b.code}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {b.detail}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {b.trainers
+                            ? `${b.trainers} trainer already · join as co-trainer`
+                            : "No trainer yet"}
+                        </p>
+                      </div>
+                    </label>
+                  )
+                })}
               </div>
             </div>
           )}
@@ -227,13 +261,13 @@ export function TrainerWizard() {
                 <p className="mt-1 text-sm text-muted-foreground">
                   {batchIds.length
                     ? batchIds
-                        .map((id) => batches.find((b) => b.id === id)!.code)
+                        .map((id) => batches.find((b) => b.id === id)?.code)
                         .join(", ")
                     : "None yet — the trainer will see an empty timetable."}
                 </p>
               </div>
               <p className="rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">
-                The trainer receives a login link, sets a password and sees only
+                The trainer gets a login invite, sets a password and sees only
                 these batches.
               </p>
             </div>
@@ -266,6 +300,13 @@ export function TrainerWizard() {
           </Button>
         )}
       </div>
+      <InviteLinkDialog
+        invite={link}
+        onClose={() => {
+          setLink(null)
+          if (created) openPage(created)
+        }}
+      />
     </>
   )
 }

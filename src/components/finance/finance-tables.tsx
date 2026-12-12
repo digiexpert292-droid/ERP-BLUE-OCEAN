@@ -6,8 +6,11 @@ import { DataTable, SortableHeader } from "@/components/shared/data-table"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { invoiceTone } from "@/components/finance/shared"
-import type { InvoiceStatus, PaymentMethod } from "@/lib/mock/finance"
-import { paymentMethods } from "@/lib/finance-rules"
+import {
+  paymentMethods,
+  type InvoiceStatusLabel,
+  type PaymentMethod,
+} from "@/lib/finance-rules"
 import { formatMoney, type Currency } from "@/lib/format"
 import { formatDate } from "@/lib/time"
 
@@ -16,7 +19,10 @@ const linkClass =
 
 export type InvoiceRow = {
   id: string
+  /** Printed number, e.g. INV-2026-0001. */
+  number: string
   studentId: string
+  studentNo: string
   student: string
   course: string
   batch: string
@@ -26,12 +32,12 @@ export type InvoiceRow = {
   paid: number
   balance: number
   nextDue?: string
-  status: InvoiceStatus
+  status: InvoiceStatusLabel
 }
 
 const invoiceColumns: ColumnDef<InvoiceRow>[] = [
   {
-    accessorKey: "id",
+    accessorKey: "number",
     header: ({ column }) => <SortableHeader column={column} title="Invoice" />,
     meta: { label: "Invoice" },
     cell: ({ row }) => (
@@ -39,7 +45,7 @@ const invoiceColumns: ColumnDef<InvoiceRow>[] = [
         href={`/admin/finance/invoices/${row.original.id}`}
         className={linkClass}
       >
-        {row.original.id}
+        {row.original.number}
       </Link>
     ),
   },
@@ -49,12 +55,12 @@ const invoiceColumns: ColumnDef<InvoiceRow>[] = [
     cell: ({ row }) => (
       <PersonCell
         name={row.original.student}
-        sub={row.original.studentId}
+        sub={row.original.studentNo}
         href={`/admin/students/${row.original.studentId}`}
       />
     ),
   },
-  { accessorKey: "studentId", header: "Student ID" },
+  { accessorKey: "studentNo", header: "Student ID" },
   {
     accessorKey: "batch",
     header: "Batch",
@@ -125,7 +131,7 @@ const invoiceColumns: ColumnDef<InvoiceRow>[] = [
     cell: ({ getValue }) => (
       <StatusBadge
         status={getValue<string>()}
-        tone={invoiceTone[getValue<InvoiceStatus>()]}
+        tone={invoiceTone[getValue<InvoiceStatusLabel>()]}
       />
     ),
   },
@@ -144,7 +150,7 @@ export function InvoicesTable({
       data={data}
       searchPlaceholder="Search invoice, student, batch…"
       exportFileName="invoices"
-      columnVisibility={{ studentId: false, course: false, paid: false }}
+      columnVisibility={{ studentNo: false, course: false, paid: false }}
       filters={[
         {
           columnId: "status",
@@ -152,11 +158,6 @@ export function InvoicesTable({
           options: Object.keys(invoiceTone),
         },
         { columnId: "batch", title: "Batches", options: batches },
-        {
-          columnId: "currency",
-          title: "Currencies",
-          options: ["PKR", "SAR", "EUR"],
-        },
       ]}
     />
   )
@@ -167,13 +168,16 @@ export type PaymentRow = {
   receipt: string
   date: string
   invoiceId: string
+  invoiceNumber: string
   studentId: string
+  studentNo: string
   student: string
   amount: number
   currency: Currency
   method: PaymentMethod
   reference?: string
   recordedBy: string
+  voided: boolean
 }
 
 const paymentColumns: ColumnDef<PaymentRow>[] = [
@@ -187,6 +191,9 @@ const paymentColumns: ColumnDef<PaymentRow>[] = [
         className={linkClass}
       >
         {row.original.receipt}
+        {row.original.voided && (
+          <span className="ml-1.5 font-sans text-destructive">Void</span>
+        )}
       </Link>
     ),
   },
@@ -206,21 +213,21 @@ const paymentColumns: ColumnDef<PaymentRow>[] = [
     cell: ({ row }) => (
       <PersonCell
         name={row.original.student}
-        sub={row.original.studentId}
+        sub={row.original.studentNo}
         href={`/admin/students/${row.original.studentId}`}
       />
     ),
   },
-  { accessorKey: "studentId", header: "Student ID" },
+  { accessorKey: "studentNo", header: "Student ID" },
   {
-    accessorKey: "invoiceId",
+    accessorKey: "invoiceNumber",
     header: "Invoice",
-    cell: ({ getValue }) => (
+    cell: ({ row }) => (
       <Link
-        href={`/admin/finance/invoices/${getValue<string>()}`}
+        href={`/admin/finance/invoices/${row.original.invoiceId}`}
         className={linkClass}
       >
-        {getValue<string>()}
+        {row.original.invoiceNumber}
       </Link>
     ),
   },
@@ -278,13 +285,13 @@ export function PaymentsTable({
       pageSize={pageSize}
       searchPlaceholder="Search receipt, student, invoice, reference…"
       exportFileName="payments"
-      columnVisibility={{ studentId: false, reference: false, currency: false }}
+      columnVisibility={{ studentNo: false, reference: false, currency: false }}
       filters={[
         { columnId: "method", title: "Methods", options: paymentMethods },
         {
           columnId: "recordedBy",
           title: "Recorded by",
-          options: ["Imran Butt", "Mehwish Akram", "Online gateway"],
+          options: [...new Set(data.map((p) => p.recordedBy))].sort(),
         },
       ]}
     />

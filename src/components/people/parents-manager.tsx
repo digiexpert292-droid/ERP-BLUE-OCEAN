@@ -1,9 +1,10 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useState, useTransition } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import type { ColumnDef } from "@tanstack/react-table"
-import { Link2, Plus } from "lucide-react"
+import { Link2, Plus, Users } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -16,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
@@ -25,43 +27,121 @@ import {
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { DataTable } from "@/components/shared/data-table"
+import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
-import type { Guardian } from "@/lib/mock/people"
+import { useSaveDialog } from "@/components/shared/use-save-dialog"
+import { guardianRelations } from "@/lib/validators/people"
+import {
+  createGuardian,
+  linkGuardian,
+  setParentPortal,
+} from "@/server/modules/guardians/actions"
+import type { GuardianRow } from "@/server/modules/guardians/guardians"
 
-type StudentRef = { id: string; name: string }
-type Row = Guardian & { children: StudentRef[] }
+type StudentRef = { id: string; name: string; studentNo: string }
+type Item = { value: string; label: string }
+
+const relationItems: Item[] = guardianRelations.map((r) => ({
+  value: r,
+  label: r,
+}))
+const NO_STUDENT = "none"
+
+function Choice({
+  id,
+  label,
+  value,
+  items,
+  placeholder,
+  onChange,
+  error,
+}: {
+  id: string
+  label: string
+  value: string
+  items: Item[]
+  placeholder?: string
+  onChange: (v: string) => void
+  error?: React.ReactNode
+}) {
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <Select
+        value={value || null}
+        items={items}
+        onValueChange={(v) => v != null && onChange(v)}
+      >
+        <SelectTrigger id={id} className="w-full">
+          <SelectValue placeholder={placeholder} />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((i) => (
+            <SelectItem key={i.value} value={i.value}>
+              {i.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {error}
+    </Field>
+  )
+}
 
 export function ParentsManager({
   guardians,
   students,
 }: {
-  guardians: Guardian[]
+  guardians: GuardianRow[]
   students: StudentRef[]
 }) {
-  const [list, setList] = useState(guardians)
-  const [linking, setLinking] = useState<Guardian | null>(null)
-  const [open, setOpen] = useState(false)
-  const [studentId, setStudentId] = useState<string | null>(null)
-  const nameOf = useMemo(
-    () => new Map(students.map((s) => [s.id, s.name])),
-    [students],
-  )
-
-  const rows: Row[] = list.map((g) => ({
-    ...g,
-    children: g.studentIds.map((id) => ({ id, name: nameOf.get(id) ?? id })),
+  const router = useRouter()
+  const [busy, startBusy] = useTransition()
+  const [linking, setLinking] = useState<GuardianRow | null>(null)
+  const studentItems = students.map((s) => ({
+    value: s.id,
+    label: `${s.name} · ${s.studentNo}`,
   }))
 
-  function togglePortal(id: string, on: boolean) {
-    setList((l) => l.map((g) => (g.id === id ? { ...g, portalAccess: on } : g)))
-    toast.success(
-      on ? "Parent portal access given" : "Parent portal access removed",
-    )
-  }
+  const add = useSaveDialog(
+    ({ studentId, ...v }) =>
+      createGuardian({
+        ...v,
+        studentId: studentId === NO_STUDENT ? "" : studentId,
+      }),
+    {
+      name: "",
+      phone: "",
+      email: "",
+      relation: "Father",
+      studentId: NO_STUDENT,
+    },
+    "Parent added",
+  )
+  const link = useSaveDialog(
+    (v) => linkGuardian({ ...v, guardianId: linking?.id ?? "" }),
+    { studentId: "", relation: "Father" },
+    "Student linked",
+  )
 
-  const columns: ColumnDef<Row>[] = [
+  const togglePortal = (g: GuardianRow, on: boolean) =>
+    startBusy(async () => {
+      const result = await setParentPortal({ guardianId: g.id, on })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(
+        on
+          ? `Parent login invited for ${g.name}`
+          : `Parent login turned off for ${g.name}`,
+      )
+      router.refresh()
+    })
+
+  const columns: ColumnDef<GuardianRow>[] = [
     {
       accessorKey: "name",
       header: "Parent / guardian",
@@ -74,7 +154,9 @@ export function ParentsManager({
       accessorKey: "email",
       header: "Email",
       cell: ({ getValue }) => (
-        <span className="text-muted-foreground">{getValue<string>()}</span>
+        <span className="text-muted-foreground">
+          {getValue<string>() || "—"}
+        </span>
       ),
     },
     {
@@ -102,7 +184,8 @@ export function ParentsManager({
         <div className="flex items-center gap-2">
           <Switch
             checked={row.original.portalAccess}
-            onCheckedChange={(on) => togglePortal(row.original.id, on)}
+            disabled={busy}
+            onCheckedChange={(on) => togglePortal(row.original, on)}
             aria-label={`Parent login for ${row.original.name}`}
           />
           <StatusBadge
@@ -121,8 +204,8 @@ export function ParentsManager({
           size="sm"
           onClick={() => {
             setLinking(row.original)
-            setStudentId(null)
-            setOpen(true)
+            link.setValues({ studentId: "", relation: "Father" })
+            link.setOpen(true)
           }}
         >
           <Link2 /> Link student
@@ -131,11 +214,8 @@ export function ParentsManager({
     },
   ]
 
-  const available = students.filter((s) => !linking?.studentIds.includes(s.id))
-  const items = available.map((s) => ({
-    value: s.id,
-    label: `${s.name} · ${s.id}`,
-  }))
+  const linked = new Set(linking?.children.map((c) => c.id))
+  const linkItems = studentItems.filter((s) => !linked.has(s.value))
 
   return (
     <>
@@ -143,71 +223,136 @@ export function ParentsManager({
         title="Parents"
         description="Guardians receive alerts and, if allowed, view-only access to their child's records."
         actions={
-          <Button>
+          <Button onClick={() => add.setOpen(true)}>
             <Plus /> Add parent
           </Button>
         }
       />
-      <Card className="gap-0 py-0">
-        <CardContent className="p-4">
-          <DataTable
-            columns={columns}
-            data={rows}
-            searchPlaceholder="Search parent or student…"
-            exportFileName="parents"
-          />
-        </CardContent>
-      </Card>
+      {guardians.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="No parents yet"
+          description="Parents are added with a student or from here, then linked to their children."
+        />
+      ) : (
+        <Card className="gap-0 py-0">
+          <CardContent className="p-4">
+            <DataTable
+              columns={columns}
+              data={guardians}
+              searchPlaceholder="Search parent or student…"
+              exportFileName="parents"
+            />
+          </CardContent>
+        </Card>
+      )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={add.open} onOpenChange={add.setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Add parent</DialogTitle>
+            <DialogDescription>
+              A parent or guardian. Their email is used for the parent login.
+            </DialogDescription>
+          </DialogHeader>
+          <Field>
+            <FieldLabel htmlFor="g-name">Name</FieldLabel>
+            <Input id="g-name" {...add.field("name")} />
+            {add.error("name")}
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel htmlFor="g-phone">Phone</FieldLabel>
+              <Input
+                id="g-phone"
+                placeholder="+92 300 1234567"
+                {...add.field("phone")}
+              />
+              {add.error("phone")}
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="g-email">Email</FieldLabel>
+              <Input id="g-email" type="email" {...add.field("email")} />
+              {add.error("email")}
+            </Field>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
+            <Choice
+              id="g-student"
+              label="Child"
+              value={add.values.studentId ?? NO_STUDENT}
+              items={[
+                { value: NO_STUDENT, label: "Link later" },
+                ...studentItems,
+              ]}
+              onChange={(studentId) =>
+                add.setValues({ ...add.values, studentId })
+              }
+              error={add.error("studentId")}
+            />
+            <Choice
+              id="g-relation"
+              label="Relation"
+              value={add.values.relation ?? "Father"}
+              items={relationItems}
+              onChange={(relation) =>
+                add.setValues({ ...add.values, relation })
+              }
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => add.setOpen(false)}>
+              Cancel
+            </Button>
+            <Button disabled={add.saving} onClick={add.submit}>
+              {add.saving ? "Saving…" : "Add parent"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={link.open} onOpenChange={link.setOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Link a student</DialogTitle>
             <DialogDescription>
-              {linking?.name} will see this student&apos;s attendance, results
-              and fees (view only).
+              {linking?.name} will get this student&apos;s alerts
+              {linking?.portalAccess
+                ? " and see their records in the parent login."
+                : "."}
             </DialogDescription>
           </DialogHeader>
-          <Field>
-            <FieldLabel htmlFor="link-student">Student</FieldLabel>
-            <Select
-              value={studentId}
-              items={items}
-              onValueChange={(v) => setStudentId(v)}
-            >
-              <SelectTrigger id="link-student" className="w-full">
-                <SelectValue placeholder="Select a student" />
-              </SelectTrigger>
-              <SelectContent>
-                {items.map((i) => (
-                  <SelectItem key={i.value} value={i.value}>
-                    {i.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
+          <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
+            <Choice
+              id="link-student"
+              label="Student"
+              value={link.values.studentId ?? ""}
+              items={linkItems}
+              placeholder="Select a student"
+              onChange={(studentId) =>
+                link.setValues({ ...link.values, studentId })
+              }
+              error={link.error("studentId")}
+            />
+            <Choice
+              id="link-relation"
+              label="Relation"
+              value={link.values.relation ?? "Father"}
+              items={relationItems}
+              onChange={(relation) =>
+                link.setValues({ ...link.values, relation })
+              }
+            />
+          </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>
+            <Button variant="outline" onClick={() => link.setOpen(false)}>
               Cancel
             </Button>
             <Button
-              disabled={!studentId}
-              onClick={() => {
-                setList((l) =>
-                  l.map((g) =>
-                    g.id === linking!.id
-                      ? { ...g, studentIds: [...g.studentIds, studentId!] }
-                      : g,
-                  ),
-                )
-                setOpen(false)
-                toast.success(
-                  `Linked ${nameOf.get(studentId!)} to ${linking!.name}`,
-                )
-              }}
+              disabled={!link.values.studentId || link.saving}
+              onClick={link.submit}
             >
-              Link student
+              {link.saving ? "Saving…" : "Link student"}
             </Button>
           </DialogFooter>
         </DialogContent>

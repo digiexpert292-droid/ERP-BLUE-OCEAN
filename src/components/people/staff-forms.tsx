@@ -1,0 +1,299 @@
+"use client"
+
+import { useState } from "react"
+import { useRouter } from "next/navigation"
+import {
+  useForm,
+  type Control,
+  type FieldValues,
+  type Path,
+} from "react-hook-form"
+import { zodResolver } from "@hookform/resolvers/zod"
+import { Loader2, Pencil, Plus } from "lucide-react"
+import { toast } from "sonner"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { SelectField, TextField } from "@/components/forms/form-fields"
+import { InviteLinkDialog } from "@/components/access/invite-link-dialog"
+import { roles } from "@/lib/rbac"
+import { campusToday } from "@/lib/time"
+import {
+  staffDepartments,
+  staffLoginRoles,
+  staffSchema,
+  staffUpdateSchema,
+  type StaffFormValues,
+  type StaffUpdateValues,
+} from "@/lib/validators/people"
+import type { ActionResult } from "@/server/actions/define-action"
+import { sendInvite } from "@/server/modules/access/actions"
+import type { InviteSent } from "@/server/modules/access/invites"
+import { createStaff, updateStaff } from "@/server/modules/staff/actions"
+
+const options = (values: readonly string[]) =>
+  values.map((v) => ({ value: v, label: v }))
+
+const NO_LOGIN = "none"
+const loginOptions = [
+  { value: NO_LOGIN, label: "No login" },
+  ...staffLoginRoles.map((key) => ({
+    value: key,
+    label: roles.find((r) => r.key === key)?.label ?? key,
+  })),
+]
+
+/** Fields shared by Add and Edit. */
+function StaffFields<T extends FieldValues>({
+  control,
+}: {
+  control: Control<T>
+}) {
+  const name = (n: string) => n as Path<T>
+  return (
+    <>
+      <TextField
+        control={control}
+        name={name("name")}
+        label="Full name"
+        required
+      />
+      <TextField
+        control={control}
+        name={name("designation")}
+        label="Designation"
+        required
+      />
+      <SelectField
+        control={control}
+        name={name("department")}
+        label="Department"
+        required
+        options={options(staffDepartments)}
+      />
+      <TextField
+        control={control}
+        name={name("email")}
+        label="Email"
+        type="email"
+        required
+      />
+      <TextField
+        control={control}
+        name={name("phone")}
+        label="Phone"
+        placeholder="+92 300 1234567"
+        required
+      />
+      <TextField
+        control={control}
+        name={name("salary")}
+        label="Monthly salary (PKR)"
+        inputMode="numeric"
+        required
+      />
+      <TextField
+        control={control}
+        name={name("joined")}
+        label="Joined on"
+        type="date"
+        required
+      />
+      <TextField
+        control={control}
+        name={name("contractEnd")}
+        label="Contract ends"
+        type="date"
+        description="Leave empty for a permanent contract."
+      />
+    </>
+  )
+}
+
+/** Opens a dialog form, saves it, shows field errors, refreshes the page. */
+function useStaffDialog<T extends FieldValues>(
+  form: ReturnType<typeof useForm<T>>,
+  save: (values: T) => Promise<ActionResult<unknown>>,
+  done: string,
+) {
+  const router = useRouter()
+  const [open, setOpen] = useState(false)
+  const submit = form.handleSubmit(async (values) => {
+    const result = await save(values)
+    if (!result.ok) {
+      for (const [field, messages] of Object.entries(result.fieldErrors ?? {}))
+        form.setError(field as Path<T>, { message: messages[0] })
+      toast.error(result.error)
+      return
+    }
+    toast.success(done)
+    setOpen(false)
+    router.refresh()
+  })
+  return { open, setOpen, submit }
+}
+
+export function AddStaffButton({ canGiveLogin }: { canGiveLogin: boolean }) {
+  const empty: StaffFormValues = {
+    name: "",
+    designation: "",
+    department: "Front desk",
+    email: "",
+    phone: "",
+    joined: campusToday(),
+    contractEnd: "",
+    salary: "",
+    loginRole: "",
+  }
+  const form = useForm<StaffFormValues>({
+    resolver: zodResolver(staffSchema),
+    defaultValues: empty,
+  })
+  const [link, setLink] = useState<InviteSent | null>(null)
+  // A new login gets its invite link at once, to share while email is off.
+  const d = useStaffDialog(
+    form,
+    async (values: StaffFormValues) => {
+      const result = await createStaff(values)
+      if (result.ok && result.data.inviteUserId) {
+        const sent = await sendInvite({ userId: result.data.inviteUserId })
+        if (sent.ok) setLink(sent.data)
+        else toast.error(`${sent.error} Send the invite from User access.`)
+      }
+      return result
+    },
+    "Staff member added",
+  )
+
+  return (
+    <>
+      <Button
+        onClick={() => {
+          form.reset(empty)
+          d.setOpen(true)
+        }}
+      >
+        <Plus /> Add staff member
+      </Button>
+      <Dialog open={d.open} onOpenChange={d.setOpen}>
+        <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Add staff member</DialogTitle>
+            <DialogDescription>
+              Choose a login role to invite them to the portal, or leave them
+              without a login (e.g. a guard). Either way they are on HR and
+              payroll.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            id="add-staff"
+            onSubmit={d.submit}
+            noValidate
+            className="grid gap-4 sm:grid-cols-2"
+          >
+            <StaffFields control={form.control} />
+            {canGiveLogin && (
+              <SelectField
+                control={form.control}
+                name="loginRole"
+                label="Login"
+                options={loginOptions}
+                placeholder="No login"
+                className="sm:col-span-2"
+                description="They get an invite link to set a password; they see what the role allows."
+                // "No login" clears the role, which shows the placeholder again.
+                onValueChange={(v) =>
+                  v === NO_LOGIN && form.setValue("loginRole", "")
+                }
+              />
+            )}
+          </form>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => d.setOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="add-staff"
+              disabled={form.formState.isSubmitting}
+            >
+              {form.formState.isSubmitting && (
+                <Loader2 className="animate-spin" />
+              )}
+              Add staff member
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <InviteLinkDialog invite={link} onClose={() => setLink(null)} />
+    </>
+  )
+}
+
+export function EditStaffButton({ member }: { member: StaffUpdateValues }) {
+  const form = useForm<StaffUpdateValues>({
+    resolver: zodResolver(staffUpdateSchema),
+    defaultValues: member,
+  })
+  const d = useStaffDialog(form, updateStaff, "Staff member updated")
+
+  return (
+    <>
+      <Button
+        onClick={() => {
+          form.reset(member)
+          d.setOpen(true)
+        }}
+      >
+        <Pencil /> Edit
+      </Button>
+      <Dialog open={d.open} onOpenChange={d.setOpen}>
+        <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Edit staff member</DialogTitle>
+            <DialogDescription>
+              Their login follows these details; an inactive member cannot sign
+              in.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            id="edit-staff"
+            onSubmit={d.submit}
+            noValidate
+            className="grid gap-4 sm:grid-cols-2"
+          >
+            <StaffFields control={form.control} />
+            <SelectField
+              control={form.control}
+              name="status"
+              label="Status"
+              required
+              options={options(["Active", "On leave", "Inactive"])}
+            />
+          </form>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => d.setOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="edit-staff"
+              disabled={form.formState.isSubmitting}
+            >
+              {form.formState.isSubmitting && (
+                <Loader2 className="animate-spin" />
+              )}
+              Save changes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}

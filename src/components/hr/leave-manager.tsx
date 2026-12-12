@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import { CalendarPlus, Check, X } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -26,58 +27,57 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PersonCell } from "@/components/shared/person-cell"
-import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
-import { countWorkingDays } from "@/lib/hr-rules"
-import type { LeaveRequest, LeaveStatus, LeaveType } from "@/lib/mock/hr"
-import { TODAY, formatDate } from "@/lib/time"
-
-export const leaveTone: Record<LeaveStatus, StatusTone> = {
-  Pending: "warning",
-  Approved: "success",
-  Rejected: "danger",
-}
-
-const types: LeaveType[] = ["Annual", "Casual", "Sick", "Unpaid"]
-const ME = "Ayesha Khan"
-
-export type LeaveRow = LeaveRequest & {
-  name: string
-  designation: string
-  isTrainer: boolean
-  /** Days left per type, before this request. */
-  balance: Record<string, number>
-}
+import { StatusBadge } from "@/components/shared/status-badge"
+import { leaveTone } from "@/components/hr/hr-tones"
+import {
+  LEAVE_TYPES,
+  countWorkingDays,
+  type LeaveStatus,
+  type LeaveType,
+} from "@/lib/hr-rules"
+import { formatDate } from "@/lib/time"
+import {
+  applyLeave,
+  cancelLeave,
+  decideLeave,
+} from "@/server/modules/hr/actions"
+import type { LeaveBalance, LeaveRow } from "@/server/modules/hr/leave"
 
 const range = (from: string, to: string) =>
   from === to
     ? formatDate(from, { day: "numeric", month: "short", year: "numeric" })
     : `${formatDate(from, { day: "numeric", month: "short" })} – ${formatDate(to, { day: "numeric", month: "short", year: "numeric" })}`
 
-/** Admin view: decide on requests, or file one for someone. `self` limits it to one person (trainer portal). */
+type View = LeaveStatus | "All"
+
+/**
+ * Leave requests. The desk (`canDecide`) approves or rejects; anyone on HR
+ * (`balances` set) requests their own leave and cancels it. `self` shows
+ * only the viewer's own requests (trainer portal).
+ */
 export function LeaveManager({
-  initial,
-  people,
-  trainers,
+  rows,
+  balances,
+  covers,
   holidays,
+  today,
+  isTrainer,
+  canDecide,
   self,
 }: {
-  initial: LeaveRow[]
-  people: {
-    id: string
-    name: string
-    designation: string
-    isTrainer: boolean
-    balance: Record<string, number>
-  }[]
-  trainers: string[]
-  /** Public holiday dates, not counted as leave days. */
+  rows: LeaveRow[]
+  /** The viewer's own balances; null when they are not on HR. */
+  balances: LeaveBalance[] | null
+  covers: { id: string; name: string }[]
   holidays: string[]
-  self?: string
+  today: string
+  isTrainer: boolean
+  canDecide: boolean
+  self?: boolean
 }) {
-  const [rows, setRows] = useState(initial)
-  const [view, setView] = useState<LeaveStatus | "All">(
-    self ? "All" : "Pending",
-  )
+  const router = useRouter()
+  const [busy, start] = useTransition()
+  const [view, setView] = useState<View>(self || !canDecide ? "All" : "Pending")
   const [open, setOpen] = useState(false)
   const [deciding, setDeciding] = useState<{
     row: LeaveRow
@@ -85,75 +85,89 @@ export function LeaveManager({
   } | null>(null)
   const [note, setNote] = useState("")
   const [d, setD] = useState({
-    employeeId: self ?? people[0]!.id,
     type: "Casual" as LeaveType,
-    from: TODAY,
-    to: TODAY,
+    from: today,
+    to: today,
     reason: "",
     cover: "",
   })
-  const person = people.find((p) => p.id === d.employeeId)!
+  const left = (type: LeaveType) => {
+    const b = balances?.find((x) => x.type === type)
+    return b ? b.left - b.pending : 0
+  }
   const days = d.to >= d.from ? countWorkingDays(d.from, d.to, holidays) : 0
-  const left = d.type === "Unpaid" ? Infinity : (person.balance[d.type] ?? 0)
+  const allowed = d.type === "Unpaid" ? Infinity : left(d.type)
   const shown = rows.filter((r) => view === "All" || r.status === view)
-  const valid =
-    days > 0 &&
-    d.reason.trim().length >= 3 &&
-    days <= left &&
-    (!person.isTrainer || !!d.cover)
+  const valid = days > 0 && d.reason.trim().length >= 3 && days <= allowed
+
+  function done(message: string, close: () => void) {
+    toast.success(message)
+    close()
+    router.refresh()
+  }
 
   function submit() {
-    setRows((list) => [
-      {
-        id: `LV-${101 + list.length + 20}`,
-        employeeId: person.id,
-        name: person.name,
-        designation: person.designation,
-        isTrainer: person.isTrainer,
-        balance: person.balance,
+    start(async () => {
+      const r = await applyLeave({
         type: d.type,
         from: d.from,
         to: d.to,
-        days,
-        reason: d.reason.trim(),
-        cover: d.cover || undefined,
-        requested: TODAY,
-        status: "Pending",
-      },
-      ...list,
-    ])
-    setView("Pending")
-    setOpen(false)
-    toast.success("Leave request sent", {
-      description: self
-        ? "The coordinator will reply here and by email. (Demo)"
-        : `${person.name} · ${days} day${days > 1 ? "s" : ""}. (Demo)`,
+        reason: d.reason,
+        coverUserId: d.cover,
+      })
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      done("Leave request sent", () => {
+        setOpen(false)
+        setView("Pending")
+        setD({ ...d, reason: "", cover: "" })
+      })
     })
   }
 
   function decide() {
     if (!deciding) return
-    const status: LeaveStatus = deciding.approve ? "Approved" : "Rejected"
-    setRows((list) =>
-      list.map((r) =>
-        r.id === deciding.row.id
-          ? { ...r, status, decidedBy: ME, note: note.trim() || undefined }
-          : r,
-      ),
-    )
-    toast.success(`Leave ${status.toLowerCase()}`, {
-      description: deciding.approve
-        ? `${deciding.row.name} is notified${deciding.row.cover ? `; ${deciding.row.cover} gets the class cover in the timetable` : ""}. (Demo)`
-        : `${deciding.row.name} is notified with your note. (Demo)`,
+    start(async () => {
+      const r = await decideLeave({
+        id: deciding.row.id,
+        status: deciding.approve ? "APPROVED" : "REJECTED",
+        note: note.trim() || undefined,
+      })
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      done(
+        `Leave ${deciding.approve ? "approved" : "rejected"}; ${deciding.row.name} is notified`,
+        () => {
+          setDeciding(null)
+          setNote("")
+        },
+      )
     })
-    setDeciding(null)
-    setNote("")
   }
+
+  function cancel(row: LeaveRow) {
+    start(async () => {
+      const r = await cancelLeave({ id: row.id })
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      done("Leave request cancelled", () => {})
+    })
+  }
+
+  const canCancel = (r: LeaveRow) =>
+    r.isOwn &&
+    (r.status === "Pending" || (r.status === "Approved" && r.from > today))
 
   return (
     <Card className="gap-0 py-0">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
-        <Tabs value={view} onValueChange={(v) => setView(v as typeof view)}>
+        <Tabs value={view} onValueChange={(v) => setView(v as View)}>
           <TabsList>
             {(["Pending", "Approved", "Rejected", "All"] as const).map((v) => (
               <TabsTrigger key={v} value={v}>
@@ -166,9 +180,11 @@ export function LeaveManager({
             ))}
           </TabsList>
         </Tabs>
-        <Button onClick={() => setOpen(true)}>
-          <CalendarPlus /> {self ? "Request leave" : "New request"}
-        </Button>
+        {balances && (
+          <Button onClick={() => setOpen(true)}>
+            <CalendarPlus /> Request leave
+          </Button>
+        )}
       </div>
       {shown.length ? (
         <ul className="divide-y">
@@ -186,7 +202,7 @@ export function LeaveManager({
                 <div className="min-w-0 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">
-                      {r.type} · {r.days} day{r.days > 1 ? "s" : ""}
+                      {r.type} · {r.days} day{r.days === 1 ? "" : "s"}
                     </span>
                     <StatusBadge status={r.status} tone={leaveTone[r.status]} />
                   </div>
@@ -197,7 +213,7 @@ export function LeaveManager({
                   )}
                   <p className="text-muted-foreground">{r.reason}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {r.id} · asked {formatDate(r.requested)}
+                    asked {formatDate(r.requested)}
                     {r.cover && ` · cover: ${r.cover}`}
                     {r.status === "Pending" &&
                       r.type !== "Unpaid" &&
@@ -208,23 +224,35 @@ export function LeaveManager({
                   </p>
                 </div>
               </div>
-              {!self && r.status === "Pending" && (
-                <div className="flex gap-2">
+              <div className="flex gap-2">
+                {canCancel(r) && (
                   <Button
                     size="sm"
-                    variant="outline"
-                    onClick={() => setDeciding({ row: r, approve: false })}
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => cancel(r)}
                   >
-                    <X /> Reject
+                    Cancel request
                   </Button>
-                  <Button
-                    size="sm"
-                    onClick={() => setDeciding({ row: r, approve: true })}
-                  >
-                    <Check /> Approve
-                  </Button>
-                </div>
-              )}
+                )}
+                {canDecide && !self && r.status === "Pending" && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDeciding({ row: r, approve: false })}
+                    >
+                      <X /> Reject
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => setDeciding({ row: r, approve: true })}
+                    >
+                      <Check /> Approve
+                    </Button>
+                  </>
+                )}
+              </div>
             </li>
           ))}
         </ul>
@@ -237,53 +265,28 @@ export function LeaveManager({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>
-              {self ? "Request leave" : "New leave request"}
-            </DialogTitle>
+            <DialogTitle>Request leave</DialogTitle>
             <DialogDescription>
-              Sundays and public holidays are not counted.
-              {person.isTrainer && " Trainers name who covers their classes."}
+              Sundays and holidays are not counted.
+              {isTrainer && " Trainers can name who covers their classes."}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 sm:grid-cols-2">
-            {!self && (
-              <Field className="sm:col-span-2">
-                <FieldLabel htmlFor="lv-person">Person</FieldLabel>
-                <Select
-                  value={d.employeeId}
-                  items={people.map((p) => ({ value: p.id, label: p.name }))}
-                  onValueChange={(v) =>
-                    v && setD({ ...d, employeeId: v, cover: "" })
-                  }
-                >
-                  <SelectTrigger id="lv-person" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {people.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            )}
             <Field className="sm:col-span-2">
               <FieldLabel htmlFor="lv-type">Type</FieldLabel>
               <Select
                 value={d.type}
-                items={types.map((t) => ({ value: t, label: t }))}
+                items={LEAVE_TYPES.map((t) => ({ value: t, label: t }))}
                 onValueChange={(v) => v && setD({ ...d, type: v as LeaveType })}
               >
                 <SelectTrigger id="lv-type" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {types.map((t) => (
+                  {LEAVE_TYPES.map((t) => (
                     <SelectItem key={t} value={t}>
                       {t}
-                      {t !== "Unpaid" && ` · ${person.balance[t] ?? 0} left`}
+                      {t !== "Unpaid" && ` · ${left(t)} left`}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -316,40 +319,38 @@ export function LeaveManager({
             </Field>
             <p
               className={
-                days > left
+                days > allowed
                   ? "text-sm text-destructive sm:col-span-2"
                   : "text-sm text-muted-foreground sm:col-span-2"
               }
             >
               {days} working day{days === 1 ? "" : "s"}
-              {days > left &&
-                ` — only ${left} ${d.type.toLowerCase()} days left; choose Unpaid for the rest`}
+              {days > allowed &&
+                ` — only ${allowed} ${d.type.toLowerCase()} days left; choose Unpaid for the rest`}
             </p>
-            {person.isTrainer && (
+            {isTrainer && covers.length > 0 && (
               <Field className="sm:col-span-2">
-                <FieldLabel htmlFor="lv-cover">Class cover</FieldLabel>
+                <FieldLabel htmlFor="lv-cover">
+                  Class cover (optional)
+                </FieldLabel>
                 <Select
                   value={d.cover}
-                  items={trainers
-                    .filter((t) => t !== person.name)
-                    .map((t) => ({ value: t, label: t }))}
+                  items={covers.map((t) => ({ value: t.id, label: t.name }))}
                   onValueChange={(v) => v && setD({ ...d, cover: v })}
                 >
                   <SelectTrigger id="lv-cover" className="w-full">
                     <SelectValue placeholder="Who takes your classes?" />
                   </SelectTrigger>
                   <SelectContent>
-                    {trainers
-                      .filter((t) => t !== person.name)
-                      .map((t) => (
-                        <SelectItem key={t} value={t}>
-                          {t}
-                        </SelectItem>
-                      ))}
+                    {covers.map((t) => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {t.name}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
                 <FieldDescription>
-                  They are asked to confirm before approval.
+                  The coordinator arranges the timetable change.
                 </FieldDescription>
               </Field>
             )}
@@ -367,7 +368,7 @@ export function LeaveManager({
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button disabled={!valid} onClick={submit}>
+            <Button disabled={!valid || busy} onClick={submit}>
               Send request
             </Button>
           </DialogFooter>
@@ -403,7 +404,7 @@ export function LeaveManager({
             </Button>
             <Button
               variant={deciding?.approve ? "default" : "destructive"}
-              disabled={!deciding?.approve && note.trim().length < 5}
+              disabled={busy || (!deciding?.approve && note.trim().length < 5)}
               onClick={decide}
             >
               {deciding?.approve ? "Approve" : "Reject"}

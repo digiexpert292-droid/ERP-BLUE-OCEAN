@@ -1,16 +1,23 @@
 "use client"
 
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useRef, useState, useTransition } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
+  CloudAlert,
   CloudCheck,
+  Loader2,
+  MinusCircle,
   Send,
+  ShieldAlert,
+  XCircle,
 } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -21,240 +28,411 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Textarea } from "@/components/ui/textarea"
-import type { Question } from "@/lib/mock/lms"
+import { AnswerInput } from "@/components/lms/quiz-answer-input"
+import { manualTypes, type Response } from "@/lib/lms-rules"
+import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import {
+  recordTabSwitch,
+  saveAnswer,
+  startAttempt,
+  submitAttempt,
+} from "@/server/modules/lms/actions"
+import type {
+  AttemptResult,
+  MyQuizView,
+  ReviewItem,
+} from "@/server/modules/lms/attempts"
 
-type Answers = Record<string, number | string>
-type Saved = { startedAt: number; answers: Answers; submittedAt?: number }
+const isAnswered = (v: Response | undefined) =>
+  v !== undefined &&
+  v !== null &&
+  v !== "" &&
+  !(Array.isArray(v) && v.length === 0) &&
+  !(typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length)
 
-// Attempt state lives in this browser (autosave) until the API stores attempts.
-// In the backend phase answers are marked on the server; the answer key never ships to students.
-const listeners = new Set<() => void>()
-const subscribe = (l: () => void) => {
-  listeners.add(l)
-  return () => listeners.delete(l)
+/** Typed answers save after a pause; picks save straight away. */
+const TYPING_DELAY_MS = 800
+
+/** A student's quiz: start, the running attempt, then results. */
+export function QuizAttempt({ quiz }: { quiz: MyQuizView }) {
+  if (quiz.current) return <Runner quiz={quiz} current={quiz.current} />
+  return <Overview quiz={quiz} />
 }
 
-function useSaved(key: string): [Saved | null, (s: Saved) => void] {
-  const raw = useSyncExternalStore(
-    subscribe,
-    () => {
-      try {
-        return localStorage.getItem(key)
-      } catch {
-        return null
+// ---------- Before and after ----------
+
+function Overview({ quiz: q }: { quiz: MyQuizView }) {
+  const router = useRouter()
+  const [starting, startTransition] = useTransition()
+  const minutes = q.timeLimit + q.extraMinutes
+  const o = q.options
+
+  function start() {
+    startTransition(async () => {
+      const result = await startAttempt({ quizId: q.id })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
       }
-    },
-    () => null,
-  )
-  const save = (s: Saved) => {
-    try {
-      localStorage.setItem(key, JSON.stringify(s))
-    } catch {}
-    listeners.forEach((l) => l())
-  }
-  return [raw ? (JSON.parse(raw) as Saved) : null, save]
-}
-
-function mark(questions: Question[], answers: Answers) {
-  let score = 0
-  let pending = 0
-  for (const q of questions) {
-    if (q.type === "Short answer") pending += q.marks
-    else if (answers[q.id] === q.answer) score += q.marks
-  }
-  return { score, pending }
-}
-
-type QuizAttemptProps = {
-  quizId: string
-  title: string
-  timeLimit: number
-  showResultsNow: boolean
-  questions: Question[]
-  backHref: string
-}
-
-export function QuizAttempt({
-  quizId,
-  title,
-  timeLimit,
-  showResultsNow,
-  questions,
-  backHref,
-}: QuizAttemptProps) {
-  const [saved, save] = useSaved(`bo-quiz-${quizId}`)
-  const [index, setIndex] = useState(0)
-  const [now, setNow] = useState(0)
-  const [confirming, setConfirming] = useState(false)
-  const total = questions.reduce((n, q) => n + q.marks, 0)
-
-  const running = !!saved && !saved.submittedAt
-  useEffect(() => {
-    if (!running) return
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [running])
-
-  const remaining =
-    saved && now
-      ? Math.max(0, saved.startedAt + timeLimit * 60_000 - now)
-      : timeLimit * 60_000
-  const answers = saved?.answers ?? {}
-  const answered = questions.filter(
-    (q) => answers[q.id] !== undefined && answers[q.id] !== "",
-  ).length
-
-  function submit() {
-    if (!saved) return
-    save({ ...saved, submittedAt: Date.now() })
-    setConfirming(false)
+      if (o.lockdown)
+        document.documentElement.requestFullscreen?.().catch(() => {})
+      router.refresh()
+    })
   }
 
-  // Time is up: submit automatically with whatever was answered.
-  useEffect(() => {
-    if (running && now && remaining === 0)
-      save({ ...saved!, submittedAt: Date.now() })
-  }, [running, now, remaining, saved, save])
-
-  if (!saved) {
-    return (
-      <Card className="mx-auto max-w-xl">
+  return (
+    <div className="mx-auto grid max-w-2xl gap-4">
+      <Card>
         <CardContent className="grid gap-4 text-center">
-          <h2 className="text-lg font-semibold">{title}</h2>
           <ul className="grid gap-1 text-sm text-muted-foreground">
             <li>
-              {questions.length} questions · {total} marks
+              {q.questions} questions
+              {q.marks !== undefined ? ` · ${q.marks} marks` : ""}
             </li>
             <li>
-              {timeLimit} minutes — the quiz submits itself when time runs out
+              {minutes} minutes
+              {q.extraMinutes
+                ? ` (includes ${q.extraMinutes} extra for you)`
+                : ""}{" "}
+              — the quiz submits itself when time runs out
             </li>
-            <li>Answers save automatically; you can leave and come back</li>
+            {o.perQuestionSeconds && (
+              <li>{o.perQuestionSeconds} seconds for each question</li>
+            )}
+            {o.negative > 0 && (
+              <li>
+                Wrong answers lose {o.negative * 100}% of the question&apos;s
+                marks; unanswered ones lose nothing
+              </li>
+            )}
+            {o.lockdown && (
+              <li>
+                Stay on this tab — leaving it is recorded for your trainer
+              </li>
+            )}
+            <li>
+              Attempts: {q.attemptsUsed} of {q.maxAttempts} used
+            </li>
           </ul>
-          <Button
-            size="lg"
-            className="mx-auto"
-            onClick={() => save({ startedAt: Date.now(), answers: {} })}
-          >
-            Start quiz
-          </Button>
-        </CardContent>
-      </Card>
-    )
-  }
-
-  if (saved.submittedAt) {
-    const { score, pending } = mark(questions, answers)
-    return (
-      <Card className="mx-auto max-w-xl">
-        <CardContent className="grid gap-4 text-center">
-          <CheckCircle2 className="mx-auto size-12 text-success" />
-          <h2 className="text-lg font-semibold">Quiz submitted</h2>
-          {showResultsNow ? (
-            <>
-              <p className="text-4xl font-semibold tabular-nums">
-                {score}
-                <span className="text-lg text-muted-foreground">
-                  /{total - pending}
-                </span>
-              </p>
-              <p className="text-sm text-muted-foreground">
-                Score on objective questions.
-                {pending > 0 &&
-                  ` ${pending} marks of short answers will be added after your trainer marks them.`}
-              </p>
-            </>
+          {q.canStart ? (
+            <Button
+              size="lg"
+              className="mx-auto"
+              disabled={starting}
+              onClick={start}
+            >
+              {starting && <Loader2 className="animate-spin" />}
+              {q.attemptsUsed ? "Start another attempt" : "Start quiz"}
+            </Button>
           ) : (
-            <p className="text-sm text-muted-foreground">
-              Your trainer publishes results after checking. You will get a
-              notification.
+            <p className="text-sm">
+              {q.state === "Upcoming"
+                ? `Opens ${formatDate(q.opens, { weekday: "long", day: "numeric", month: "long" })}.`
+                : q.state === "Closed"
+                  ? "This quiz has closed."
+                  : "You have used all your attempts."}
             </p>
           )}
-          <Button
-            variant="outline"
-            className="mx-auto"
-            nativeButton={false}
-            render={<Link href={backHref} />}
-          >
-            Back to quizzes
-          </Button>
         </CardContent>
       </Card>
-    )
-  }
+
+      {q.attemptsUsed > 0 && !q.resultsShown && (
+        <Card>
+          <CardContent className="flex items-center gap-3 text-sm text-muted-foreground">
+            <CheckCircle2 className="size-5 shrink-0 text-success" />
+            Submitted. Your results show here once the quiz closes.
+          </CardContent>
+        </Card>
+      )}
+      {[...q.results].reverse().map((r) => (
+        <ResultCard key={r.attemptNo} result={r} many={q.maxAttempts > 1} />
+      ))}
+      <Button
+        variant="outline"
+        className="mx-auto"
+        nativeButton={false}
+        render={<Link href="/student/quizzes" />}
+      >
+        Back to quizzes
+      </Button>
+    </div>
+  )
+}
+
+const reviewIcon: Record<ReviewItem["state"], React.ReactNode> = {
+  Right: <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />,
+  "Partly right": (
+    <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-warning" />
+  ),
+  Wrong: <XCircle className="mt-0.5 size-4 shrink-0 text-destructive" />,
+  "Not answered": (
+    <MinusCircle className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+  ),
+  "To mark": <Clock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />,
+}
+
+function ResultCard({
+  result: r,
+  many,
+}: {
+  result: AttemptResult
+  many: boolean
+}) {
+  return (
+    <Card>
+      <CardContent className="grid gap-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-semibold">
+            {many ? `Attempt ${r.attemptNo}` : "Your result"}
+          </h2>
+          <span className="text-xs text-muted-foreground">
+            Submitted{" "}
+            {formatDate(r.submitted, { day: "numeric", month: "short" })}
+          </span>
+        </div>
+        <p className="text-4xl font-semibold tabular-nums">
+          {r.score}
+          <span className="text-lg text-muted-foreground">/{r.max}</span>
+        </p>
+        {r.pendingManual > 0 && (
+          <p className="text-sm text-muted-foreground">
+            {r.pendingManual} written answer(s) will be added after your trainer
+            marks them.
+          </p>
+        )}
+        {r.review && (
+          <ol className="divide-y border-t">
+            {r.review.map((item, i) => (
+              <li key={i} className="flex items-start gap-3 py-2.5 text-sm">
+                {reviewIcon[item.state]}
+                <span className="min-w-0 flex-1 whitespace-pre-line">
+                  {i + 1}. {item.text}
+                </span>
+                <span className="shrink-0 text-muted-foreground tabular-nums">
+                  {item.state === "To mark"
+                    ? "To mark"
+                    : `${item.marks ?? 0}/${item.max}`}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+// ---------- The running attempt ----------
+
+type Current = NonNullable<MyQuizView["current"]>
+type SaveState = "saved" | "saving" | "failed"
+
+function Runner({ quiz, current }: { quiz: MyQuizView; current: Current }) {
+  const router = useRouter()
+  const { questions, sections } = current
+  const o = quiz.options
+  const deadline = new Date(current.deadline).getTime()
+
+  const [index, setIndex] = useState(0)
+  const [answers, setAnswers] = useState<Record<string, Response>>(
+    current.answers,
+  )
+  // Refreshed every second: time left overall and on the shown question.
+  const [clock, setClock] = useState(() => ({
+    remaining: Math.max(0, deadline - Date.now()),
+    onQuestion: current.seconds[questions[0]!.id] ?? 0,
+  }))
+  const [saveState, setSaveState] = useState<SaveState>("saved")
+  const [tabSwitches, setTabSwitches] = useState(current.tabSwitches)
+  const [confirming, setConfirming] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+
+  // Seconds spent per question: what the server has, plus the current visit.
+  const spent = useRef<Record<string, number>>({ ...current.seconds })
+  const visit = useRef({ id: questions[0]!.id, since: 0 })
+  const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+  const pending = useRef<Record<string, Response>>({})
+  const finished = useRef(false)
+  const autoSubmitted = useRef(false)
 
   const q = questions[index]!
+
+  /** Seconds on a question so far (handlers and timers only). */
+  const secondsOn = useCallback((id: string) => {
+    const v = visit.current
+    const extra = v.id === id && v.since ? (Date.now() - v.since) / 1000 : 0
+    return Math.round((spent.current[id] ?? 0) + extra)
+  }, [])
+
+  const send = useCallback(
+    async (questionId: string) => {
+      if (!(questionId in pending.current)) return
+      const response = pending.current[questionId]!
+      delete pending.current[questionId]
+      setSaveState("saving")
+      const result = await saveAnswer({
+        attemptId: current.id,
+        questionId,
+        response,
+        seconds: secondsOn(questionId),
+      })
+      if (result.ok) {
+        if (!Object.keys(pending.current).length) setSaveState("saved")
+      } else {
+        setSaveState("failed")
+        toast.error(result.error)
+      }
+    },
+    [current.id, secondsOn],
+  )
+
+  /** Sends every answer still waiting. */
+  const flush = useCallback(async () => {
+    for (const id of Object.keys(timers.current))
+      clearTimeout(timers.current[id])
+    timers.current = {}
+    await Promise.all(Object.keys(pending.current).map(send))
+  }, [send])
+
+  const submit = useCallback(async () => {
+    if (finished.current) return
+    finished.current = true
+    setSubmitting(true)
+    await flush()
+    const result = await submitAttempt({ attemptId: current.id })
+    if (!result.ok) {
+      finished.current = false
+      setSubmitting(false)
+      toast.error(result.error)
+      // The server's state wins (e.g. the attempt was already closed).
+      router.refresh()
+      return
+    }
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    toast.success("Quiz submitted")
+    router.refresh()
+  }, [current.id, flush, router])
+
+  // The first question is on screen from the moment the runner mounts.
+  useEffect(() => {
+    visit.current.since = Date.now()
+  }, [])
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      const remaining = Math.max(0, deadline - Date.now())
+      setClock({ remaining, onQuestion: secondsOn(visit.current.id) })
+      // Time is up: submit with whatever was saved.
+      if (remaining === 0 && !autoSubmitted.current) {
+        autoSubmitted.current = true
+        void submit()
+      }
+    }, 1000)
+    return () => clearInterval(t)
+  }, [deadline, secondsOn, submit])
+
+  // Lockdown: leaving the tab or full screen is recorded for the trainer.
+  useEffect(() => {
+    if (!o.lockdown) return
+    const onHide = async () => {
+      if (document.visibilityState !== "hidden" || finished.current) return
+      const result = await recordTabSwitch({ attemptId: current.id })
+      if (result.ok) setTabSwitches(result.data.tabSwitches)
+    }
+    const onFullscreen = () => {
+      if (!document.fullscreenElement && !finished.current)
+        void recordTabSwitch({ attemptId: current.id, kind: "FULLSCREEN_EXIT" })
+    }
+    document.addEventListener("visibilitychange", onHide)
+    document.addEventListener("fullscreenchange", onFullscreen)
+    return () => {
+      document.removeEventListener("visibilitychange", onHide)
+      document.removeEventListener("fullscreenchange", onFullscreen)
+    }
+  }, [o.lockdown, current.id])
+
+  function goTo(i: number) {
+    spent.current[q.id] = secondsOn(q.id)
+    const next = questions[i]!.id
+    visit.current = { id: next, since: Date.now() }
+    setIndex(i)
+    setClock((c) => ({ ...c, onQuestion: spent.current[next] ?? 0 }))
+  }
+
+  const { remaining } = clock
+  const qLeft = o.perQuestionSeconds
+    ? Math.max(0, o.perQuestionSeconds - clock.onQuestion)
+    : null
+  const qExpired = qLeft === 0
+
+  function answer(value: Response) {
+    if (qExpired) return
+    setAnswers((a) => ({ ...a, [q.id]: value }))
+    pending.current[q.id] = value
+    setSaveState("saving")
+    clearTimeout(timers.current[q.id])
+    const typed = typeof value === "string"
+    if (!typed) return void send(q.id)
+    const id = q.id
+    timers.current[id] = setTimeout(() => {
+      delete timers.current[id]
+      void send(id)
+    }, TYPING_DELAY_MS)
+  }
+
+  const answered = questions.filter((x) => isAnswered(answers[x.id])).length
   const mm = Math.floor(remaining / 60_000)
   const ss = Math.floor((remaining % 60_000) / 1000)
   const low = remaining < 60_000
-
-  function answer(value: number | string) {
-    save({ ...saved!, answers: { ...answers, [q.id]: value } })
-  }
+  const section = sections.find((s) => s.questionIds.includes(q.id))
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_260px]">
       <Card>
         <CardContent className="grid gap-5">
-          <div className="flex items-center justify-between text-sm">
+          {section && (
+            <p className="text-xs font-semibold tracking-wider text-ocean-500 uppercase dark:text-wave-400">
+              {section.title}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="text-muted-foreground">
               Question {index + 1} of {questions.length} · {q.marks} mark
               {q.marks > 1 ? "s" : ""}
+              {manualTypes.includes(q.type) && " · marked by your trainer"}
             </span>
-            <span className="inline-flex items-center gap-1 text-xs text-success">
-              <CloudCheck className="size-3.5" /> Saved
-            </span>
-          </div>
-          <h2 className="text-lg font-medium">{q.text}</h2>
-
-          {q.options ? (
-            <div
-              className="grid gap-2"
-              role="radiogroup"
-              aria-label="Answer options"
-            >
-              {q.options.map((o, k) => (
-                <button
-                  key={k}
-                  type="button"
-                  role="radio"
-                  aria-checked={answers[q.id] === k}
-                  onClick={() => answer(k)}
+            <span className="flex items-center gap-3">
+              {qLeft !== null && (
+                <span
                   className={cn(
-                    "flex items-center gap-3 rounded-xl border p-3 text-left text-sm transition-colors hover:bg-muted/50",
-                    answers[q.id] === k &&
-                      "border-primary bg-wave-50 ring-1 ring-primary dark:bg-wave-400/10",
+                    "tabular-nums",
+                    qExpired ? "text-destructive" : "text-muted-foreground",
                   )}
                 >
-                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold">
-                    {String.fromCharCode(65 + k)}
-                  </span>
-                  {o}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <Textarea
-              rows={6}
-              aria-label="Your answer"
-              placeholder="Type your answer"
-              value={(answers[q.id] as string) ?? ""}
-              onChange={(e) => answer(e.target.value)}
-            />
-          )}
+                  {qExpired ? "Time is up for this question" : `${qLeft}s left`}
+                </span>
+              )}
+              <SaveIndicator state={saveState} />
+            </span>
+          </div>
+          <h2 className="text-lg font-medium whitespace-pre-line">{q.text}</h2>
+
+          <fieldset disabled={qExpired || submitting} className="contents">
+            <AnswerInput q={q} value={answers[q.id]} onChange={answer} />
+          </fieldset>
 
           <div className="flex justify-between gap-2">
             <Button
               variant="outline"
               disabled={index === 0}
-              onClick={() => setIndex((i) => i - 1)}
+              onClick={() => goTo(index - 1)}
             >
-              <ChevronLeft /> Previous
+              <ChevronLeft className="rtl:rotate-180" /> Previous
             </Button>
             {index < questions.length - 1 ? (
-              <Button onClick={() => setIndex((i) => i + 1)}>
-                Next <ChevronRight />
+              <Button onClick={() => goTo(index + 1)}>
+                Next <ChevronRight className="rtl:rotate-180" />
               </Button>
             ) : (
               <Button onClick={() => setConfirming(true)}>
@@ -281,14 +459,24 @@ export function QuizAttempt({
           <p className="text-center text-xs text-muted-foreground">
             {answered} of {questions.length} answered
           </p>
+          {o.lockdown && (
+            <p
+              className={cn(
+                "flex items-center justify-center gap-1.5 text-xs",
+                tabSwitches ? "text-warning" : "text-muted-foreground",
+              )}
+            >
+              <ShieldAlert className="size-3.5" /> Tab switches: {tabSwitches}
+            </p>
+          )}
           <div className="grid grid-cols-5 gap-1.5">
             {questions.map((x, i) => {
-              const done = answers[x.id] !== undefined && answers[x.id] !== ""
+              const done = isAnswered(answers[x.id])
               return (
                 <button
                   key={x.id}
                   type="button"
-                  onClick={() => setIndex(i)}
+                  onClick={() => goTo(i)}
                   aria-label={`Question ${i + 1}${done ? ", answered" : ""}`}
                   className={cn(
                     "grid aspect-square place-items-center rounded-md text-xs font-medium ring-1 ring-border",
@@ -325,10 +513,33 @@ export function QuizAttempt({
             <Button variant="outline" onClick={() => setConfirming(false)}>
               Keep working
             </Button>
-            <Button onClick={submit}>Submit</Button>
+            <Button disabled={submitting} onClick={() => void submit()}>
+              {submitting && <Loader2 className="animate-spin" />}
+              Submit
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
+  )
+}
+
+function SaveIndicator({ state }: { state: SaveState }) {
+  if (state === "saving")
+    return (
+      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+        <Loader2 className="size-3.5 animate-spin" /> Saving
+      </span>
+    )
+  if (state === "failed")
+    return (
+      <span className="inline-flex items-center gap-1 text-xs text-destructive">
+        <CloudAlert className="size-3.5" /> Not saved
+      </span>
+    )
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-success">
+      <CloudCheck className="size-3.5" /> Saved
+    </span>
   )
 }

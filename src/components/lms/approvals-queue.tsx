@@ -1,8 +1,15 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { CheckCircle2, FileQuestion, ClipboardList, Undo2 } from "lucide-react"
+import {
+  CheckCircle2,
+  ClipboardList,
+  Eye,
+  FileQuestion,
+  Undo2,
+} from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -16,7 +23,22 @@ import {
 } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { EmptyState } from "@/components/shared/empty-state"
+import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
+import type { UnitGrade } from "@/lib/lms-rules"
 import { formatDate } from "@/lib/time"
+import {
+  approveMarks,
+  approveQuiz,
+  returnMarks,
+  returnQuiz,
+} from "@/server/modules/lms/actions"
+
+const gradeTone: Record<UnitGrade, StatusTone> = {
+  Distinction: "success",
+  Merit: "info",
+  Pass: "neutral",
+  Refer: "danger",
+}
 
 export type ApprovalItem = {
   id: string
@@ -27,28 +49,50 @@ export type ApprovalItem = {
   date: string
   detail: string
   href?: string
+  /** Unit marks to review before approving. */
+  marks?: { name: string; score: number; grade: UnitGrade; feedback: string }[]
 }
 
 /** Coordinator queue: quizzes before students see them, unit marks before results publish. */
-export function ApprovalsQueue({ items: initial }: { items: ApprovalItem[] }) {
-  const [items, setItems] = useState(initial)
+export function ApprovalsQueue({ items }: { items: ApprovalItem[] }) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
   const [returning, setReturning] = useState<ApprovalItem | null>(null)
   const [reason, setReason] = useState("")
+  const [reviewing, setReviewing] = useState<ApprovalItem | null>(null)
 
   function resolve(item: ApprovalItem, approved: boolean) {
-    setItems((list) => list.filter((i) => i.id !== item.id))
-    toast.success(
-      approved
-        ? `${item.kind === "Quiz" ? "Quiz" : "Marks"} approved`
-        : "Returned to the trainer",
-      {
-        description: approved
-          ? item.kind === "Quiz"
-            ? `${item.title} is published to ${item.batch}. (Demo)`
-            : `Results for ${item.title} can now be published. (Demo)`
-          : reason,
-      },
-    )
+    startTransition(async () => {
+      const quiz = item.kind === "Quiz"
+      const result = quiz
+        ? approved
+          ? await approveQuiz({ id: item.id })
+          : await returnQuiz({ id: item.id, note: reason })
+        : approved
+          ? await approveMarks({ sheetId: item.id })
+          : await returnMarks({ sheetId: item.id, note: reason })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(
+        approved
+          ? quiz
+            ? "Quiz approved"
+            : "Marks approved"
+          : "Returned to the trainer",
+        {
+          description: approved
+            ? quiz
+              ? `${item.title} is published to ${item.batch}.`
+              : `${item.title} marks for ${item.batch} are final.`
+            : reason,
+        },
+      )
+      setReturning(null)
+      setReviewing(null)
+      router.refresh()
+    })
   }
 
   if (!items.length) {
@@ -94,6 +138,15 @@ export function ApprovalsQueue({ items: initial }: { items: ApprovalItem[] }) {
                   </p>
                 </div>
                 <div className="flex gap-2">
+                  {item.marks && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setReviewing(item)}
+                    >
+                      <Eye /> Review
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
@@ -104,7 +157,11 @@ export function ApprovalsQueue({ items: initial }: { items: ApprovalItem[] }) {
                   >
                     <Undo2 /> Return
                   </Button>
-                  <Button size="sm" onClick={() => resolve(item, true)}>
+                  <Button
+                    size="sm"
+                    disabled={pending}
+                    onClick={() => resolve(item, true)}
+                  >
                     <CheckCircle2 /> Approve
                   </Button>
                 </div>
@@ -113,6 +170,51 @@ export function ApprovalsQueue({ items: initial }: { items: ApprovalItem[] }) {
           })}
         </ul>
       </Card>
+
+      <Dialog open={!!reviewing} onOpenChange={(o) => !o && setReviewing(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{reviewing?.title}</DialogTitle>
+            <DialogDescription>
+              {reviewing?.batch} · from {reviewing?.by} · out of 100
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-96 divide-y overflow-y-auto text-sm">
+            {reviewing?.marks?.map((m, i) => (
+              <li key={i} className="grid gap-1 py-2">
+                <span className="flex items-center gap-3">
+                  <span className="min-w-0 flex-1 font-medium">{m.name}</span>
+                  <span className="tabular-nums">{m.score}</span>
+                  <StatusBadge status={m.grade} tone={gradeTone[m.grade]} />
+                </span>
+                {m.feedback && (
+                  <span className="text-xs text-muted-foreground">
+                    {m.feedback}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setReturning(reviewing)
+                setReason("")
+                setReviewing(null)
+              }}
+            >
+              <Undo2 /> Return
+            </Button>
+            <Button
+              disabled={pending}
+              onClick={() => reviewing && resolve(reviewing, true)}
+            >
+              <CheckCircle2 /> Approve
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!returning} onOpenChange={(o) => !o && setReturning(null)}>
         <DialogContent className="sm:max-w-md">
@@ -133,11 +235,8 @@ export function ApprovalsQueue({ items: initial }: { items: ApprovalItem[] }) {
               Cancel
             </Button>
             <Button
-              disabled={reason.trim().length < 5}
-              onClick={() => {
-                resolve(returning!, false)
-                setReturning(null)
-              }}
+              disabled={reason.trim().length < 5 || pending}
+              onClick={() => resolve(returning!, false)}
             >
               Return
             </Button>

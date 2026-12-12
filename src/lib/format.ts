@@ -29,3 +29,8 @@ export function formatCompact(value: number) {
     maximumFractionDigits: 1,
   }).format(value)
 }
+
+/** "1 lesson", "3 lessons"; pass the plural when it is not word + "s". */
+export function countOf(n: number, word: string, plural = `${word}s`) {
+  return `${n} ${n === 1 ? word : plural}`
+}

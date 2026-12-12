@@ -1,10 +1,9 @@
 import type { StatusTone } from "@/components/shared/status-badge"
 import type { ReceiptData } from "@/lib/finance-rules"
-import type {
-  ApprovalStatus,
-  InvoiceStatus,
-  RefundStatus,
-} from "@/lib/mock/finance"
+import type { InvoiceStatusLabel as InvoiceStatus } from "@/lib/finance-rules"
+
+type ApprovalStatus = "Pending" | "Approved" | "Rejected"
+type RefundStatus = ApprovalStatus | "Paid"
 import { formatMoney, type Currency } from "@/lib/format"
 import { formatDate } from "@/lib/time"
 import { TenantLogo, TenantText } from "@/components/layout/tenant-provider"

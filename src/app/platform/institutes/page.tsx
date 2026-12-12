@@ -1,90 +1,90 @@
 import type { Metadata } from "next"
-import Link from "next/link"
-import { Building2, GraduationCap, Hourglass, Plus, Wallet } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Suspense } from "react"
+import { Building2, GraduationCap, Hourglass, Users } from "lucide-react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import {
   InstitutesTable,
   type InstituteRow,
 } from "@/components/platform/institutes-table"
-import { statsFor } from "@/lib/mock/platform"
-import { subdomainFor, tenants } from "@/lib/mock/tenants"
-import { plans } from "@/lib/modules"
 import {
   instituteTypeLabel,
+  monthlyBill,
   tenantStatusLabel,
   tenantStatusTone,
   usagePercent,
 } from "@/lib/platform-rules"
-import { formatMoney, formatNumber } from "@/lib/format"
+import { formatNumber } from "@/lib/format"
+import { campusClock, formatDate } from "@/lib/time"
+import { listInstitutes } from "@/server/platform/platform"
 
 export const metadata: Metadata = { title: "Institutes" }
 
-export default function InstitutesPage() {
-  const rows: InstituteRow[] = tenants.map((t) => {
-    const s = statsFor(t.slug)
-    const students = s?.activeStudents ?? 0
-    return {
-      slug: t.slug,
-      name: t.branding.displayName,
-      subdomain: subdomainFor(t.slug),
-      type: instituteTypeLabel[t.type],
-      plan: plans.find((p) => p.id === t.planId)?.name ?? t.planId,
-      status: tenantStatusLabel[t.status],
-      statusTone: tenantStatusTone[t.status],
-      students,
-      studentLimit: t.limits.students,
-      usage: usagePercent(students, t.limits.students),
-      campuses: t.campuses.length,
-      mrr: s?.mrr ?? 0,
-      createdOn: s?.createdOn ?? "",
-      lastActive: s?.lastActive ?? "—",
-    }
-  })
-  const mrr = rows.reduce((sum, r) => sum + r.mrr, 0)
-
+async function Institutes() {
+  const list = await listInstitutes()
+  const rows: InstituteRow[] = list.map((i) => ({
+    slug: i.slug,
+    name: i.name,
+    subdomain: i.slug,
+    type: instituteTypeLabel[i.type],
+    plan: i.planName,
+    status: tenantStatusLabel[i.status],
+    statusTone: tenantStatusTone[i.status],
+    students: i.students,
+    studentLimit: i.limits.students,
+    usage: usagePercent(i.students, i.limits.students),
+    campuses: i.campuses,
+    staff: i.staff,
+    bill: monthlyBill(i.planId, i.students),
+    createdOn: i.createdOn,
+    lastActive: i.lastActive
+      ? formatDate(campusClock(new Date(i.lastActive)).date)
+      : "—",
+  }))
   return (
     <>
-      <PageHeader
-        title="Institutes"
-        description="Every institute on the product: plan, usage and what it pays."
-        actions={
-          <Button
-            nativeButton={false}
-            render={<Link href="/platform/institutes/new" />}
-          >
-            <Plus /> New institute
-          </Button>
-        }
-      />
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Institutes"
-          value={String(rows.length)}
+          value={String(list.length)}
           icon={Building2}
-          hint={`${tenants.reduce((n, t) => n + t.campuses.length, 0)} campuses`}
+          hint={`${list.reduce((n, i) => n + i.campuses, 0)} campuses`}
         />
         <StatCard
-          label="Students"
-          value={formatNumber(rows.reduce((n, r) => n + r.students, 0))}
+          label="Students studying"
+          value={formatNumber(list.reduce((n, i) => n + i.students, 0))}
           icon={GraduationCap}
           tone="ocean"
         />
         <StatCard
+          label="Staff logins"
+          value={formatNumber(list.reduce((n, i) => n + i.staff, 0))}
+          icon={Users}
+          tone="success"
+        />
+        <StatCard
           label="On trial"
-          value={String(tenants.filter((t) => t.status === "trial").length)}
+          value={String(list.filter((i) => i.status === "trial").length)}
           icon={Hourglass}
           tone="warning"
         />
-        <StatCard
-          label="Monthly recurring revenue"
-          value={formatMoney(mrr)}
-          icon={Wallet}
-          tone="success"
-        />
       </div>
       <InstitutesTable rows={rows} />
+    </>
+  )
+}
+
+export default function InstitutesPage() {
+  return (
+    <>
+      <PageHeader
+        title="Institutes"
+        description="Every institute on the product: plan, students and activity. Plan price is worked out from the plan; billing is not set up yet."
+      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Institutes />
+      </Suspense>
     </>
   )
 }

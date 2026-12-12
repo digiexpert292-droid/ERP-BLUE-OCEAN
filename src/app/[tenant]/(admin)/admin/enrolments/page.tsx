@@ -1,46 +1,28 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import Link from "next/link"
-import { ClipboardList, Clock, Percent, Plus } from "lucide-react"
+import { CheckCircle2, ClipboardList, Clock, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
+import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
-import {
-  EnrolmentsTable,
-  type EnrolmentRow,
-} from "@/components/academics/enrolments-table"
-import {
-  batchById,
-  courseById,
-  intakeById,
-  intakes,
-} from "@/lib/mock/academics"
-import { enrolments, studentById } from "@/lib/mock/people"
+import { EnrolmentsTable } from "@/components/academics/enrolments-table"
+import { getContext } from "@/server/context/context"
+import { listEnrolments } from "@/server/modules/enrolments/enrolments"
 
 export const metadata: Metadata = { title: "Enrolments" }
 
-export default function EnrolmentsPage() {
-  const rows: EnrolmentRow[] = enrolments.map((e) => {
-    const batch = batchById(e.batchId)
-    return {
-      id: e.id,
-      studentId: e.studentId,
-      student: studentById(e.studentId)!.name,
-      course: courseById(batch.courseId).name,
-      batch: batch.code,
-      intake: intakeById(batch.intakeId).name,
-      date: e.date,
-      net: e.invoiceTotal - e.discount,
-      discount: e.discount,
-      status: e.status,
-    }
-  })
+async function Enrolments() {
+  const rows = await listEnrolments(await getContext())
+  const intakes = [...new Set(rows.map((r) => r.intake))].sort()
 
   return (
     <>
       <PageHeader
         title="Enrolments"
-        description="Enrolling a student into a batch creates their fee invoice and instalments."
+        description="Each enrolment puts a student in a batch. Fee invoices are added once fees are set up."
         actions={
           <Button
             nativeButton={false}
@@ -53,29 +35,45 @@ export default function EnrolmentsPage() {
       <div className="mb-4 grid gap-4 sm:grid-cols-3">
         <StatCard
           label="Enrolments"
-          value={String(enrolments.length)}
+          value={String(rows.length)}
           icon={ClipboardList}
         />
         <StatCard
           label="Pending first payment"
           value={String(
-            enrolments.filter((e) => e.status === "Pending payment").length,
+            rows.filter((e) => e.status === "Pending payment").length,
           )}
           icon={Clock}
           tone="warning"
         />
         <StatCard
-          label="With scholarship"
-          value={String(enrolments.filter((e) => e.discount > 0).length)}
-          icon={Percent}
+          label="Active"
+          value={String(rows.filter((e) => e.status === "Active").length)}
+          icon={CheckCircle2}
           tone="success"
         />
       </div>
-      <Card className="gap-0 py-0">
-        <CardContent className="p-4">
-          <EnrolmentsTable data={rows} intakes={intakes.map((i) => i.name)} />
-        </CardContent>
-      </Card>
+      {rows.length === 0 ? (
+        <EmptyState
+          icon={ClipboardList}
+          title="No enrolments yet"
+          description="Enrol a student in a batch to start their studies."
+        />
+      ) : (
+        <Card className="gap-0 py-0">
+          <CardContent className="p-4">
+            <EnrolmentsTable data={rows} intakes={intakes} />
+          </CardContent>
+        </Card>
+      )}
     </>
+  )
+}
+
+export default function EnrolmentsPage() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <Enrolments />
+    </Suspense>
   )
 }

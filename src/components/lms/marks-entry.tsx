@@ -1,31 +1,22 @@
 "use client"
 
-import { useState } from "react"
-import { Lock, Save, Send, Undo2 } from "lucide-react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
+import { ClipboardList, Loader2, Lock, Save, Send, Undo2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { EmptyState } from "@/components/shared/empty-state"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
-import type { MarksStatus } from "@/lib/mock/lms"
+import { gradeFor, type MarksStatus, type UnitGrade } from "@/lib/lms-rules"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import { saveMarks, sendMarks } from "@/server/modules/lms/actions"
+import type { MarkSheet } from "@/server/modules/lms/marks"
 
-export type MarksSet = {
-  id: string
-  batch: string
-  unit: string
-  status: MarksStatus
-  updated: string
-  note?: string
-  rows: {
-    studentId: string
-    name: string
-    score: number | null
-    feedback: string
-  }[]
-}
+const keyOf = (s: MarkSheet) => `${s.batchId}|${s.unit}`
 
 const statusTone: Record<MarksStatus, StatusTone> = {
   Draft: "neutral",
@@ -34,43 +25,90 @@ const statusTone: Record<MarksStatus, StatusTone> = {
   Returned: "danger",
 }
 
-const grade = (s: number) =>
-  s >= 80 ? "Distinction" : s >= 65 ? "Merit" : s >= 50 ? "Pass" : "Refer"
-const gradeTone: Record<string, StatusTone> = {
+const gradeTone: Record<UnitGrade, StatusTone> = {
   Distinction: "success",
   Merit: "info",
   Pass: "neutral",
   Refer: "danger",
 }
 
-/** Trainer marks per unit; sending locks the sheet until the coordinator approves or returns it. */
+/**
+ * Unit marks per batch; sending locks the sheet until the coordinator
+ * approves or returns it.
+ */
 export function MarksEntry({
   sets: initial,
-  canEdit,
+  switchedOff,
 }: {
-  sets: MarksSet[]
-  canEdit: boolean
+  sets: MarkSheet[]
+  /** The trainer's "Enter marks" switch is off. */
+  switchedOff: boolean
 }) {
+  const router = useRouter()
+  const [saving, startTransition] = useTransition()
   const [sets, setSets] = useState(initial)
-  // Open the first sheet that still needs work (draft or returned).
-  const [currentId, setCurrentId] = useState(
-    (
-      initial.find((s) => s.status === "Draft" || s.status === "Returned") ??
-      initial[0]!
-    ).id,
-  )
-  const current = sets.find((s) => s.id === currentId)!
-  const locked =
-    !canEdit ||
-    current.status === "Sent for approval" ||
-    current.status === "Approved"
+  // Open the first sheet that still needs work.
+  const [currentKey, setCurrentKey] = useState(() => {
+    const first = initial.find((s) => s.canEdit) ?? initial[0]
+    return first ? keyOf(first) : ""
+  })
+  const current = sets.find((s) => keyOf(s) === currentKey)
+  if (!current)
+    return (
+      <EmptyState
+        icon={ClipboardList}
+        title="No units to mark"
+        description="Units of the batches you teach appear here."
+      />
+    )
+  const locked = !current.canEdit
   const missing = current.rows.filter((r) => r.score === null).length
   const invalid = current.rows.some(
     (r) => r.score !== null && (r.score < 0 || r.score > 100),
   )
 
-  function patch(fn: (s: MarksSet) => MarksSet) {
-    setSets((all) => all.map((s) => (s.id === currentId ? fn(s) : s)))
+  function patch(fn: (s: MarkSheet) => MarkSheet) {
+    setSets((all) => all.map((s) => (keyOf(s) === currentKey ? fn(s) : s)))
+  }
+
+  function submit(send: boolean) {
+    const sheet = current!
+    startTransition(async () => {
+      const input = {
+        batchId: sheet.batchId,
+        unit: sheet.unit,
+        rows: sheet.rows.map((r) => ({
+          studentId: r.studentId,
+          score: r.score,
+          feedback: r.feedback,
+        })),
+      }
+      const result = send
+        ? await sendMarks(input)
+        : await saveMarks(input).then((r) =>
+            r.ok ? { ...r, data: { ...r.data, status: sheet.status } } : r,
+          )
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      const { id, status } = result.data
+      // The list keeps its own copy, so it takes the new state here too.
+      patch((x) => ({
+        ...x,
+        id,
+        status,
+        canEdit: !send,
+        note: send ? undefined : x.note,
+      }))
+      if (!send) toast.success("Marks saved as draft")
+      else if (status === "Approved") toast.success("Marks approved")
+      else
+        toast.success("Sent to the coordinator", {
+          description: "The sheet is locked until it is approved or returned.",
+        })
+      router.refresh()
+    })
   }
 
   function setScore(studentId: string, value: string) {
@@ -92,12 +130,12 @@ export function MarksEntry({
         </p>
         {sets.map((s) => (
           <button
-            key={s.id}
+            key={keyOf(s)}
             type="button"
-            onClick={() => setCurrentId(s.id)}
+            onClick={() => setCurrentKey(keyOf(s))}
             className={cn(
               "grid gap-1 rounded-lg px-3 py-2 text-left hover:bg-muted",
-              s.id === currentId && "bg-wave-100 dark:bg-wave-400/15",
+              keyOf(s) === currentKey && "bg-wave-100 dark:bg-wave-400/15",
             )}
           >
             <span className="text-sm font-medium">{s.unit}</span>
@@ -114,9 +152,10 @@ export function MarksEntry({
           <div className="min-w-0">
             <h2 className="font-semibold">{current.unit}</h2>
             <p className="text-xs text-muted-foreground">
-              {current.batch} · updated{" "}
-              {formatDate(current.updated, { day: "numeric", month: "short" })}{" "}
-              · out of 100
+              {current.batch}
+              {current.updated &&
+                ` · updated ${formatDate(current.updated, { day: "numeric", month: "short" })}`}
+              {current.by && ` by ${current.by}`} · out of 100
             </p>
           </div>
           {!locked && (
@@ -124,31 +163,16 @@ export function MarksEntry({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={invalid}
-                onClick={() => {
-                  patch((s) => ({
-                    ...s,
-                    status: s.status === "Returned" ? "Returned" : "Draft",
-                  }))
-                  toast.success("Marks saved as draft")
-                }}
+                disabled={invalid || saving}
+                onClick={() => submit(false)}
               >
-                <Save /> Save draft
+                {saving ? <Loader2 className="animate-spin" /> : <Save />} Save
+                draft
               </Button>
               <Button
                 size="sm"
-                disabled={missing > 0 || invalid}
-                onClick={() => {
-                  patch((s) => ({
-                    ...s,
-                    status: "Sent for approval",
-                    note: undefined,
-                  }))
-                  toast.success("Sent to the coordinator", {
-                    description:
-                      "Students see results once they are approved and published. (Demo)",
-                  })
-                }}
+                disabled={missing > 0 || invalid || saving}
+                onClick={() => submit(true)}
               >
                 <Send /> Send for approval
               </Button>
@@ -159,14 +183,16 @@ export function MarksEntry({
         {current.status === "Returned" && (
           <p className="flex items-center gap-2 border-b bg-destructive/5 px-4 py-2.5 text-sm text-destructive">
             <Undo2 className="size-4" /> Returned by the coordinator:{" "}
-            {current.note ?? "please check the Refer grades and add feedback."}
+            {current.note}
           </p>
         )}
         {locked && (
           <p className="flex items-center gap-2 border-b bg-muted/50 px-4 py-2.5 text-sm text-muted-foreground">
             <Lock className="size-4" />
-            {!canEdit
-              ? "Entering marks is switched off for your account."
+            {current.status === "Draft" || current.status === "Returned"
+              ? switchedOff
+                ? "Entering marks is switched off for your account."
+                : "You cannot change these marks."
               : current.status === "Approved"
                 ? "Approved by the coordinator. Ask them to reopen it for changes."
                 : "Waiting for coordinator approval."}
@@ -184,7 +210,7 @@ export function MarksEntry({
               key={r.studentId}
               className="grid gap-2 px-4 py-3 sm:grid-cols-[1fr_120px_110px_1.2fr] sm:items-center"
             >
-              <PersonCell name={r.name} sub={r.studentId} />
+              <PersonCell name={r.name} sub={r.studentNo} />
               <Input
                 inputMode="numeric"
                 aria-label={`Score for ${r.name}`}
@@ -200,10 +226,10 @@ export function MarksEntry({
                 className="h-8 w-20 text-right tabular-nums"
               />
               <span>
-                {r.score !== null && (
+                {r.score !== null && r.score <= 100 && (
                   <StatusBadge
-                    status={grade(r.score)}
-                    tone={gradeTone[grade(r.score)]}
+                    status={gradeFor(r.score)}
+                    tone={gradeTone[gradeFor(r.score)]}
                   />
                 )}
               </span>

@@ -1,6 +1,11 @@
 import * as staticInfo from "next/dist/build/analysis/get-page-static-info"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { config } from "@/proxy"
+
+// The matcher needs no database; the module lookup is replaced.
+vi.mock("@/server/tenants/modules-cache", () => ({
+  enabledModulesFor: vi.fn(),
+}))
 
 // Internal Next.js helper; it exists at runtime but is not in the published types.
 const { getMiddlewareMatchers } = staticInfo as unknown as {

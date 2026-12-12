@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import { PiggyBank, Scale, TrendingDown, TrendingUp } from "lucide-react"
 import {
   Card,
@@ -7,6 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { ReportExport } from "@/components/reports/report-export"
 import { StatCard } from "@/components/shared/stat-card"
@@ -15,55 +17,45 @@ import {
   MonthlyTable,
   SplitDonut,
 } from "@/components/finance/finance-charts"
-import { batchById, programmeOf } from "@/lib/mock/academics"
-import {
-  expenseCategories,
-  expenses,
-  fxToPkr,
-  invoiceById,
-  payments,
-  toPkr,
-} from "@/lib/mock/finance"
-import { monthlyTotalsWithPayroll } from "@/lib/mock/hr"
+import { financialYearFor } from "@/lib/accounting-rules"
 import { formatCompact, formatMoney } from "@/lib/format"
-import { formatDate } from "@/lib/time"
+import { campusToday, formatDate } from "@/lib/time"
+import { Lock } from "lucide-react"
+import { EmptyState } from "@/components/shared/empty-state"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import {
+  expensesByAccount,
+  feeIncomeByProgramme,
+  monthlyIncomeExpense,
+  yearMonths,
+} from "@/server/modules/accounting/statements"
 
 export const metadata: Metadata = { title: "Finance report" }
 
-export default function FinanceReportPage() {
-  const months = monthlyTotalsWithPayroll()
-  const payroll = months.reduce((n, m) => n + m.payroll, 0)
+async function Report() {
+  const ctx = await getContext()
+  const today = campusToday()
+  if (!(await canDo(ctx, "expenses", "view")))
+    return (
+      <EmptyState
+        icon={Lock}
+        title="The finance report needs expense access"
+        description="Ask an admin if you need to see income and spending."
+      />
+    )
+  const fy = financialYearFor(today)
+  const period = { from: fy.startsOn, to: today }
+  const [months, byProgramme, byAccount] = await Promise.all([
+    monthlyIncomeExpense(ctx, yearMonths(today)),
+    feeIncomeByProgramme(ctx, period),
+    expensesByAccount(ctx, period),
+  ])
   const income = months.reduce((n, m) => n + m.income, 0)
   const spent = months.reduce((n, m) => n + m.expenses, 0)
   const net = income - spent
-
-  const byProgramme = new Map<string, number>()
-  for (const p of payments) {
-    const prog = programmeOf(
-      batchById(invoiceById(p.invoiceId)!.batchId).courseId,
-    )
-    byProgramme.set(
-      prog.short,
-      (byProgramme.get(prog.short) ?? 0) + toPkr(p.amount, p.currency),
-    )
-  }
-  const programmeData = [...byProgramme].map(([label, value], i) => ({
-    key: `p${i}`,
-    label,
-    value,
-  }))
-  const categoryData = [
-    ...expenseCategories
-      .map((c, i) => ({
-        key: `c${i}`,
-        label: c as string,
-        value: expenses
-          .filter((e) => e.category === c)
-          .reduce((n, e) => n + toPkr(e.amount, e.currency), 0),
-      }))
-      .filter((c) => c.value > 0),
-    { key: "payroll", label: "Payroll (salaries)", value: payroll },
-  ]
+  const programmeData = byProgramme.map((p, i) => ({ key: `p${i}`, ...p }))
+  const categoryData = byAccount.map((c, i) => ({ key: `c${i}`, ...c }))
 
   const first = formatDate(`${months[0]!.month}-01`, {
     month: "short",
@@ -78,7 +70,7 @@ export default function FinanceReportPage() {
     <>
       <PageHeader
         title="Income vs expense"
-        description={`${first} – ${lastLabel}. Income is fee payments less refunds paid; expenses include paid payroll (gross). SAR and EUR at ${fxToPkr.SAR} and ${fxToPkr.EUR} PKR.`}
+        description={`${fy.name}: ${first} – ${lastLabel}, from the books. Income is fee receipts less refunds paid; expenses include posted payroll.`}
         actions={
           <ReportExport
             filename="finance-report"
@@ -103,9 +95,9 @@ export default function FinanceReportPage() {
                 })),
               },
               {
-                name: "Expenses by category",
+                name: "Expenses by account",
                 rows: categoryData.map((c) => ({
-                  Category: c.label,
+                  Account: c.label,
                   Amount: c.value,
                 })),
               },
@@ -145,7 +137,7 @@ export default function FinanceReportPage() {
           <CardHeader>
             <CardTitle>By month</CardTitle>
             <CardDescription>
-              Fee income peaks at the start of each intake (Feb and Sep).
+              Income and expenses posted in each month of the financial year.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -180,7 +172,7 @@ export default function FinanceReportPage() {
           </Card>
           <Card>
             <CardHeader>
-              <CardTitle>Expenses by category</CardTitle>
+              <CardTitle>Expenses by account</CardTitle>
             </CardHeader>
             <CardContent>
               <SplitDonut
@@ -219,5 +211,13 @@ export default function FinanceReportPage() {
         </Card>
       </div>
     </>
+  )
+}
+
+export default function FinanceReportPage() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <Report />
+    </Suspense>
   )
 }

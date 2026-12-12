@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import {
   Card,
   CardContent,
@@ -9,37 +10,49 @@ import {
 import { PageHeader } from "@/components/shared/page-header"
 import { SessionList } from "@/components/schedule/session-list"
 import { TimetableGrid } from "@/components/schedule/timetable-grid"
-import { CURRENT_TRAINER_ID, batchesForTrainer } from "@/lib/mock/people"
-import { slots } from "@/lib/mock/schedule"
-import {
-  batchInfos,
-  roomOptions,
-  trainerOptions,
-} from "@/lib/mock/schedule-views"
-import { sessionsForTrainer } from "@/lib/mock/sessions"
-import { TODAY, addDays } from "@/lib/time"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
+import { addDays, campusToday } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { listSessions } from "@/server/modules/schedule/sessions"
+import { listSlots, timetableChoices } from "@/server/modules/schedule/slots"
 
 export const metadata: Metadata = { title: "My timetable" }
 
-export default function TrainerTimetablePage() {
-  const mine = batchesForTrainer(CURRENT_TRAINER_ID).map((b) => b.id)
-  const upcoming = sessionsForTrainer(CURRENT_TRAINER_ID).filter(
-    (s) => s.date >= TODAY && s.date <= addDays(TODAY, 13),
+async function Grid() {
+  const ctx = await getContext()
+  const [slots, choices] = await Promise.all([
+    listSlots(ctx),
+    timetableChoices(ctx),
+  ])
+  return (
+    <TimetableGrid
+      slots={slots}
+      batches={choices.batches}
+      trainers={choices.trainers}
+      rooms={choices.rooms}
+    />
   )
+}
 
+async function Upcoming() {
+  const ctx = await getContext()
+  const today = campusToday()
+  const sessions = await listSessions(ctx, {
+    from: today,
+    to: addDays(today, 13),
+  })
+  return (
+    <SessionList sessions={sessions} hrefBase="/trainer/classes" showDate />
+  )
+}
+
+export default function TrainerTimetablePage() {
   return (
     <>
-      <PageHeader
-        title="My timetable"
-        description="Your weekly classes in your own time zone."
-      />
-      <TimetableGrid
-        slots={slots}
-        batches={batchInfos}
-        trainers={trainerOptions}
-        rooms={roomOptions}
-        onlyBatchIds={mine}
-      />
+      <PageHeader title="My timetable" description="Your weekly classes." />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Grid />
+      </Suspense>
       <Card className="mt-4">
         <CardHeader>
           <CardTitle>Next two weeks</CardTitle>
@@ -48,11 +61,9 @@ export default function TrainerTimetablePage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <SessionList
-            sessions={upcoming}
-            hrefBase="/trainer/classes"
-            showDate
-          />
+          <Suspense fallback={<DetailSkeleton />}>
+            <Upcoming />
+          </Suspense>
         </CardContent>
       </Card>
     </>

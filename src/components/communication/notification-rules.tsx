@@ -1,32 +1,67 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import { toast } from "sonner"
 import { Card } from "@/components/ui/card"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import type { Channel, NotificationRule } from "@/lib/mock/communication"
+import {
+  CHANNELS,
+  LIVE_CHANNELS,
+  type NotificationRule,
+} from "@/lib/comms-rules"
 import { cn } from "@/lib/utils"
+import { saveNotificationRule } from "@/server/modules/comms/actions"
 
-const allChannels: Channel[] = ["Portal", "Email", "WhatsApp", "SMS"]
+const BUILT_IN = "built-in"
 
-/** Automatic notifications from the plan: class changes, assignments, quizzes, marks, attendance, fees. */
+/** Automatic notifications: class changes, assignments, results, attendance, fees. */
 export function NotificationRules({
   initial,
+  templates,
+  canEdit,
 }: {
   initial: NotificationRule[]
+  templates: { id: string; name: string }[]
+  canEdit: boolean
 }) {
   const [rules, setRules] = useState(initial)
+  const [pending, startTransition] = useTransition()
+  const templateItems = [
+    { value: BUILT_IN, label: "Built-in wording" },
+    ...templates.map((t) => ({ value: t.id, label: t.name })),
+  ]
 
-  function update(id: string, patch: Partial<NotificationRule>, msg: string) {
-    setRules((all) => all.map((r) => (r.id === id ? { ...r, ...patch } : r)))
-    toast.success(msg)
+  function update(rule: NotificationRule, patch: Partial<NotificationRule>) {
+    const next = { ...rule, ...patch }
+    const before = rules
+    setRules((all) => all.map((r) => (r.id === rule.id ? next : r)))
+    startTransition(async () => {
+      const r = await saveNotificationRule({
+        key: next.id,
+        enabled: next.enabled,
+        channels: next.channels,
+        templateId: next.templateId ?? null,
+      })
+      if (r.ok) toast.success(`Saved “${next.event}”`)
+      else {
+        setRules(before)
+        toast.error(r.error)
+      }
+    })
   }
 
   return (
     <Card className="gap-0 p-0">
       <p className="border-b px-4 py-3 text-xs text-muted-foreground">
-        Portal is always on. WhatsApp and SMS are prepared now and switch on in
-        a later phase.
+        Portal is always on. WhatsApp and SMS are recorded only and switch on
+        once a provider is chosen.
       </p>
       <ul className="divide-y">
         {rules.map((r) => (
@@ -42,26 +77,24 @@ export function NotificationRules({
               <p className="text-xs text-muted-foreground">
                 {r.when} · to {r.audience}
               </p>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {allChannels.map((c) => {
-                  const on = r.channels.includes(c)
-                  const later = c === "WhatsApp" || c === "SMS"
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {CHANNELS.map((c) => {
+                  const on = c === "Portal" || r.channels.includes(c)
+                  const later = !LIVE_CHANNELS.includes(c)
                   return (
                     <button
                       key={c}
                       type="button"
                       aria-pressed={on}
-                      disabled={c === "Portal" || !r.enabled}
+                      disabled={
+                        !canEdit || pending || c === "Portal" || !r.enabled
+                      }
                       onClick={() =>
-                        update(
-                          r.id,
-                          {
-                            channels: on
-                              ? r.channels.filter((x) => x !== c)
-                              : [...r.channels, c],
-                          },
-                          `${c} ${on ? "off" : "on"} for “${r.event}”`,
-                        )
+                        update(r, {
+                          channels: on
+                            ? r.channels.filter((x) => x !== c)
+                            : [...r.channels, c],
+                        })
                       }
                       className={cn(
                         "rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset",
@@ -71,22 +104,43 @@ export function NotificationRules({
                       )}
                     >
                       {c}
-                      {later && " ·later"}
+                      {later && " · coming later"}
                     </button>
                   )
                 })}
+                {templates.length > 0 && (
+                  <Select
+                    value={r.templateId ?? BUILT_IN}
+                    items={templateItems}
+                    disabled={!canEdit || pending || !r.enabled}
+                    onValueChange={(v) =>
+                      update(r, {
+                        templateId: !v || v === BUILT_IN ? null : v,
+                      })
+                    }
+                  >
+                    <SelectTrigger
+                      className="h-7 min-w-40 text-xs"
+                      aria-label={`Template for ${r.event}`}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {templateItems.map((t) => (
+                        <SelectItem key={t.value} value={t.value}>
+                          {t.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
               </div>
             </div>
             <label className="flex items-center gap-2 text-sm">
               <Switch
                 checked={r.enabled}
-                onCheckedChange={(on) =>
-                  update(
-                    r.id,
-                    { enabled: on },
-                    `${r.event}: ${on ? "on" : "off"}`,
-                  )
-                }
+                disabled={!canEdit || pending}
+                onCheckedChange={(on) => update(r, { enabled: on })}
                 aria-label={`Enable ${r.event}`}
               />
               {r.enabled ? "On" : "Off"}

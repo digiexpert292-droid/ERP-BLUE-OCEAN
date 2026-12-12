@@ -1,7 +1,8 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import type { ColumnDef } from "@tanstack/react-table"
 import { LifeBuoy, Plus, Send } from "lucide-react"
 import { toast } from "sonner"
@@ -29,9 +30,18 @@ import { DataTable } from "@/components/shared/data-table"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
-import type { Ticket, TicketStatus } from "@/lib/mock/communication"
-import { TODAY, formatDate } from "@/lib/time"
+import {
+  TICKET_CATEGORIES,
+  type Ticket,
+  type TicketStatus,
+} from "@/lib/comms-rules"
+import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import {
+  raiseTicket,
+  replyTicket,
+  updateTicket,
+} from "@/server/modules/comms/actions"
 
 export const ticketTone: Record<TicketStatus, StatusTone> = {
   Open: "info",
@@ -44,14 +54,7 @@ const priorityTone: Record<Ticket["priority"], StatusTone> = {
   Normal: "info",
   High: "danger",
 }
-const categories: Ticket["category"][] = [
-  "Login & account",
-  "Fees",
-  "Classes",
-  "Technical",
-  "Certificates",
-  "Other",
-]
+const categories: Ticket["category"][] = [...TICKET_CATEGORIES]
 
 const when = (at: string) =>
   `${formatDate(at.slice(0, 10), { day: "numeric", month: "short" })} ${at.slice(11)}`
@@ -101,7 +104,9 @@ export function TicketsTable({ data }: { data: Ticket[] }) {
       accessorKey: "assignee",
       header: "Assigned to",
       cell: ({ getValue }) =>
-        getValue<string>() ?? <span className="text-warning">Unassigned</span>,
+        getValue<string | undefined>() ?? (
+          <span className="text-warning">Unassigned</span>
+        ),
     },
     {
       accessorKey: "updated",
@@ -150,43 +155,65 @@ export function TicketsTable({ data }: { data: Ticket[] }) {
 /** Conversation on one ticket. Staff also change status, priority and assignee. */
 export function TicketThread({
   ticket,
-  me,
   staffView,
   assignees = [],
 }: {
   ticket: Ticket
-  me: string
   staffView: boolean
-  assignees?: string[]
+  assignees?: { id: string; name: string }[]
 }) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
   const [t, setT] = useState(ticket)
   const [reply, setReply] = useState("")
 
-  function update(patch: Partial<Ticket>, msg: string) {
-    setT((x) => ({ ...x, ...patch }))
-    toast.success(msg)
+  function update(
+    patch: {
+      status?: TicketStatus
+      priority?: Ticket["priority"]
+      assigneeId?: string | null
+    },
+    msg: string,
+  ) {
+    const before = t
+    setT((x) => ({
+      ...x,
+      ...(patch.status ? { status: patch.status } : {}),
+      ...(patch.priority ? { priority: patch.priority } : {}),
+      ...(patch.assigneeId !== undefined
+        ? {
+            assigneeId: patch.assigneeId ?? undefined,
+            assignee: assignees.find((a) => a.id === patch.assigneeId)?.name,
+          }
+        : {}),
+    }))
+    startTransition(async () => {
+      const r = await updateTicket({ number: t.id, ...patch })
+      if (r.ok) toast.success(msg)
+      else {
+        setT(before)
+        toast.error(r.error)
+      }
+    })
   }
 
   function send() {
-    if (!reply.trim()) return
-    const at = `${TODAY} ${new Date().toTimeString().slice(0, 5)}`
-    setT((x) => ({
-      ...x,
-      replies: [...x.replies, { from: me, body: reply.trim(), at }],
-      updated: at,
-      status: staffView
-        ? x.status === "Open"
-          ? "In progress"
-          : x.status
-        : x.status === "Waiting"
-          ? "Open"
-          : x.status,
-    }))
-    setReply("")
-    toast.success("Reply sent", {
-      description: staffView
-        ? `${t.raisedBy} is notified.`
-        : "Support is notified.",
+    const body = reply.trim()
+    if (!body) return
+    startTransition(async () => {
+      const r = await replyTicket({ number: t.id, body })
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      setReply("")
+      toast.success("Reply sent", {
+        description: staffView
+          ? `${t.raisedBy} is notified.`
+          : "Support is notified.",
+      })
+      router.refresh()
+      setT((x) => ({ ...x, status: r.data.status }))
     })
   }
 
@@ -217,28 +244,27 @@ export function TicketThread({
             )
           })}
         </ol>
-        {t.status !== "Resolved" || staffView ? (
-          <div className="grid gap-2 border-t p-4">
-            <Textarea
-              rows={3}
-              value={reply}
-              onChange={(e) => setReply(e.target.value)}
-              placeholder="Write a reply"
-              aria-label="Reply"
-            />
-            <Button
-              className="justify-self-end"
-              disabled={!reply.trim()}
-              onClick={send}
-            >
-              <Send /> Send reply
-            </Button>
-          </div>
-        ) : (
-          <p className="border-t p-4 text-sm text-muted-foreground">
-            This ticket is resolved. Open a new one if you still need help.
+        {t.status === "Resolved" && !staffView && (
+          <p className="border-t px-4 pt-3 text-xs text-muted-foreground">
+            This ticket is resolved. Replying reopens it.
           </p>
         )}
+        <div className="grid gap-2 border-t p-4">
+          <Textarea
+            rows={3}
+            value={reply}
+            onChange={(e) => setReply(e.target.value)}
+            placeholder="Write a reply"
+            aria-label="Reply"
+          />
+          <Button
+            className="justify-self-end"
+            disabled={!reply.trim() || pending}
+            onClick={send}
+          >
+            <Send /> Send reply
+          </Button>
+        </div>
       </Card>
 
       {staffView && (
@@ -271,10 +297,14 @@ export function TicketThread({
             <Field>
               <FieldLabel htmlFor="tk-assignee">Assigned to</FieldLabel>
               <Select
-                value={t.assignee ?? null}
-                items={assignees.map((a) => ({ value: a, label: a }))}
+                value={t.assigneeId ?? null}
+                items={assignees.map((a) => ({ value: a.id, label: a.name }))}
                 onValueChange={(v) =>
-                  v && update({ assignee: v }, `Assigned to ${v}`)
+                  v &&
+                  update(
+                    { assigneeId: v },
+                    `Assigned to ${assignees.find((a) => a.id === v)?.name}`,
+                  )
                 }
               >
                 <SelectTrigger id="tk-assignee" className="w-full">
@@ -282,8 +312,8 @@ export function TicketThread({
                 </SelectTrigger>
                 <SelectContent>
                   {assignees.map((a) => (
-                    <SelectItem key={a} value={a}>
-                      {a}
+                    <SelectItem key={a.id} value={a.id}>
+                      {a.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -341,16 +371,10 @@ export function TicketThread({
 }
 
 /** Student/trainer view: their own tickets, open one to read it, raise a new one. */
-export function MyTickets({
-  initial,
-  me,
-  role,
-}: {
-  initial: Ticket[]
-  me: string
-  role: Ticket["raisedByRole"]
-}) {
-  const [list, setList] = useState(initial)
+export function MyTickets({ initial }: { initial: Ticket[] }) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const list = initial
   const [openId, setOpenId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [subject, setSubject] = useState("")
@@ -359,26 +383,24 @@ export function MyTickets({
   const current = list.find((t) => t.id === openId)
 
   function create() {
-    const at = `${TODAY} ${new Date().toTimeString().slice(0, 5)}`
-    const t: Ticket = {
-      id: `TCK-${1043 + list.length}`,
-      subject: subject.trim(),
-      category,
-      priority: "Normal",
-      status: "Open",
-      raisedBy: me,
-      raisedByRole: role,
-      created: at,
-      updated: at,
-      replies: [{ from: me, body: body.trim(), at }],
-    }
-    setList((l) => [t, ...l])
-    setOpenId(t.id)
-    setCreating(false)
-    setSubject("")
-    setBody("")
-    toast.success(`Ticket ${t.id} created`, {
-      description: "We usually reply within one working day.",
+    startTransition(async () => {
+      const r = await raiseTicket({
+        subject: subject.trim(),
+        category,
+        body: body.trim(),
+      })
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      setCreating(false)
+      setSubject("")
+      setBody("")
+      setOpenId(r.data.number)
+      router.refresh()
+      toast.success(`Ticket ${r.data.number} created`, {
+        description: "We usually reply within one working day.",
+      })
     })
   }
 
@@ -402,9 +424,8 @@ export function MyTickets({
             />
           </div>
           <TicketThread
-            key={current.id}
+            key={`${current.id}-${current.updated}`}
             ticket={current}
-            me={me}
             staffView={false}
           />
         </div>
@@ -489,7 +510,9 @@ export function MyTickets({
               Cancel
             </Button>
             <Button
-              disabled={subject.trim().length < 4 || body.trim().length < 10}
+              disabled={
+                pending || subject.trim().length < 4 || body.trim().length < 10
+              }
               onClick={create}
             >
               Submit ticket

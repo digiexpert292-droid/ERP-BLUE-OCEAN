@@ -1,10 +1,39 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { AnnouncementsManager } from "@/components/communication/announcements-manager"
-import { batches, courses } from "@/lib/mock/academics"
-import { announcements, readReceipts } from "@/lib/mock/communication"
+import { campusClock } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import {
+  audienceOptions,
+  listAnnouncements,
+  mayPostAnnouncements,
+} from "@/server/modules/comms/announcements"
 
 export const metadata: Metadata = { title: "Announcements" }
+
+async function Content() {
+  const ctx = await getContext()
+  const clock = campusClock(new Date())
+  const [list, audiences, canPost, desk] = await Promise.all([
+    listAnnouncements(ctx),
+    audienceOptions(ctx),
+    mayPostAnnouncements(ctx),
+    canDo(ctx, "announcements", "full"),
+  ])
+  return (
+    <AnnouncementsManager
+      initial={list}
+      audiences={audiences}
+      me={ctx.viewer?.membershipId ?? ""}
+      canPost={canPost}
+      canEditAll={desk}
+      now={`${clock.date}T${clock.time}`}
+    />
+  )
+}
 
 export default function AnnouncementsPage() {
   return (
@@ -13,18 +42,9 @@ export default function AnnouncementsPage() {
         title="Announcements"
         description="Messages to everyone, a role, a course or a batch — pin, schedule and see who has read them."
       />
-      <AnnouncementsManager
-        initial={announcements}
-        receipts={Object.fromEntries(
-          announcements.map((a) => [a.id, readReceipts(a)]),
-        )}
-        audiences={{
-          roles: ["Students", "Trainers", "Staff", "Parents"],
-          courses: courses.map((c) => c.name),
-          batches: batches.map((b) => b.code),
-        }}
-        author="Ayesha Khan"
-      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Content />
+      </Suspense>
     </>
   )
 }

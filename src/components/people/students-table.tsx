@@ -4,21 +4,11 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { DataTable, SortableHeader } from "@/components/shared/data-table"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
-import { formatMoney, type Currency } from "@/lib/format"
+import { formatMoney } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import type { StudentListRow } from "@/server/modules/students/students"
 
-export type StudentRow = {
-  id: string
-  name: string
-  programme: string
-  batch: string
-  intake: string
-  attendance: number
-  feeStatus: string
-  balance: number
-  currency: Currency
-  status: string
-}
+export type StudentRow = StudentListRow
 
 const columns: ColumnDef<StudentRow>[] = [
   {
@@ -28,12 +18,12 @@ const columns: ColumnDef<StudentRow>[] = [
     cell: ({ row }) => (
       <PersonCell
         name={row.original.name}
-        sub={row.original.id}
+        sub={row.original.studentNo}
         href={`/admin/students/${row.original.id}`}
       />
     ),
   },
-  { accessorKey: "id", header: "ID" },
+  { accessorKey: "studentNo", header: "ID" },
   { accessorKey: "programme", header: "Programme", filterFn: "equalsString" },
   {
     accessorKey: "batch",
@@ -104,7 +94,12 @@ const columns: ColumnDef<StudentRow>[] = [
 ]
 
 // ID, intake and balance stay searchable/exportable but are shown inside other cells.
-const hidden = { id: false, intake: false, balance: false, currency: false }
+const hidden = {
+  studentNo: false,
+  intake: false,
+  balance: false,
+  currency: false,
+}
 
 export function StudentsTable({
   data,

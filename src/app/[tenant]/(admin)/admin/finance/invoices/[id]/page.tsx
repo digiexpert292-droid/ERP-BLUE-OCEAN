@@ -17,59 +17,40 @@ import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { SectionTitle } from "@/components/shared/info-list"
 import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatusBadge } from "@/components/shared/status-badge"
+import { PrintButton } from "@/components/shared/print-button"
+import { CancelInvoiceDialog } from "@/components/finance/cancel-invoice-dialog"
 import {
-  PrintButton,
-  ReminderButton,
   RequestDiscountDialog,
   RequestRefundDialog,
+  RequestWaiverDialog,
 } from "@/components/finance/finance-actions"
-import { RecordPaymentDialog } from "@/components/finance/record-payment-dialog"
+import { RecordPaymentAction } from "@/components/finance/record-payment-action"
 import {
   approvalTone,
   invoiceTone,
   refundTone,
 } from "@/components/finance/shared"
-import { batchById, courseById } from "@/lib/mock/academics"
-import {
-  discounts,
-  feePlanById,
-  invoiceById,
-  invoiceContext,
-  invoices,
-  paymentsForInvoice,
-  refunds,
-  nextReceiptNumber,
-} from "@/lib/mock/finance"
-import { guardianById, studentById } from "@/lib/mock/people"
 import { formatMoney } from "@/lib/format"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import { adjustableInvoices } from "@/server/modules/fees/adjustments"
+import { getInvoice } from "@/server/modules/fees/invoices"
 
-export function generateStaticParams() {
-  return invoices.map((i) => ({ id: i.id }))
-}
-
-export async function generateMetadata({
-  params,
-}: PageProps<"/[tenant]/admin/finance/invoices/[id]">): Promise<Metadata> {
-  const { id } = await params
-  return { title: invoiceById(id) ? `Invoice ${id}` : "Invoice" }
-}
+export const metadata: Metadata = { title: "Invoice" }
 
 async function Content({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const inv = invoiceById(id)
+  const ctx = await getContext()
+  const [inv, canEdit, adjust] = await Promise.all([
+    getInvoice(ctx, id),
+    canDo(ctx, "fees", "full"),
+    adjustableInvoices(ctx, { invoiceId: id }),
+  ])
   if (!inv) notFound()
-  const s = studentById(inv.studentId)!
-  const guardian = guardianById(s.guardianId)
-  const batch = batchById(inv.batchId)
-  const course = courseById(batch.courseId)
-  const plan = feePlanById(inv.feePlanId)!
+  const s = inv.student
   const money = (n: number) => formatMoney(n, inv.currency)
-  const paidList = paymentsForInvoice(inv.id)
-  const invDiscounts = discounts.filter((d) => d.invoiceId === inv.id)
-  const invRefunds = refunds.filter((r) => r.invoiceId === inv.id)
-  const ctx = [invoiceContext(inv)]
   const pct = inv.total ? Math.round((inv.paid / inv.total) * 100) : 0
 
   return (
@@ -78,27 +59,33 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
         backHref="/admin/finance/invoices"
         backLabel="Invoices"
         icon={FileText}
-        title={inv.id}
-        subtitle={`${s.name} · ${s.id}`}
+        title={inv.number}
+        subtitle={`${s.name} · ${s.studentNo}`}
         badges={
           <StatusBadge status={inv.status} tone={invoiceTone[inv.status]} />
         }
         meta={[
-          { icon: GraduationCap, label: `${batch.code} · ${course.name}` },
+          {
+            icon: GraduationCap,
+            label: [inv.batch, inv.course].filter(Boolean).join(" · ") || "—",
+          },
           { icon: CalendarDays, label: `Issued ${formatDate(inv.issued)}` },
-          { icon: Tag, label: `${plan.name} · ${plan.currency}` },
+          {
+            icon: Tag,
+            label: `${inv.plan?.name ?? "No fee plan"} · ${inv.currency}`,
+          },
         ]}
         actions={
           <>
             <PrintButton targetId="invoice-doc" label="Print invoice" />
             {inv.balance > 0 && (
-              <ReminderButton student={s.name} amount={money(inv.balance)} />
+              <Suspense fallback={null}>
+                <RecordPaymentAction invoiceId={inv.id} />
+              </Suspense>
             )}
-            <RecordPaymentDialog
-              receiptNumber={nextReceiptNumber()}
-              options={ctx}
-              defaultInvoiceId={inv.id}
-            />
+            {canEdit && inv.status !== "Cancelled" && inv.paid === 0 && (
+              <CancelInvoiceDialog invoiceId={inv.id} number={inv.number} />
+            )}
           </>
         }
       />
@@ -114,15 +101,15 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
                   <p className="text-muted-foreground">
                     {s.address}, {s.city}
                   </p>
-                  {guardian && (
+                  {s.guardian && (
                     <p className="text-muted-foreground">
-                      Guardian: {guardian.name} · {guardian.phone}
+                      Guardian: {s.guardian.name} · {s.guardian.phone}
                     </p>
                   )}
                 </div>
                 <div className="text-right">
                   <p className="text-xs text-muted-foreground">Invoice</p>
-                  <p className="font-mono font-medium">{inv.id}</p>
+                  <p className="font-mono font-medium">{inv.number}</p>
                   <p className="text-muted-foreground">
                     {formatDate(inv.issued)}
                   </p>
@@ -155,6 +142,12 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
                   <div className="flex justify-between text-success">
                     <dt>Discount</dt>
                     <dd className="tabular-nums">−{money(inv.discount)}</dd>
+                  </div>
+                )}
+                {inv.waived > 0 && (
+                  <div className="flex justify-between text-success">
+                    <dt>Waived</dt>
+                    <dd className="tabular-nums">−{money(inv.waived)}</dd>
                   </div>
                 )}
                 {inv.lateFees > 0 && (
@@ -191,16 +184,23 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
                   </dd>
                 </div>
               </dl>
+              {inv.notes && (
+                <p className="text-sm whitespace-pre-line text-muted-foreground">
+                  {inv.notes}
+                </p>
+              )}
             </CardContent>
           </Card>
 
           <Card className="gap-0 py-0">
             <div className="border-b p-4">
               <h2 className="font-semibold">Instalments</h2>
-              <p className="text-sm text-muted-foreground">
-                Late fee {money(plan.lateFee)} after {plan.graceDays} days
-                overdue.
-              </p>
+              {inv.plan && (
+                <p className="text-sm text-muted-foreground">
+                  Late fee {money(inv.plan.lateFee)} after {inv.plan.graceDays}{" "}
+                  days overdue.
+                </p>
+              )}
             </div>
             <Table>
               <TableHeader className="bg-muted/50">
@@ -224,7 +224,7 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
                       )}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-muted-foreground">
-                      {formatDate(i.due)}
+                      {formatDate(i.dueOn)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {money(i.amount)}
@@ -250,9 +250,9 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
             <div className="border-b p-4">
               <h2 className="font-semibold">Payments</h2>
             </div>
-            {paidList.length ? (
+            {inv.payments.length ? (
               <ul className="divide-y">
-                {paidList.map((p) => (
+                {inv.payments.map((p) => (
                   <li
                     key={p.id}
                     className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"
@@ -262,7 +262,12 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
                         href={`/admin/finance/payments/${p.id}`}
                         className="font-mono text-xs font-medium hover:text-ocean-500 dark:hover:text-wave-400"
                       >
-                        {p.receipt}
+                        {p.receipt ?? "No receipt"}
+                        {p.voided && (
+                          <span className="ml-1.5 font-sans text-destructive">
+                            Void
+                          </span>
+                        )}
                       </Link>
                       <p className="text-xs text-muted-foreground">
                         {formatDate(p.date)} · {p.method} · {p.recordedBy}
@@ -299,25 +304,36 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
               <SectionTitle
                 title="Discounts"
                 action={
-                  inv.status !== "Cancelled" && (
-                    <RequestDiscountDialog
-                      options={ctx}
-                      defaultInvoiceId={inv.id}
-                    />
+                  adjust.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      <RequestDiscountDialog
+                        options={adjust}
+                        defaultInvoiceId={inv.id}
+                      />
+                      {inv.balance > 0 && (
+                        <RequestWaiverDialog
+                          options={adjust}
+                          defaultInvoiceId={inv.id}
+                        />
+                      )}
+                    </div>
                   )
                 }
               />
-              {invDiscounts.length ? (
+              {inv.discounts.length ? (
                 <ul className="grid gap-3 text-sm">
-                  {invDiscounts.map((d) => (
+                  {inv.discounts.map((d) => (
                     <li key={d.id} className="rounded-lg border p-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium">
-                          {d.kind} · {d.percent}%
+                          {d.kind}
+                          {d.percent !== null && ` · ${d.percent}%`}
                         </span>
                         <StatusBadge
                           status={d.status}
-                          tone={approvalTone[d.status]}
+                          tone={
+                            approvalTone[d.status as keyof typeof approvalTone]
+                          }
                         />
                       </div>
                       <p className="mt-1 text-muted-foreground">{d.reason}</p>
@@ -339,15 +355,18 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
               <SectionTitle
                 title="Refunds"
                 action={
-                  <RequestRefundDialog
-                    options={ctx}
-                    defaultInvoiceId={inv.id}
-                  />
+                  inv.paid > 0 &&
+                  adjust.length > 0 && (
+                    <RequestRefundDialog
+                      options={adjust}
+                      defaultInvoiceId={inv.id}
+                    />
+                  )
                 }
               />
-              {invRefunds.length ? (
+              {inv.refunds.length ? (
                 <ul className="grid gap-3 text-sm">
-                  {invRefunds.map((r) => (
+                  {inv.refunds.map((r) => (
                     <li key={r.id} className="rounded-lg border p-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium tabular-nums">
@@ -355,12 +374,12 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
                         </span>
                         <StatusBadge
                           status={r.status}
-                          tone={refundTone[r.status]}
+                          tone={refundTone[r.status as keyof typeof refundTone]}
                         />
                       </div>
                       <p className="mt-1 text-muted-foreground">{r.reason}</p>
                       <p className="mt-1 font-mono text-xs text-muted-foreground">
-                        {r.id}
+                        {r.number}
                       </p>
                     </li>
                   ))}

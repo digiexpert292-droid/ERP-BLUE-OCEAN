@@ -1,11 +1,12 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  Loader2,
   Upload,
   XCircle,
 } from "lucide-react"
@@ -20,27 +21,19 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { batches } from "@/lib/mock/academics"
-import { students } from "@/lib/mock/people"
 import { downloadText, parseCsv } from "@/lib/csv"
+import {
+  MAX_IMPORT_ROWS,
+  OPTIONAL_COLUMNS,
+  STUDENT_IMPORT_HEADERS as HEADERS,
+  STUDENT_IMPORT_TEMPLATE as TEMPLATE,
+  checkImportRow,
+} from "@/lib/student-import"
+import {
+  checkStudentImport,
+  importStudents,
+} from "@/server/modules/students/actions"
 import { cn } from "@/lib/utils"
-
-const HEADERS = [
-  "name",
-  "father_name",
-  "gender",
-  "cnic",
-  "phone",
-  "email",
-  "city",
-  "batch_code",
-]
-
-const TEMPLATE = [
-  HEADERS.join(","),
-  "Ahmed Raza,Muhammad Raza,Male,34101-1234567-1,+92 300 1112223,ahmed.raza@example.com,Gujranwala,HNC Business B3",
-  "Iqra Batool,Ghulam Abbas,Female,34101-7654321-2,+92 301 4445556,iqra.batool@example.com,Gujranwala,HNC Business B3",
-].join("\n")
 
 // Sample with mistakes so the validation preview has something to show.
 const SAMPLE = [
@@ -56,54 +49,77 @@ type ParsedRow = {
   errors: string[]
 }
 
-const existingEmails = new Set(students.map((s) => s.email))
-const batchCodes = new Set(batches.map((b) => b.code))
-
-function validate(values: Record<string, string>): string[] {
-  const errors: string[] = []
-  if ((values.name ?? "").trim().length < 3) errors.push("Name is too short")
-  if (!/^(\d{5}-\d{7}-\d|[A-Z]{2}\d{7})$/.test(values.cnic ?? ""))
-    errors.push("CNIC format 12345-1234567-1")
-  if (!/^\+?[\d\s-]{10,16}$/.test(values.phone ?? ""))
-    errors.push("Invalid phone")
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email ?? ""))
-    errors.push("Invalid email")
-  else if (existingEmails.has(values.email!))
-    errors.push("Email already registered")
-  if (!["Male", "Female"].includes(values.gender ?? ""))
-    errors.push("Gender must be Male or Female")
-  if (!batchCodes.has(values.batch_code ?? ""))
-    errors.push("Unknown batch code")
-  return errors
-}
-
 export function StudentImport() {
   const router = useRouter()
   const inputRef = useRef<HTMLInputElement>(null)
   const [fileName, setFileName] = useState<string | null>(null)
   const [rows, setRows] = useState<ParsedRow[] | null>(null)
   const [headerError, setHeaderError] = useState<string | null>(null)
+  const [checking, startChecking] = useTransition()
+  const [importing, startImporting] = useTransition()
 
   function load(text: string, name: string) {
     const [header, ...body] = parseCsv(text)
     const cols = (header ?? []).map((h) => h.trim().toLowerCase())
-    const missing = HEADERS.filter((h) => !cols.includes(h))
+    const missing = HEADERS.filter(
+      (h) =>
+        !cols.includes(h) &&
+        !(OPTIONAL_COLUMNS as readonly string[]).includes(h),
+    )
     setFileName(name)
+    setRows(null)
     if (missing.length) {
       setHeaderError(`Missing columns: ${missing.join(", ")}`)
-      setRows(null)
+      return
+    }
+    const parsed = body
+      .filter((cells) => cells.some((c) => c.trim()))
+      .map((cells, i) => ({
+        line: i + 2,
+        values: Object.fromEntries(
+          cols.map((c, k) => [c, (cells[k] ?? "").trim()]),
+        ),
+      }))
+    if (parsed.length > MAX_IMPORT_ROWS) {
+      setHeaderError(`Import at most ${MAX_IMPORT_ROWS} rows at a time.`)
       return
     }
     setHeaderError(null)
+    // Show the form checks at once, then add the database checks from the server.
     setRows(
-      body.map((cells, i) => {
-        const values = Object.fromEntries(
-          cols.map((c, k) => [c, (cells[k] ?? "").trim()]),
-        )
-        return { line: i + 2, values, errors: validate(values) }
+      parsed.map((r) => {
+        const check = checkImportRow(r.values)
+        return { ...r, errors: check.ok ? [] : check.errors }
       }),
     )
+    if (!parsed.length) return
+    startChecking(async () => {
+      try {
+        const results = await checkStudentImport({ rows: parsed })
+        const byLine = new Map(results.map((r) => [r.line, r.errors]))
+        setRows(parsed.map((r) => ({ ...r, errors: byLine.get(r.line) ?? [] })))
+      } catch {
+        toast.error("Could not check the rows against existing students.")
+      }
+    })
   }
+
+  const runImport = () =>
+    startImporting(async () => {
+      const ready = (rows ?? []).filter((r) => r.errors.length === 0)
+      const result = await importStudents({
+        rows: ready.map(({ line, values }) => ({ line, values })),
+      })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(`${result.data.count} students imported`, {
+        description: `Student IDs ${result.data.first} – ${result.data.last}.`,
+      })
+      router.push("/admin/students")
+      router.refresh()
+    })
 
   async function onFile(file: File | undefined) {
     if (!file) return
@@ -182,17 +198,18 @@ export function StudentImport() {
               <span className="inline-flex items-center gap-1.5 text-sm font-medium text-destructive">
                 <XCircle className="size-4" /> {invalid} with errors (skipped)
               </span>
+              {checking && (
+                <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" /> Checking against
+                  existing students…
+                </span>
+              )}
               <Button
                 className="ml-auto"
-                disabled={!valid.length}
-                onClick={() => {
-                  toast.success(`${valid.length} students imported`, {
-                    description:
-                      "Records created and login invites queued. (Demo)",
-                  })
-                  router.push("/admin/students")
-                }}
+                disabled={!valid.length || checking || importing}
+                onClick={runImport}
               >
+                {importing && <Loader2 className="animate-spin" />}
                 Import {valid.length} students
               </Button>
             </div>

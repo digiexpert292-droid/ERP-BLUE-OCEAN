@@ -1,32 +1,51 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Switch } from "@/components/ui/switch"
 import { StatusBadge } from "@/components/shared/status-badge"
-import { moduleDefs, plans, type ModuleId, type PlanId } from "@/lib/modules"
+import { moduleDefs, type ModuleId } from "@/lib/modules"
 import { toggleModule } from "@/lib/platform-rules"
+import { saveInstituteModules } from "@/server/platform/actions"
 
 const nameOf = (id: ModuleId) => moduleDefs.find((m) => m.id === id)!.name
 const categories = [...new Set(moduleDefs.map((m) => m.category))]
+/** Modules an institute can actually use; planned ones are listed but locked. */
+const offered = moduleDefs.filter((m) => m.status !== "planned")
 
 /**
  * Per-institute module switches. Turning one on brings what it needs; turning
- * one off takes what needs it. Saved on the server once the API exists.
+ * one off takes what needs it. A switched-off module locks its screens at the
+ * institute within a minute.
  */
 export function ModuleSwitches({
+  slug,
   instituteName,
-  planId,
+  planModules,
   initial,
 }: {
+  slug: string
   instituteName: string
-  planId: PlanId
+  planModules: ModuleId[]
   initial: ModuleId[]
 }) {
+  const router = useRouter()
   const [enabled, setEnabled] = useState<ModuleId[]>(initial)
-  const planModules = plans.find((p) => p.id === planId)!.modules
+  const [saving, startSaving] = useTransition()
+
+  const save = () =>
+    startSaving(async () => {
+      const result = await saveInstituteModules({ slug, modules: enabled })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      toast.success("Modules saved")
+      router.refresh()
+    })
   const changed =
     enabled.length !== initial.length ||
     enabled.some((m) => !initial.includes(m))
@@ -48,11 +67,12 @@ export function ModuleSwitches({
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3 text-sm">
         <p className="flex-1">
-          <span className="font-medium">{enabled.length}</span> of{" "}
-          {moduleDefs.filter((m) => m.status !== "planned").length} modules on
-          for {instituteName}.{" "}
+          <span className="font-medium">
+            {offered.filter((m) => enabled.includes(m.id)).length}
+          </span>{" "}
+          of {offered.length} modules on for {instituteName}.{" "}
           <span className="text-muted-foreground">
-            Modules outside the plan are billed as add-ons.
+            Modules outside the plan are marked as add-ons.
           </span>
         </p>
         <Button
@@ -63,16 +83,8 @@ export function ModuleSwitches({
         >
           Undo changes
         </Button>
-        <Button
-          size="sm"
-          disabled={!changed}
-          onClick={() =>
-            toast.success("Modules saved", {
-              description: "Applies when the backend is connected. (Demo)",
-            })
-          }
-        >
-          Save
+        <Button size="sm" disabled={!changed || saving} onClick={save}>
+          {saving ? "Saving…" : "Save"}
         </Button>
       </div>
 

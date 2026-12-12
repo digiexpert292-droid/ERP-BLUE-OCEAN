@@ -3,7 +3,6 @@
 import Link from "next/link"
 import { Fragment } from "react"
 import { usePathname } from "next/navigation"
-import { Search } from "lucide-react"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -12,27 +11,34 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
-import { Input } from "@/components/ui/input"
-import { Kbd } from "@/components/ui/kbd"
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
+import { AssistantPanel } from "@/components/ai/assistant-panel"
+import { ApprovalsMenu } from "@/components/layout/approvals-menu"
 import { CampusSwitcher } from "@/components/layout/campus-switcher"
+import { CommandPalette } from "@/components/layout/command-palette"
 import { NotificationsMenu } from "@/components/layout/notifications-menu"
 import { ThemeToggle } from "@/components/layout/theme-toggle"
-import { TimeZoneSelect } from "@/components/layout/time-zone-select"
 import { UserMenu } from "@/components/layout/user-menu"
+import type { MyNotifications } from "@/lib/comms-rules"
 import { findNavTrail, portalMeta, type Portal } from "@/lib/navigation"
 import { portalPath } from "@/lib/tenancy"
 
-export function AppTopbar({ portal }: { portal: Portal }) {
+export function AppTopbar({
+  portal,
+  notifications,
+}: {
+  portal: Portal
+  notifications: MyNotifications
+}) {
   const pathname = portalPath(usePathname())
   const trail = findNavTrail(portal, pathname)
   const meta = portalMeta[portal]
 
   return (
     <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/85 px-3 backdrop-blur-md sm:px-4">
-      <SidebarTrigger className="-ml-1" />
-      <Separator orientation="vertical" className="mr-1 data-vertical:h-5" />
+      <SidebarTrigger className="-ms-1" />
+      <Separator orientation="vertical" className="me-1 data-vertical:h-5" />
 
       <Breadcrumb className="min-w-0">
         <BreadcrumbList className="flex-nowrap">
@@ -64,23 +70,19 @@ export function AppTopbar({ portal }: { portal: Portal }) {
         </BreadcrumbList>
       </Breadcrumb>
 
-      <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
-        <div className="relative hidden lg:block">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            type="search"
-            placeholder="Search students, batches…"
-            aria-label="Search"
-            className="h-8 w-64 pr-12 pl-8"
-          />
-          <Kbd className="absolute top-1/2 right-2 -translate-y-1/2">
-            Ctrl K
-          </Kbd>
-        </div>
+      <div className="ms-auto flex items-center gap-1 sm:gap-1.5">
+        <CommandPalette />
+        {(portal === "admin" || portal === "trainer") && (
+          <AssistantPanel screen={trail.at(-1)?.title ?? meta.label} />
+        )}
         <CampusSwitcher />
-        <TimeZoneSelect />
         <ThemeToggle />
-        <NotificationsMenu portal={portal} />
+        {portal === "admin" && <ApprovalsMenu />}
+        <NotificationsMenu
+          portal={portal}
+          items={notifications.items}
+          unread={notifications.unread}
+        />
         <UserMenu portal={portal} variant="topbar" />
       </div>
     </header>

@@ -1,0 +1,97 @@
+"use server"
+
+import type { ActionResult } from "@/server/actions/define-action"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import { FileRefused, uploadFile } from "@/server/storage/storage"
+import { checkInFor, checkOutFor, correctAttendanceFor } from "./attendance"
+import { saveContractFor } from "./contracts"
+import { uploadStaffDocumentFor } from "./home"
+import { applyLeaveFor, cancelLeaveFor, decideLeaveFor } from "./leave"
+import {
+  approvePayrollFor,
+  markPayrollPaidFor,
+  preparePayrollFor,
+} from "./payroll"
+
+type Id = ActionResult<{ id: string }>
+
+export async function saveContract(raw: unknown): Promise<Id> {
+  return saveContractFor(await getContext(), raw)
+}
+
+/** Stores a signed contract or staff document; HR ("staff" full) only. */
+export async function uploadHrFile(
+  form: FormData,
+): Promise<ActionResult<{ key: string; name: string }>> {
+  const ctx = await getContext()
+  const file = form.get("file")
+  if (!(file instanceof File)) return { ok: false, error: "Choose a file." }
+  if (!ctx.modules.has("hr") || !(await canDo(ctx, "staff", "full")))
+    return { ok: false, error: "You don't have permission to do this." }
+  try {
+    const stored = await uploadFile(ctx, { area: "staff-document", file })
+    return { ok: true, data: { key: stored.key, name: stored.name } }
+  } catch (e) {
+    if (e instanceof FileRefused) return { ok: false, error: e.message }
+    throw e
+  }
+}
+
+/** Uploads a file and files it for one person ("staff:<id>" or "trainer:<id>"). */
+export async function uploadStaffDocument(form: FormData): Promise<Id> {
+  const stored = await uploadHrFile(form)
+  if (!stored.ok) return stored
+  const [kind, id] = String(form.get("person") ?? "").split(":")
+  return uploadStaffDocumentFor(await getContext(), {
+    ...(kind === "trainer" ? { trainerId: id } : { staffId: id }),
+    title: form.get("title"),
+    fileKey: stored.data.key,
+  })
+}
+
+export async function checkIn(): Promise<
+  ActionResult<{ id: string; time: string; late: boolean }>
+> {
+  return checkInFor(await getContext())
+}
+
+export async function checkOut(): Promise<
+  ActionResult<{ id: string; time: string }>
+> {
+  return checkOutFor(await getContext())
+}
+
+export async function correctAttendance(raw: unknown): Promise<Id> {
+  return correctAttendanceFor(await getContext(), raw)
+}
+
+export async function applyLeave(
+  raw: unknown,
+): Promise<ActionResult<{ id: string; days: number }>> {
+  return applyLeaveFor(await getContext(), raw)
+}
+
+export async function decideLeave(raw: unknown): Promise<Id> {
+  return decideLeaveFor(await getContext(), raw)
+}
+
+export async function cancelLeave(raw: unknown): Promise<Id> {
+  return cancelLeaveFor(await getContext(), raw)
+}
+
+export async function preparePayroll(
+  raw: unknown,
+): Promise<ActionResult<{ id: string; people: number }>> {
+  return preparePayrollFor(await getContext(), raw)
+}
+
+export async function approvePayroll(raw: unknown): Promise<Id> {
+  return approvePayrollFor(await getContext(), raw)
+}
+
+export async function markPayrollPaid(
+  raw: unknown,
+): Promise<ActionResult<{ id: string; posted: boolean }>> {
+  return markPayrollPaidFor(await getContext(), raw)
+}

@@ -112,3 +112,91 @@ export const fillTemplate = (text: string, values: Record<string, string>) =>
 /** QR link printed on a certificate, on the institute's own portal. */
 export const verifyUrl = (portalUrl: string, number: string) =>
   `${portalUrl.replace(/\/$/, "")}/verify/${number}`
+
+// ---------- Exams and results ----------
+
+export type ExamType = "Written" | "Practical" | "Viva" | "Presentation"
+export type ExamStatus =
+  "Scheduled" | "Marking" | "Submitted" | "Approved" | "Cancelled"
+
+export type ResultStatus =
+  "Draft" | "Pending approval" | "Returned" | "Approved" | "Published"
+
+/** One unit's result for a student (profile, portal, transcript). */
+export type UnitResult = {
+  unit: string
+  unitNo: number
+  credits: number
+  assessment: string
+  coursework: number | null
+  exam: number | null
+  score: number
+  grade: string
+  passing: boolean
+  status: ResultStatus
+  published: boolean
+}
+
+/** Credit-weighted average of published unit scores. */
+export function averageScore(results: UnitResult[]) {
+  const pub = results.filter((r) => r.published)
+  const credits = pub.reduce((n, r) => n + r.credits, 0)
+  return credits
+    ? Math.round(pub.reduce((n, r) => n + r.score * r.credits, 0) / credits)
+    : null
+}
+
+export type Award = {
+  complete: boolean
+  passedUnits: number
+  totalUnits: number
+  creditsEarned: number
+  average: number | null
+  award: string | null
+}
+
+/** Overall award once every unit is passed: the band of the credit-weighted average. */
+export function awardFor(
+  results: UnitResult[],
+  totalUnits: number,
+  rules: GradeRule[] = gradeRules,
+): Award {
+  const published = results.filter((r) => r.published)
+  const passed = published.filter((r) => r.passing)
+  const complete = totalUnits > 0 && passed.length >= totalUnits
+  const average = averageScore(published)
+  return {
+    complete,
+    passedUnits: passed.length,
+    totalUnits,
+    creditsEarned: passed.reduce((n, r) => n + r.credits, 0),
+    average,
+    award: complete && average !== null ? gradeFor(average, rules).grade : null,
+  }
+}
+
+export type ExternalExam = {
+  id: string
+  studentId?: string
+  studentNo?: string
+  candidate: string
+  body: ExternalBody
+  exam: string
+  testDate?: string
+  centre: string
+  bookingRef?: string
+  fee: number
+  currency: "PKR" | "SAR" | "EUR"
+  status: ExternalStatus
+  result?: string
+}
+
+// ---------- Certificates ----------
+
+/** Minimum attendance for a certificate. */
+export const ATTENDANCE_MIN = 75
+
+/** One eligibility check, e.g. fees "Cleared". */
+export type Check = { ok: boolean; detail: string }
+
+export type CertificateStatus = "Valid" | "Cancelled" | "Replaced"

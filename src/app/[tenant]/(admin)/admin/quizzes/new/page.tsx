@@ -1,9 +1,9 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import { BackButton } from "@/components/shared/profile-header"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
-import { QuizBuilder } from "@/components/lms/quiz-builder"
-import { batchesWithContent, questions } from "@/lib/mock/lms"
-import { batchOptions } from "@/lib/mock/lms-views"
+import { QuizBuilderBody } from "@/components/lms/quiz-pages"
 
 export const metadata: Metadata = { title: "New quiz" }
 
@@ -16,12 +16,9 @@ export default function NewQuizPage() {
         title="New quiz"
         description="Pick questions from the bank, set the time limit and the open window."
       />
-      <QuizBuilder
-        batches={batchOptions(batchesWithContent.map((b) => b.id))}
-        questions={questions}
-        mode="admin"
-        backHref="/admin/quizzes"
-      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <QuizBuilderBody portal="admin" />
+      </Suspense>
     </>
   )
 }

@@ -1,8 +1,8 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
-import { ContentBuilder } from "@/components/lms/content-builder"
-import { courses } from "@/lib/mock/academics"
-import { lessons, resources } from "@/lib/mock/lms"
+import { CourseContent } from "@/components/lms/course-content"
 
 export const metadata: Metadata = { title: "Lessons" }
 
@@ -11,17 +11,11 @@ export default function LessonsPage() {
     <>
       <PageHeader
         title="Lessons"
-        description="Course content in modules and lessons — video, reading, file or link — plus a shared resource library."
+        description="Course content in modules and lessons — video, audio, reading, files, links, live classes, quizzes and assignments — with release rules and a shared resource library."
       />
-      <ContentBuilder
-        courses={courses.map((c) => ({
-          id: c.id,
-          name: c.name,
-          units: c.units,
-        }))}
-        lessons={lessons}
-        resources={resources}
-      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <CourseContent />
+      </Suspense>
     </>
   )
 }

@@ -9,6 +9,7 @@ import { gradeTone } from "@/components/exams/exam-ui"
 
 export type TranscriptRow = {
   id: string
+  studentNo: string
   name: string
   batch: string
   programme: string
@@ -26,12 +27,12 @@ const columns: ColumnDef<TranscriptRow>[] = [
     cell: ({ row }) => (
       <PersonCell
         name={row.original.name}
-        sub={row.original.id}
+        sub={row.original.studentNo}
         href={`/admin/exams/transcripts/${row.original.id}`}
       />
     ),
   },
-  { accessorKey: "id", header: "ID" },
+  { accessorKey: "studentNo", header: "ID" },
   { accessorKey: "programme", header: "Programme", filterFn: "equalsString" },
   { accessorKey: "batch", header: "Batch", filterFn: "equalsString" },
   { accessorKey: "units", header: "Units passed" },

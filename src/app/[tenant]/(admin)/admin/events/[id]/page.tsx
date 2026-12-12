@@ -10,28 +10,22 @@ import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { EventAttendance } from "@/components/communication/event-attendance"
 import { ZonedRange } from "@/components/schedule/zoned-time"
-import { campusEvents, eventById, rsvpsFor } from "@/lib/mock/communication"
-import { TODAY, formatDate } from "@/lib/time"
+import { campusToday, formatDate } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { eventDetail } from "@/server/modules/comms/events"
 
-export function generateStaticParams() {
-  return campusEvents.map((e) => ({ id: e.id }))
-}
-
-export async function generateMetadata({
-  params,
-}: PageProps<"/[tenant]/admin/events/[id]">): Promise<Metadata> {
-  const { id } = await params
-  return { title: eventById(id)?.title ?? "Event" }
-}
+export const metadata: Metadata = { title: "Event" }
 
 async function Content({ params }: { params: Promise<{ id: string }> }) {
+  const ctx = await getContext()
+  const today = campusToday()
   const { id } = await params
-  const e = eventById(id)
-  if (!e) notFound()
-  const rsvps = rsvpsFor(e)
-  const going = rsvps.filter((r) => r.answer === "Going").length
-  const attended = rsvps.filter((r) => r.attended).length
-  const past = e.date <= TODAY
+  const detail = await eventDetail(ctx, id)
+  if (!detail) notFound()
+  const { event: e, rsvps, counts } = detail
+  const going = counts.going
+  const attended = counts.attended
+  const past = e.date <= today
 
   return (
     <>
@@ -66,7 +60,7 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
       />
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
         {e.rsvp ? (
-          <EventAttendance rsvps={rsvps} canMark={past} />
+          <EventAttendance eventId={e.id} rsvps={rsvps} canMark={past} />
         ) : (
           <Card>
             <CardContent className="text-sm text-muted-foreground">

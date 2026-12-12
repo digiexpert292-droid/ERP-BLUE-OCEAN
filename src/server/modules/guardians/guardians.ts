@@ -1,0 +1,377 @@
+import "server-only"
+import { z } from "zod"
+import { guardianRelations } from "@/lib/validators/people"
+import {
+  ActionError,
+  runAction,
+  type ActionResult,
+} from "@/server/actions/define-action"
+import type { Context } from "@/server/context/context"
+import type { TenantTx } from "@/server/db/tenant-scope"
+import { requirePermission } from "@/server/guards/guards"
+
+// Parents and guardians: add, link to / unlink from students, and the
+// view-only parent login. Turning the login on creates an invited "parent"
+// membership for the guardian's email (the invite email is sent in B5).
+// Permission row: "students" (Students & enrolment).
+
+export type GuardianRow = {
+  id: string
+  name: string
+  phone: string
+  email: string
+  /** Relation to the first linked student, e.g. "Father". */
+  relation: string
+  portalAccess: boolean
+  children: { id: string; name: string; studentNo: string; relation: string }[]
+}
+
+export async function listGuardians(ctx: Context): Promise<GuardianRow[]> {
+  await requirePermission(ctx, "students", "view")
+  const rows = await ctx.db.guardian.findMany({
+    orderBy: { name: "asc" },
+    include: {
+      user: { select: { status: true } },
+      students: {
+        orderBy: { student: { name: "asc" } },
+        include: {
+          student: { select: { id: true, name: true, studentNo: true } },
+        },
+      },
+    },
+  })
+  return rows.map((g) => ({
+    id: g.id,
+    name: g.name,
+    phone: g.phone,
+    email: g.email ?? "",
+    relation: g.students[0]?.relation ?? "Guardian",
+    portalAccess: !!g.user && g.user.status !== "DEACTIVATED",
+    children: g.students.map((l) => ({ ...l.student, relation: l.relation })),
+  }))
+}
+
+/** For the link dialogs: every student, and every guardian. */
+export async function linkChoices(ctx: Context) {
+  await requirePermission(ctx, "students", "view")
+  const [students, guardians] = await Promise.all([
+    ctx.db.student.findMany({
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, studentNo: true },
+    }),
+    ctx.db.guardian.findMany({
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, phone: true },
+    }),
+  ])
+  return { students, guardians }
+}
+
+const phone = z
+  .string()
+  .trim()
+  .regex(
+    /^\+?[\d\s-]{10,16}$/,
+    "Enter a valid phone number, e.g. +92 300 1234567",
+  )
+const relation = z.enum(guardianRelations, "Select the relation")
+
+export const guardianSchema = z.object({
+  name: z.string().trim().min(3, "Enter the name").max(120),
+  phone,
+  email: z.union([z.literal(""), z.email("Enter a valid email").max(191)]),
+  /** Optional first student to link. */
+  studentId: z.string(),
+  relation,
+})
+
+export const linkSchema = z.object({
+  guardianId: z.string().min(1, "Choose a guardian."),
+  studentId: z.string().min(1, "Choose a student."),
+  relation,
+})
+
+export const unlinkSchema = z.object({
+  guardianId: z.string().min(1),
+  studentId: z.string().min(1),
+})
+
+export const portalSchema = z.object({
+  guardianId: z.string().min(1),
+  on: z.boolean(),
+})
+
+const write = {
+  module: "core" as const,
+  permission: { module: "students" as const, level: "full" as const },
+}
+
+const fieldError = (field: string, message: string) =>
+  new ActionError(message, { [field]: [message] })
+
+/** Links a guardian to a student; the student's first guardian is the primary one. */
+export async function linkStudent(
+  tx: TenantTx,
+  tenantId: string,
+  input: { guardianId: string; studentId: string; relation: string },
+) {
+  const [student, existing, primary] = await Promise.all([
+    tx.student.findFirst({
+      where: { id: input.studentId },
+      select: { id: true, name: true },
+    }),
+    tx.studentGuardian.findFirst({
+      where: { guardianId: input.guardianId, studentId: input.studentId },
+      select: { studentId: true },
+    }),
+    tx.studentGuardian.findFirst({
+      where: { studentId: input.studentId, isPrimary: true },
+      select: { studentId: true },
+    }),
+  ])
+  if (!student) throw fieldError("studentId", "Choose a student.")
+  if (existing) throw fieldError("studentId", "This student is already linked.")
+
+  // A guardian who already has a parent login sees the new child too.
+  const guardian = await tx.guardian.findFirstOrThrow({
+    where: { id: input.guardianId },
+    select: { user: { select: { status: true } } },
+  })
+  await tx.studentGuardian.create({
+    data: {
+      tenantId,
+      studentId: input.studentId,
+      guardianId: input.guardianId,
+      relation: input.relation,
+      isPrimary: !primary,
+      portalAccess: !!guardian.user && guardian.user.status !== "DEACTIVATED",
+    },
+  })
+  return student
+}
+
+/**
+ * Turns a guardian's view-only parent login on or off. On the first time it
+ * creates an invited "parent" membership for the guardian's email.
+ */
+export async function setParentLogin(
+  tx: TenantTx,
+  tenantId: string,
+  guardianId: string,
+  on: boolean,
+) {
+  const guardian = await tx.guardian.findFirst({
+    where: { id: guardianId },
+    select: { id: true, name: true, email: true, phone: true, userId: true },
+  })
+  if (!guardian) throw new ActionError("This parent no longer exists.")
+
+  if (!on) {
+    if (guardian.userId)
+      await tx.user.updateMany({
+        where: { id: guardian.userId },
+        data: { status: "DEACTIVATED" },
+      })
+  } else if (guardian.userId) {
+    // Back on: an accepted login is active again, an unaccepted one stays invited.
+    const user = await tx.user.findFirstOrThrow({
+      where: { id: guardian.userId },
+      select: { authUserId: true },
+    })
+    await tx.user.updateMany({
+      where: { id: guardian.userId },
+      data: { status: user.authUserId ? "ACTIVE" : "INVITED" },
+    })
+  } else {
+    if (!guardian.email)
+      throw new ActionError(
+        "Add the parent's email first; the login invite goes there.",
+      )
+    const taken = await tx.user.findFirst({
+      where: { email: { equals: guardian.email, mode: "insensitive" } },
+      select: { id: true },
+    })
+    if (taken)
+      throw new ActionError(
+        "This email already has a login here. Use another email for the parent.",
+      )
+    const phoneTaken = await tx.user.findFirst({
+      where: { phone: guardian.phone },
+      select: { id: true },
+    })
+    const role = await tx.role.findFirstOrThrow({
+      where: { key: "parent" },
+      select: { id: true },
+    })
+    const user = await tx.user.create({
+      data: {
+        tenantId: tenantId,
+        name: guardian.name,
+        email: guardian.email,
+        // Sign-in is by email; the phone is kept only if no other login uses it.
+        phone: phoneTaken ? null : guardian.phone,
+        status: "INVITED",
+        roleId: role.id,
+      },
+      select: { id: true },
+    })
+    await tx.guardian.update({
+      where: { id: guardian.id },
+      data: { userId: user.id },
+    })
+  }
+
+  await tx.studentGuardian.updateMany({
+    where: { guardianId: guardian.id },
+    data: { portalAccess: on },
+  })
+}
+
+export function createGuardianFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: guardianSchema,
+      audit: (input, g) => ({
+        action: "create",
+        module: "students",
+        recordType: "guardian",
+        recordId: g.id,
+        summary: `Parent added: ${input.name}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const samePhone = await tx.guardian.findFirst({
+        where: { phone: input.phone },
+        select: { id: true },
+      })
+      if (samePhone)
+        throw fieldError("phone", "A parent with this phone already exists.")
+      const guardian = await tx.guardian.create({
+        data: {
+          tenantId: ctx.tenantId,
+          name: input.name,
+          phone: input.phone,
+          email: input.email.toLowerCase() || null,
+        },
+        select: { id: true },
+      })
+      if (input.studentId)
+        await linkStudent(tx, ctx.tenantId, {
+          ...input,
+          guardianId: guardian.id,
+        })
+      return guardian
+    },
+    raw,
+  )
+}
+
+export function linkGuardianFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ guardianId: string; studentId: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: linkSchema,
+      audit: (input) => ({
+        action: "update",
+        module: "students",
+        recordType: "student",
+        recordId: input.studentId,
+        summary: "Guardian linked to a student",
+        changes: input,
+      }),
+    },
+    async ({ tx }, input) => {
+      const guardian = await tx.guardian.findFirst({
+        where: { id: input.guardianId },
+        select: { id: true },
+      })
+      if (!guardian) throw fieldError("guardianId", "Choose a guardian.")
+      await linkStudent(tx, ctx.tenantId, input)
+      return { guardianId: input.guardianId, studentId: input.studentId }
+    },
+    raw,
+  )
+}
+
+export function unlinkGuardianFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ guardianId: string; studentId: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: unlinkSchema,
+      audit: (input) => ({
+        action: "update",
+        module: "students",
+        recordType: "student",
+        recordId: input.studentId,
+        summary: "Guardian unlinked from a student",
+        changes: input,
+      }),
+    },
+    async ({ tx }, input) => {
+      const { count } = await tx.studentGuardian.deleteMany({
+        where: { guardianId: input.guardianId, studentId: input.studentId },
+      })
+      if (!count)
+        throw new ActionError("This guardian is not linked to the student.")
+      // Keep one primary guardian when the primary one is removed.
+      const [primary, next] = await Promise.all([
+        tx.studentGuardian.findFirst({
+          where: { studentId: input.studentId, isPrimary: true },
+          select: { guardianId: true },
+        }),
+        tx.studentGuardian.findFirst({
+          where: { studentId: input.studentId },
+          select: { guardianId: true },
+        }),
+      ])
+      if (!primary && next)
+        await tx.studentGuardian.updateMany({
+          where: { studentId: input.studentId, guardianId: next.guardianId },
+          data: { isPrimary: true },
+        })
+      return input
+    },
+    raw,
+  )
+}
+
+export function setParentPortalFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ guardianId: string; on: boolean }>> {
+  return runAction(
+    ctx,
+    {
+      module: "parent-portal",
+      permission: write.permission,
+      input: portalSchema,
+      audit: (input) => ({
+        action: "update",
+        module: "students",
+        recordType: "guardian",
+        recordId: input.guardianId,
+        summary: input.on
+          ? "Parent login turned on"
+          : "Parent login turned off",
+      }),
+    },
+    async ({ tx }, input) => {
+      await setParentLogin(tx, ctx.tenantId, input.guardianId, input.on)
+      return input
+    },
+    raw,
+  )
+}

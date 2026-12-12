@@ -18,18 +18,26 @@ import {
   type ForgotPasswordValues,
 } from "@/lib/validators/auth"
 import { useTenant } from "@/components/layout/tenant-provider"
+import { authClient } from "@/lib/auth-client"
+import { devResetLinkFor } from "@/server/auth/actions"
 
 export function ForgotPasswordForm() {
   const emailDomain = useTenant().settings.supportEmail.split("@")[1]
   const [sentTo, setSentTo] = useState<string | null>(null)
+  const [devLink, setDevLink] = useState<string | null>(null)
   const form = useForm<ForgotPasswordValues>({
     resolver: zodResolver(forgotPasswordSchema),
-    defaultValues: { login: "" },
+    defaultValues: { email: "" },
   })
 
-  async function onSubmit(values: ForgotPasswordValues) {
-    await new Promise((r) => setTimeout(r, 600)) // stands in for the API call
-    setSentTo(values.login)
+  async function onSubmit({ email }: ForgotPasswordValues) {
+    // The answer is the same whether or not the account exists.
+    await authClient.requestPasswordReset({
+      email,
+      redirectTo: "/reset-password",
+    })
+    setDevLink(await devResetLinkFor(email))
+    setSentTo(email)
   }
 
   if (sentTo) {
@@ -44,9 +52,11 @@ export function ForgotPasswordForm() {
           sent a link to reset the password. The link expires in 30 minutes.
         </p>
         <div className="mt-5 grid gap-2">
-          <Button nativeButton={false} render={<Link href="/reset-password" />}>
-            Open the reset link (demo)
-          </Button>
+          {devLink && (
+            <Button nativeButton={false} render={<a href={devLink} />}>
+              Open the reset link (development only)
+            </Button>
+          )}
           <Button variant="ghost" onClick={() => setSentTo(null)}>
             Use a different email
           </Button>
@@ -59,15 +69,16 @@ export function ForgotPasswordForm() {
     <form onSubmit={form.handleSubmit(onSubmit)} noValidate>
       <FieldGroup className="gap-5">
         <Controller
-          name="login"
+          name="email"
           control={form.control}
           render={({ field, fieldState }) => (
             <Field data-invalid={fieldState.invalid}>
-              <FieldLabel htmlFor="login">Email or phone</FieldLabel>
+              <FieldLabel htmlFor="email">Email</FieldLabel>
               <Input
                 {...field}
-                id="login"
-                autoComplete="username"
+                id="email"
+                type="email"
+                autoComplete="email"
                 placeholder={`you@${emailDomain}`}
                 aria-invalid={fieldState.invalid}
                 className="h-10"

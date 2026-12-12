@@ -1,7 +1,8 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { CalendarDays, MapPin, Plus, Users } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -25,34 +26,41 @@ import {
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
+import { EmptyState } from "@/components/shared/empty-state"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { ZonedRange } from "@/components/schedule/zoned-time"
-import type { CampusEvent } from "@/lib/mock/communication"
-import { TODAY, formatDate } from "@/lib/time"
+import {
+  EVENT_KINDS,
+  type CampusEvent,
+  type EventCard,
+} from "@/lib/comms-rules"
+import { formatDate } from "@/lib/time"
+import { saveEvent } from "@/server/modules/comms/actions"
 
-export type EventCard = CampusEvent & { going: number }
+const kinds = EVENT_KINDS
 
-const kinds: CampusEvent["kind"][] = [
-  "Orientation",
-  "Workshop",
-  "Seminar",
-  "Graduation",
-  "Parent meeting",
-]
+/** Audience choices: fixed groups plus courses and batches (by id). */
+export type EventAudienceChoice = { value: string; label: string }
 
 export function EventsManager({
   initial,
   audiences,
+  canEdit,
+  today,
 }: {
   initial: EventCard[]
-  audiences: string[]
+  audiences: EventAudienceChoice[]
+  canEdit: boolean
+  today: string
 }) {
-  const [events, setEvents] = useState(initial)
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const events = initial
   const [open, setOpen] = useState(false)
   const [d, setD] = useState({
     title: "",
     kind: "Workshop" as CampusEvent["kind"],
-    date: TODAY,
+    date: today,
     start: "10:00",
     end: "12:00",
     location: "",
@@ -63,37 +71,46 @@ export function EventsManager({
   })
   const valid =
     d.title.trim().length >= 3 &&
-    d.date >= TODAY &&
+    d.date >= today &&
     d.end > d.start &&
     d.location.trim()
 
   const upcoming = events
-    .filter((e) => e.date >= TODAY)
+    .filter((e) => e.date >= today)
     .sort((a, b) => a.date.localeCompare(b.date))
-  const past = events.filter((e) => e.date < TODAY)
+  const past = events
+    .filter((e) => e.date < today)
+    .sort((a, b) => b.date.localeCompare(a.date))
 
   function create() {
-    setEvents((all) => [
-      ...all,
-      {
-        id: `ev-new-${all.length}`,
+    // "Course:<id>" / "Batch:<id>" carry the record id.
+    const [kind, ref] = d.audience.includes(":")
+      ? d.audience.split(":")
+      : [d.audience, undefined]
+    startTransition(async () => {
+      const r = await saveEvent({
         title: d.title.trim(),
         kind: d.kind,
         date: d.date,
         start: d.start,
         end: d.end,
         location: d.location.trim(),
-        audience: d.audience,
+        audience: kind,
+        audienceRef: ref,
         description: d.description,
         rsvp: d.rsvp,
-        capacity: d.capacity ? Number(d.capacity) : undefined,
-        going: 0,
-      },
-    ])
-    toast.success("Event created", {
-      description: `${d.audience} notified; it is on the shared calendar. (Demo)`,
+        capacity: d.capacity ? Number(d.capacity) : null,
+      })
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      toast.success("Event created", {
+        description: "Its audience was notified.",
+      })
+      setOpen(false)
+      router.refresh()
     })
-    setOpen(false)
   }
 
   const list = (items: EventCard[]) => (
@@ -139,15 +156,25 @@ export function EventsManager({
 
   return (
     <>
-      <div className="mb-4 flex justify-end">
-        <Button onClick={() => setOpen(true)}>
-          <Plus /> New event
-        </Button>
-      </div>
+      {canEdit && (
+        <div className="mb-4 flex justify-end">
+          <Button onClick={() => setOpen(true)}>
+            <Plus /> New event
+          </Button>
+        </div>
+      )}
       <h2 className="mb-3 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
         Upcoming
       </h2>
-      {list(upcoming)}
+      {upcoming.length ? (
+        list(upcoming)
+      ) : (
+        <EmptyState
+          icon={CalendarDays}
+          title="No upcoming events"
+          description="Orientation, workshops, seminars, graduation and parent meetings show here."
+        />
+      )}
       {past.length > 0 && (
         <>
           <h2 className="mt-8 mb-3 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
@@ -199,7 +226,7 @@ export function EventsManager({
               <FieldLabel htmlFor="ev-aud">Audience</FieldLabel>
               <Select
                 value={d.audience}
-                items={audiences.map((a) => ({ value: a, label: a }))}
+                items={audiences}
                 onValueChange={(v) => v && setD({ ...d, audience: v })}
               >
                 <SelectTrigger id="ev-aud" className="w-full">
@@ -207,8 +234,8 @@ export function EventsManager({
                 </SelectTrigger>
                 <SelectContent>
                   {audiences.map((a) => (
-                    <SelectItem key={a} value={a}>
-                      {a}
+                    <SelectItem key={a.value} value={a.value}>
+                      {a.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -219,7 +246,7 @@ export function EventsManager({
               <Input
                 id="ev-date"
                 type="date"
-                min={TODAY}
+                min={today}
                 value={d.date}
                 onChange={(e) => setD({ ...d, date: e.target.value })}
               />
@@ -285,7 +312,7 @@ export function EventsManager({
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button disabled={!valid} onClick={create}>
+            <Button disabled={!valid || pending} onClick={create}>
               Create event
             </Button>
           </DialogFooter>

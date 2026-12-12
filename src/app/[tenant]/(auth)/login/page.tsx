@@ -1,24 +1,21 @@
 import type { Metadata } from "next"
+import Link from "next/link"
 import { Suspense } from "react"
+import { BadgeCheck } from "lucide-react"
 import { AuthHeader } from "@/components/auth/auth-header"
-import { DemoInstitutes } from "@/components/auth/demo-institutes"
 import { LoginForm } from "@/components/auth/login-form"
 import { TenantText } from "@/components/layout/tenant-provider"
 
 export const metadata: Metadata = { title: "Sign in" }
 
-export default async function LoginPage({
-  params,
-}: PageProps<"/[tenant]/login">) {
-  const { tenant } = await params
+export default function LoginPage() {
   return (
     <>
       <AuthHeader
         title="Welcome back"
         description={
           <>
-            Sign in to <TenantText field="displayName" /> with your email or
-            phone number.
+            Sign in to <TenantText field="displayName" /> with your email.
           </>
         }
       />
@@ -26,7 +23,15 @@ export default async function LoginPage({
       <Suspense>
         <LoginForm />
       </Suspense>
-      <DemoInstitutes current={tenant} />
+      <p className="mt-6 border-t pt-4 text-center text-sm text-muted-foreground">
+        Checking a certificate?{" "}
+        <Link
+          href="/verify"
+          className="inline-flex items-center gap-1 font-medium text-primary underline-offset-4 hover:underline"
+        >
+          <BadgeCheck className="size-4" /> Verify it here
+        </Link>
+      </p>
     </>
   )
 }

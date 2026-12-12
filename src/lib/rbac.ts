@@ -27,6 +27,7 @@ export const modules = [
   { key: "certificates", label: "Certificates" },
   { key: "staff", label: "Staff & HR" },
   { key: "reports", label: "Reports & dashboard" },
+  { key: "health", label: "Health records" },
   { key: "settings", label: "Settings & audit log" },
 ] as const
 export type ModuleKey = (typeof modules)[number]["key"]
@@ -201,6 +202,8 @@ const defaults: Record<ModuleKey, Row> = {
     hr: "view",
     trainer: "own",
   },
+  // Medical details: admins only until a role (e.g. a nurse) is given access.
+  health: { admin: "full" },
   settings: { admin: "full" },
 }
 
@@ -354,6 +357,19 @@ export function can(
   return ownerId === user.id || (user.batchIds?.includes(ownerId) ?? false)
 }
 
+/**
+ * Whether a granted level covers what an action needs. "own" counts as view:
+ * the screen lists only the viewer's own records.
+ */
+export function levelAllows(
+  granted: AccessLevel,
+  needed: "view" | "full",
+): boolean {
+  if (granted === "full") return true
+  if (needed === "full") return false
+  return granted === "view" || granted === "own"
+}
+
 /** Trainer switch check; non-trainers fall back to their module access. */
 export function hasSwitch(
   user: AccessUser,
@@ -368,9 +384,12 @@ export function hasSwitch(
 }
 
 /** Which portal a role signs in to. */
-export function portalForRole(role: RoleKey): "admin" | "trainer" | "student" {
+export function portalForRole(
+  role: RoleKey,
+): "admin" | "trainer" | "student" | "parent" {
   if (role === "trainer") return "trainer"
-  if (role === "student" || role === "parent") return "student"
+  if (role === "student") return "student"
+  if (role === "parent") return "parent"
   return "admin"
 }
 

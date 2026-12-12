@@ -1,0 +1,269 @@
+import "server-only"
+import type { Currency } from "@/lib/format"
+import type { TenantSettings } from "@/lib/tenancy"
+import { studentSchema, type StudentFormValues } from "@/lib/validators/people"
+import {
+  ActionError,
+  runAction,
+  type ActionResult,
+} from "@/server/actions/define-action"
+import type { Context } from "@/server/context/context"
+import type { TenantTx } from "@/server/db/tenant-scope"
+import { canDo, requirePermission } from "@/server/guards/guards"
+import { canReadFees } from "@/server/modules/fees/access"
+import { planChoice, planChoiceSelect } from "@/server/modules/fees/plans"
+import { feeSummaries } from "@/server/modules/fees/stats"
+import { studentRates } from "@/server/modules/schedule/attendance-stats"
+import { nextId } from "@/server/ids/next-id"
+import {
+  enrolInBatch,
+  invoiceEnrolment,
+  notFinished,
+  openBatchOrThrow,
+  seated,
+} from "@/server/modules/enrolments/enrolments"
+import {
+  linkStudent,
+  setParentLogin,
+} from "@/server/modules/guardians/guardians"
+
+// Students: the list and Add student. Permission row: "students"
+// (Students & enrolment) — front desk may add, trainers may not.
+
+export type StudentStatusLabel =
+  "Enrolled" | "Active" | "On hold" | "Completed" | "Withdrawn"
+
+export const studentStatusLabel = {
+  ENROLLED: "Enrolled",
+  ACTIVE: "Active",
+  ON_HOLD: "On hold",
+  COMPLETED: "Completed",
+  WITHDRAWN: "Withdrawn",
+} as const satisfies Record<string, StudentStatusLabel>
+
+export type StudentListRow = {
+  id: string
+  studentNo: string
+  name: string
+  programme: string
+  batch: string
+  intake: string
+  /** 0 until attendance is recorded. */
+  attendance: number
+  /** "—" for viewers without fee access. */
+  feeStatus: string
+  balance: number
+  currency: Currency
+  status: StudentStatusLabel
+}
+
+export async function listStudents(ctx: Context): Promise<StudentListRow[]> {
+  await requirePermission(ctx, "students", "view")
+  const rows = await ctx.db.student.findMany({
+    orderBy: { createdAt: "desc" },
+    include: {
+      enrolments: {
+        where: seated,
+        orderBy: { enrolledOn: "desc" },
+        take: 1,
+        select: {
+          batch: {
+            select: {
+              code: true,
+              intake: { select: { name: true } },
+              course: {
+                select: { programme: { select: { shortName: true } } },
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  // Attendance only for viewers with attendance access (accounts may not).
+  const rates = (await canDo(ctx, "attendance", "view"))
+    ? await studentRates(ctx)
+    : new Map<string, number | null>()
+  // Fee status only for viewers who may read every student's fees.
+  const fees = (await canReadFees(ctx)) ? await feeSummaries(ctx) : null
+  return rows.map((s) => {
+    const fee = fees?.get(s.id)
+    const batch = s.enrolments[0]?.batch
+    return {
+      id: s.id,
+      studentNo: s.studentNo,
+      name: s.name,
+      programme: batch?.course.programme.shortName ?? "—",
+      batch: batch?.code ?? "Not enrolled",
+      intake: batch?.intake.name ?? "",
+      attendance: rates.get(s.id) ?? 0,
+      feeStatus: fees ? (fee?.status ?? "No fees") : "—",
+      balance: fee?.balance ?? 0,
+      currency: fee?.currency ?? "PKR",
+      status: studentStatusLabel[s.status],
+    }
+  })
+}
+
+export type OpenBatch = Awaited<ReturnType<typeof openBatches>>[number]
+
+/** Batches a new student can join (not finished, with a free seat) and their course's fee plans. */
+export async function openBatches(ctx: Context) {
+  await requirePermission(ctx, "students", "view")
+  const rows = await ctx.db.batch.findMany({
+    where: notFinished(),
+    orderBy: { code: "asc" },
+    select: {
+      id: true,
+      code: true,
+      courseId: true,
+      capacity: true,
+      course: {
+        select: {
+          name: true,
+          feePlans: {
+            where: { active: true },
+            orderBy: { name: "asc" },
+            select: planChoiceSelect,
+          },
+        },
+      },
+      intake: { select: { name: true } },
+      _count: { select: { enrolments: { where: seated } } },
+    },
+  })
+  return rows
+    .filter((b) => b._count.enrolments < b.capacity)
+    .map((b) => ({
+      id: b.id,
+      courseId: b.courseId,
+      course: b.course.name,
+      label: `${b.code} · ${b.intake.name} · ${b.capacity - b._count.enrolments} seats left`,
+      plans: b.course.feePlans.map(planChoice),
+    }))
+}
+
+const fieldError = (field: string, message: string) =>
+  new ActionError(message, { [field]: [message] })
+
+export function createStudentFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string; studentNo: string }>> {
+  return runAction(
+    ctx,
+    {
+      input: studentSchema,
+      module: "core",
+      permission: { module: "students", level: "full" },
+      audit: (input, s) => ({
+        action: "create",
+        module: "students",
+        recordType: "student",
+        recordId: s.id,
+        summary: `Student added: ${s.studentNo} ${input.name}`,
+      }),
+    },
+    ({ tx }, input) => insertStudent(tx, ctx, input),
+    raw,
+  )
+}
+
+/**
+ * Saves one new student inside the caller's transaction: duplicate checks,
+ * the next student ID, the optional guardian, and the optional batch with
+ * its fee invoice. Used by Add student and by the CSV import.
+ */
+export async function insertStudent(
+  tx: TenantTx,
+  ctx: Context,
+  input: StudentFormValues,
+): Promise<{ id: string; studentNo: string }> {
+  const { tenantId } = ctx
+  const [sameEmail, sameId] = await Promise.all([
+    tx.student.findFirst({
+      where: { email: { equals: input.email, mode: "insensitive" } },
+      select: { id: true },
+    }),
+    tx.student.findFirst({
+      where: { idNumber: input.cnic },
+      select: { id: true },
+    }),
+  ])
+  if (sameEmail)
+    throw fieldError("email", "A student with this email already exists.")
+  if (sameId)
+    throw fieldError(
+      "cnic",
+      "A student with this CNIC / passport already exists.",
+    )
+
+  // Check the batch first, so a full batch does not use up a student ID.
+  const batch = input.batchId
+    ? await openBatchOrThrow(tx, input.batchId, input.courseId || undefined)
+    : null
+
+  const tenant = await tx.tenant.findUniqueOrThrow({
+    where: { id: tenantId },
+    select: { settings: true },
+  })
+  const prefix = (tenant.settings as TenantSettings).studentIdPrefix ?? ""
+  const studentNo = await nextId(tx, tenantId, "student", { prefix })
+
+  const student = await tx.student.create({
+    data: {
+      tenantId: tenantId,
+      studentNo,
+      name: input.name,
+      fatherName: input.fatherName,
+      gender: input.gender === "Male" ? "MALE" : "FEMALE",
+      dateOfBirth: new Date(input.dob),
+      idNumber: input.cnic,
+      phone: input.phone,
+      email: input.email.toLowerCase(),
+      address: input.address,
+      city: input.city,
+      country: input.country,
+      notes: input.notes?.trim() || null,
+      status: "ENROLLED",
+    },
+    select: { id: true, studentNo: true },
+  })
+
+  if (input.guardianName) {
+    // A parent already on file (e.g. a sibling's) is linked, not added twice.
+    const guardian =
+      (await tx.guardian.findFirst({
+        where: { phone: input.guardianPhone },
+        select: { id: true },
+      })) ??
+      (await tx.guardian.create({
+        data: {
+          tenantId: tenantId,
+          name: input.guardianName,
+          phone: input.guardianPhone,
+          email: input.guardianEmail.toLowerCase() || null,
+        },
+        select: { id: true },
+      }))
+    await linkStudent(tx, tenantId, {
+      guardianId: guardian.id,
+      studentId: student.id,
+      relation: input.guardianRelation || "Guardian",
+    })
+    if (input.parentPortal)
+      await setParentLogin(tx, tenantId, guardian.id, true)
+  }
+
+  if (batch) {
+    const enrolment = await enrolInBatch(tx, tenantId, student.id, batch.id)
+    await invoiceEnrolment(
+      tx,
+      ctx,
+      enrolment.id,
+      batch.courseId,
+      input.feePlanId,
+    )
+  }
+  return student
+}

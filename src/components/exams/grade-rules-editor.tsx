@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import { Plus, RotateCcw, Save, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -17,12 +18,21 @@ import {
 } from "@/components/ui/table"
 import { SectionTitle } from "@/components/shared/info-list"
 import { StatusBadge } from "@/components/shared/status-badge"
-import type { GradeRule } from "@/lib/mock/exams"
+import type { GradeRule } from "@/lib/exam-rules"
 import { gradeFor } from "@/lib/exam-rules"
+import { saveGradeRules } from "@/server/modules/exams/actions"
 
 const samples = [92, 78, 66, 55, 49, 31]
 
-export function GradeRulesEditor({ initial }: { initial: GradeRule[] }) {
+export function GradeRulesEditor({
+  rules: initial,
+  canEdit,
+}: {
+  rules: GradeRule[]
+  canEdit: boolean
+}) {
+  const router = useRouter()
+  const [saving, startSaving] = useTransition()
   const [rules, setRules] = useState(initial)
   const sorted = [...rules].sort((a, b) => b.min - a.min)
   const names = rules.map((r) => r.grade.trim().toLowerCase())
@@ -60,11 +70,19 @@ export function GradeRulesEditor({ initial }: { initial: GradeRule[] }) {
             </Button>
             <Button
               size="sm"
-              disabled={problems.length > 0}
+              disabled={!canEdit || saving || problems.length > 0}
               onClick={() =>
-                toast.success("Grade rules saved", {
-                  description:
-                    "Used for new marks; published results keep their grade. (Demo)",
+                startSaving(async () => {
+                  const r = await saveGradeRules({ rules })
+                  if (!r.ok) {
+                    toast.error(r.error)
+                    return
+                  }
+                  toast.success("Grade rules saved", {
+                    description:
+                      "Used for new results; published results keep their grade.",
+                  })
+                  router.refresh()
                 })
               }
             >

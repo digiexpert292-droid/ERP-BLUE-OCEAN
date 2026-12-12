@@ -41,33 +41,26 @@ import {
 } from "@/components/dashboard/widgets"
 import { IncomeExpenseChart } from "@/components/finance/finance-charts"
 import { PaymentsTable } from "@/components/finance/finance-tables"
-import { batchById, roomById } from "@/lib/mock/academics"
-import { tickets } from "@/lib/mock/communication"
-import { exams } from "@/lib/mock/exams"
-import { dues, paymentRows, toPkr } from "@/lib/mock/finance"
+import type { DashboardMoney } from "@/server/modules/fees/stats"
+import type { IncomeExpenseMonth } from "@/server/modules/accounting/statements"
+import type { LearningApproval } from "@/server/modules/lms/stats"
+import type { Ticket } from "@/lib/comms-rules"
+
+import type { ExamRow } from "@/server/modules/exams/exams"
+import type { HrHome } from "@/server/modules/hr/home"
+import type { RunSummary } from "@/server/modules/hr/payroll"
 import {
-  attendees,
-  contractState,
-  contracts,
-  employeeById,
-  leaveRequests,
-  payrollRuns,
-  runTotals,
-  staffAttendance,
-} from "@/lib/mock/hr"
-import {
-  LOW_ATTENDANCE,
-  alerts,
-  approvals,
-  attendanceByProgramme,
-  kpis,
-  programmeMix,
-  recentStudentRows,
-} from "@/lib/mock/insights"
-import { enrolments, studentById, students } from "@/lib/mock/people"
-import { monthlyTotalsWithPayroll } from "@/lib/mock/hr"
+  dashboardAlerts,
+  type DashboardInsights,
+} from "@/server/modules/insights/dashboard"
+import type { LowAttendanceRow } from "@/server/modules/schedule/attendance-stats"
+import type { SessionView } from "@/server/modules/schedule/sessions"
+import type { StudentNumbers } from "@/server/modules/students/dashboard"
 import { formatMoney } from "@/lib/format"
-import { TODAY, addDays, formatDate } from "@/lib/time"
+import { formatDate } from "@/lib/time"
+
+const LOW_ATTENDANCE = 75
+const pct = (n: number | null) => (n === null ? "—" : `${n}%`)
 
 const short = (date: string) =>
   formatDate(date, { day: "numeric", month: "short" })
@@ -108,38 +101,62 @@ function ListCard({
   )
 }
 
-export function OwnerDashboard() {
-  const k = kpis()
-  const a = approvals()
+export function OwnerDashboard({
+  numbers,
+  classes,
+  money,
+  months,
+  learning,
+  insights,
+}: {
+  numbers: StudentNumbers
+  classes: SessionView[]
+  insights: DashboardInsights
+  /** Quizzes and unit marks waiting on approval (from the database). */
+  learning: LearningApproval[]
+  /** Fee figures; null for viewers without fee access. */
+  money: DashboardMoney | null
+  /** Income vs expense by month; null without expense access. */
+  months: IncomeExpenseMonth[] | null
+}) {
+  const att = insights.attendance
+  const alerts = dashboardAlerts(
+    insights,
+    money ? { students: money.overdueStudents, amount: money.overdue } : null,
+  )
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Active students"
-          value={String(k.activeStudents)}
+          value={String(numbers.active)}
           icon={GraduationCap}
-          hint={`${k.waitingToStart} waiting to start`}
+          hint={`${numbers.waiting} waiting to start`}
         />
         <StatCard
           label="Classes today"
-          value={String(k.classesToday)}
+          value={String(classes.filter((c) => c.status !== "Cancelled").length)}
           icon={Presentation}
           tone="ocean"
-          hint={`${k.liveNow} live now`}
+          hint={`${classes.filter((c) => c.status === "Live").length} live now`}
         />
         <StatCard
           label="Attendance"
-          value={`${k.attendance}%`}
+          value={pct(att.overall)}
           icon={CalendarCheck}
           tone="success"
-          hint={`${k.lowAttendance} below ${LOW_ATTENDANCE}%`}
+          hint={
+            att.overall === null
+              ? "no classes marked yet"
+              : `${att.low} below ${LOW_ATTENDANCE}%`
+          }
         />
         <StatCard
           label="Income this month"
-          value={formatMoney(k.incomeThisMonth)}
+          value={money ? formatMoney(money.collected) : "—"}
           icon={Wallet}
-          change={k.incomeChange}
-          hint="vs last month"
+          change={money?.change ?? undefined}
+          hint={money ? "vs last month" : "no fee access"}
         />
       </div>
 
@@ -162,7 +179,13 @@ export function OwnerDashboard() {
             </CardAction>
           </CardHeader>
           <CardContent>
-            <IncomeExpenseChart data={monthlyTotalsWithPayroll()} />
+            {months ? (
+              <IncomeExpenseChart data={months} />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Needs expense access.
+              </p>
+            )}
           </CardContent>
         </Card>
         <Card>
@@ -171,45 +194,59 @@ export function OwnerDashboard() {
             <CardDescription>Current learners</CardDescription>
           </CardHeader>
           <CardContent>
-            <ProgrammeMixChart data={programmeMix()} />
-            <ul className="mt-4 grid grid-cols-2 gap-2 text-xs">
-              {programmeMix().map((p, i) => (
-                <li key={p.key} className="flex items-center gap-2">
-                  <span
-                    className="size-2.5 rounded-sm"
-                    style={{ background: `var(--chart-${i + 1})` }}
-                  />
-                  <span className="text-muted-foreground">{p.label}</span>
-                  <span className="ml-auto font-medium tabular-nums">
-                    {p.value}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            {insights.programmeMix.length ? (
+              <>
+                <ProgrammeMixChart data={insights.programmeMix} />
+                <ul className="mt-4 grid grid-cols-2 gap-2 text-xs">
+                  {insights.programmeMix.map((p, i) => (
+                    <li key={p.key} className="flex items-center gap-2">
+                      <span
+                        className="size-2.5 rounded-sm"
+                        style={{ background: `var(--chart-${i + 1})` }}
+                      />
+                      <span className="text-muted-foreground">{p.label}</span>
+                      <span className="ml-auto font-medium tabular-nums">
+                        {p.value}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No enrolled students yet.
+              </p>
+            )}
           </CardContent>
         </Card>
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <TodayClassesCard className="lg:col-span-2" />
-        <AlertsCard alerts={alerts()} />
+        <TodayClassesCard sessions={classes} className="lg:col-span-2" />
+        <AlertsCard alerts={alerts} />
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <ApprovalsCard items={[...a.academic, ...a.finance, ...a.hr]} />
+        <ApprovalsCard items={[...learning, ...insights.financeApprovals]} />
         <Card>
           <CardHeader>
             <CardTitle>Attendance by programme</CardTitle>
             <CardDescription>Warning below {LOW_ATTENDANCE}%</CardDescription>
           </CardHeader>
           <CardContent>
-            <AttendanceByProgrammeChart data={attendanceByProgramme()} />
+            {att.byProgramme.length ? (
+              <AttendanceByProgrammeChart data={att.byProgramme} />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No classes marked yet.
+              </p>
+            )}
           </CardContent>
         </Card>
         <Card>
           <CardHeader>
             <CardTitle>Money owed</CardTitle>
-            <CardDescription>PKR equivalent</CardDescription>
+            <CardDescription>Fees not paid yet</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3 text-sm">
             <div className="flex items-center justify-between rounded-lg bg-muted/60 p-3">
@@ -217,7 +254,7 @@ export function OwnerDashboard() {
                 <WalletCards className="size-4" /> Outstanding dues
               </span>
               <span className="font-semibold tabular-nums">
-                {formatMoney(k.outstanding)}
+                {money ? formatMoney(money.outstanding) : "—"}
               </span>
             </div>
             <div className="flex items-center justify-between rounded-lg bg-destructive/10 p-3">
@@ -225,7 +262,7 @@ export function OwnerDashboard() {
                 <AlertTriangle className="size-4" /> Overdue
               </span>
               <span className="font-semibold text-destructive tabular-nums">
-                {formatMoney(k.overdue)}
+                {money ? formatMoney(money.overdue) : "—"}
               </span>
             </div>
             <Button
@@ -247,40 +284,48 @@ export function OwnerDashboard() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <RecentStudentsTable data={recentStudentRows()} />
+          {numbers.recent.length ? (
+            <RecentStudentsTable data={numbers.recent} />
+          ) : (
+            <p className="text-sm text-muted-foreground">No students yet.</p>
+          )}
         </CardContent>
       </Card>
     </>
   )
 }
 
-export function CoordinatorDashboard() {
-  const k = kpis()
-  const upcoming = exams.filter(
-    (e) => e.status === "Scheduled" && e.date <= addDays(TODAY, 21),
-  )
-  const low = students
-    .filter(
-      (s) =>
-        s.attendance > 0 &&
-        s.attendance < LOW_ATTENDANCE &&
-        s.status !== "Withdrawn",
-    )
-    .sort((a, b) => a.attendance - b.attendance)
-  const pending = approvals().academic
+export function CoordinatorDashboard({
+  classes,
+  learning,
+  exams,
+  insights,
+  low,
+}: {
+  classes: SessionView[]
+  insights: DashboardInsights
+  /** Students under the attendance limit, lowest first. */
+  low: LowAttendanceRow[]
+  /** Result sheets, quizzes and unit marks waiting on approval (from the database). */
+  learning: LearningApproval[]
+  /** Exams in the next three weeks (from the database). */
+  exams: ExamRow[]
+}) {
+  const upcoming = exams
+  const pending = learning
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Classes today"
-          value={String(k.classesToday)}
+          value={String(classes.filter((c) => c.status !== "Cancelled").length)}
           icon={Presentation}
           tone="ocean"
-          hint={`${k.liveNow} live now`}
+          hint={`${classes.filter((c) => c.status === "Live").length} live now`}
         />
         <StatCard
           label="Attendance"
-          value={`${k.attendance}%`}
+          value={pct(insights.attendance.overall)}
           icon={CalendarCheck}
           tone="success"
         />
@@ -300,7 +345,7 @@ export function CoordinatorDashboard() {
         />
       </div>
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <TodayClassesCard className="lg:col-span-2" />
+        <TodayClassesCard sessions={classes} className="lg:col-span-2" />
         <ApprovalsCard items={pending} />
       </div>
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
@@ -323,8 +368,7 @@ export function CoordinatorDashboard() {
                     {e.unit}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
-                    {batchById(e.batchId).code} · {e.start} ·{" "}
-                    {roomById(e.roomId)?.name}
+                    {e.batch} · {e.start} · {e.room}
                   </span>
                 </Link>
               </li>
@@ -347,61 +391,80 @@ export function CoordinatorDashboard() {
               >
                 <PersonCell
                   name={s.name}
-                  sub={batchById(s.batchId).code}
+                  sub={s.batch}
                   href={`/admin/students/${s.id}`}
                 />
                 <span className="font-medium text-destructive tabular-nums">
-                  {s.attendance}%
+                  {s.rate}%
                 </span>
               </li>
             ))}
+            {!low.length && (
+              <li className="text-sm text-muted-foreground">
+                Everyone is above {LOW_ATTENDANCE}%.
+              </li>
+            )}
           </ul>
         </ListCard>
-      </div>
-      <div className="mt-4">
-        <AlertsCard
-          alerts={alerts().filter(
-            (a) => a.id !== "overdue" && a.id !== "contracts",
-          )}
-        />
       </div>
     </>
   )
 }
 
-export function AccountsDashboard() {
-  const k = kpis()
-  const overdue = dues.filter((d) => d.status === "Overdue")
-  const run = payrollRuns.at(-1)!
+export function AccountsDashboard({
+  money,
+  months,
+  payroll: run,
+  financeApprovals,
+}: {
+  financeApprovals: DashboardInsights["financeApprovals"]
+  money: DashboardMoney | null
+  months: IncomeExpenseMonth[] | null
+  /** The latest payroll run, when the viewer may see payroll. */
+  payroll: RunSummary | null
+}) {
   return (
     <>
+      <div className="mb-4 flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          nativeButton={false}
+          render={<Link href="/admin/finance/day-close" />}
+        >
+          <Banknote /> Today&apos;s collection
+        </Button>
+      </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Collected this month"
-          value={formatMoney(k.incomeThisMonth)}
+          value={money ? formatMoney(money.collected) : "—"}
           icon={Banknote}
           tone="success"
-          change={k.incomeChange}
+          change={money?.change ?? undefined}
           hint="vs last month"
         />
         <StatCard
           label="Outstanding"
-          value={formatMoney(k.outstanding)}
+          value={money ? formatMoney(money.outstanding) : "—"}
           icon={WalletCards}
           tone="ocean"
         />
         <StatCard
           label="Overdue"
-          value={formatMoney(k.overdue)}
+          value={money ? formatMoney(money.overdue) : "—"}
           icon={AlertTriangle}
           tone="danger"
-          hint={`${k.overdueStudents} students`}
+          hint={`${money?.overdueStudents ?? 0} students`}
         />
         <StatCard
-          label={`Payroll ${formatDate(`${run.month}-01`, { month: "short" })}`}
-          value={formatMoney(runTotals(run).net)}
+          label={
+            run
+              ? `Payroll ${formatDate(`${run.month}-01`, { month: "short" })}`
+              : "Payroll"
+          }
+          value={run ? formatMoney(run.net) : "—"}
           icon={Wallet}
-          hint={run.status.toLowerCase()}
+          hint={run ? run.status.toLowerCase() : "no runs yet"}
         />
       </div>
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
@@ -411,34 +474,45 @@ export function AccountsDashboard() {
             <CardDescription>PKR, payroll included</CardDescription>
           </CardHeader>
           <CardContent>
-            <IncomeExpenseChart data={monthlyTotalsWithPayroll()} />
+            {months ? (
+              <IncomeExpenseChart data={months} />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Needs expense access.
+              </p>
+            )}
           </CardContent>
         </Card>
-        <ApprovalsCard items={approvals().finance} />
+        <ApprovalsCard items={financeApprovals} />
       </div>
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <ListCard title="Overdue instalments" href="/admin/finance/dues">
           <ul className="grid gap-2">
-            {overdue.slice(0, 6).map((d) => (
+            {(money?.overdueList ?? []).map((d) => (
               <li
                 key={d.key}
                 className="flex items-center justify-between gap-2"
               >
                 <PersonCell
-                  name={studentById(d.studentId)!.name}
+                  name={d.student}
                   sub={`${d.label} · ${d.daysOverdue} days late`}
                   href={`/admin/finance/invoices/${d.invoiceId}`}
                 />
                 <span className="font-medium text-destructive tabular-nums">
-                  {formatMoney(toPkr(d.outstanding, d.currency))}
+                  {formatMoney(d.outstanding, d.currency)}
                 </span>
               </li>
             ))}
+            {!money?.overdueList.length && (
+              <li className="text-sm text-muted-foreground">
+                Nothing overdue.
+              </li>
+            )}
           </ul>
         </ListCard>
         <ListCard title="Latest payments" href="/admin/finance/payments">
           <PaymentsTable
-            data={paymentRows().slice(0, 5)}
+            data={money?.recentPayments ?? []}
             toolbar={false}
             pageSize={5}
           />
@@ -448,17 +522,18 @@ export function AccountsDashboard() {
   )
 }
 
-export function FrontDeskDashboard() {
-  const waiting = students.filter((s) => s.status === "Enrolled")
-  const pendingPayment = enrolments.filter(
-    (e) => e.status === "Pending payment",
-  )
-  const docs = students.filter(
-    (s) =>
-      s.documents.some((d) => d.status !== "Verified") &&
-      s.status !== "Withdrawn",
-  )
-  const open = tickets.filter((t) => t.status !== "Resolved")
+/** Front desk home. */
+export function FrontDeskDashboard({
+  numbers,
+  classes,
+  tickets: open,
+}: {
+  numbers: StudentNumbers
+  classes: SessionView[]
+  /** Open support tickets (not resolved). */
+  tickets: Ticket[]
+}) {
+  const docs = numbers.docsToCheck
   return (
     <>
       <div className="mb-4 flex flex-wrap gap-2">
@@ -486,13 +561,13 @@ export function FrontDeskDashboard() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Waiting to start"
-          value={String(waiting.length)}
+          value={String(numbers.waiting)}
           icon={Hourglass}
           tone="ocean"
         />
         <StatCard
           label="Enrolments awaiting payment"
-          value={String(pendingPayment.length)}
+          value={String(numbers.pendingPayment)}
           icon={CreditCard}
           tone="warning"
         />
@@ -510,8 +585,11 @@ export function FrontDeskDashboard() {
         />
       </div>
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <TodayClassesCard className="lg:col-span-2" />
+        <TodayClassesCard sessions={classes} className="lg:col-span-2" />
         <ListCard title="Open tickets" href="/admin/tickets">
+          {!open.length && (
+            <p className="text-sm text-muted-foreground">No open tickets.</p>
+          )}
           <ul className="grid gap-2">
             {open.slice(0, 5).map((t) => (
               <li key={t.id}>
@@ -537,22 +615,22 @@ export function FrontDeskDashboard() {
         description="Missing or not yet verified"
         href="/admin/students"
       >
+        {!docs.length && (
+          <p className="text-sm text-muted-foreground">Nothing to check.</p>
+        )}
         <ul className="grid gap-2 sm:grid-cols-2">
-          {docs.slice(0, 8).map((s) => (
+          {docs.map((s) => (
             <li
               key={s.id}
               className="flex items-center justify-between gap-2 rounded-lg border p-3"
             >
               <PersonCell
                 name={s.name}
-                sub={s.id}
+                sub={s.studentNo}
                 href={`/admin/students/${s.id}`}
               />
               <span className="text-right text-xs text-muted-foreground">
-                {s.documents
-                  .filter((d) => d.status !== "Verified")
-                  .map((d) => `${d.name} (${d.status.toLowerCase()})`)
-                  .join(", ")}
+                {s.docs}
               </span>
             </li>
           ))}
@@ -562,73 +640,86 @@ export function FrontDeskDashboard() {
   )
 }
 
-export function HrDashboard() {
-  const today = staffAttendance.filter((a) => a.date === TODAY)
-  const away = leaveRequests.filter(
-    (l) => l.status === "Approved" && l.from <= TODAY && l.to >= TODAY,
-  )
-  const ending = contracts.filter((c) => contractState(c) !== "Active")
+export function HrDashboard({
+  home,
+  desk,
+}: {
+  home: HrHome | null
+  desk: { label: string; count: number; href: string }[]
+}) {
+  if (!home)
+    return (
+      <p className="text-sm text-muted-foreground">
+        Needs access to Staff &amp; HR.
+      </p>
+    )
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="In today"
-          value={`${today.filter((a) => a.checkIn).length} / ${attendees.length}`}
+          value={`${home.presentToday} / ${home.headcount}`}
           icon={UserCheck}
           tone="success"
         />
         <StatCard
           label="On leave"
-          value={String(away.length)}
+          value={String(home.onLeaveToday)}
           icon={Plane}
           tone="ocean"
         />
         <StatCard
           label="Leave to decide"
-          value={String(
-            leaveRequests.filter((l) => l.status === "Pending").length,
-          )}
+          value={String(home.pendingLeave)}
           icon={ClipboardCheck}
           tone="warning"
         />
         <StatCard
           label="Contracts to renew"
-          value={String(ending.length)}
+          value={String(home.contractsEnding.length)}
           icon={Users}
           tone="danger"
         />
       </div>
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <ApprovalsCard items={approvals().hr} />
+        <ApprovalsCard items={desk} />
         <ListCard title="Away today" href="/admin/hr/leave">
           <ul className="grid gap-2">
-            {away.map((l) => (
-              <li key={l.id}>
+            {home.awayToday.map((l, i) => (
+              <li key={i}>
                 <PersonCell
-                  name={employeeById(l.employeeId)!.name}
-                  sub={`${l.type} until ${short(l.to)}${l.cover ? ` · cover ${l.cover}` : ""}`}
+                  name={l.name}
+                  sub={`${l.type} until ${short(l.to)}`}
                 />
               </li>
             ))}
+            {!home.awayToday.length && (
+              <li className="text-sm text-muted-foreground">Everyone is in.</li>
+            )}
           </ul>
         </ListCard>
         <ListCard title="Contracts to renew" href="/admin/hr/contracts">
           <ul className="grid gap-2">
-            {ending.map((c) => (
+            {home.contractsEnding.map((c) => (
               <li
-                key={c.employeeId}
+                key={c.userId}
                 className="flex items-center justify-between gap-2"
               >
                 <PersonCell
-                  name={employeeById(c.employeeId)!.name}
+                  name={c.name}
                   sub={`Ends ${c.end ? short(c.end) : "—"}`}
                 />
                 <StatusBadge
-                  status={contractState(c)}
-                  tone={contractState(c) === "Expired" ? "danger" : "warning"}
+                  status={c.state}
+                  tone={c.state === "Expired" ? "danger" : "warning"}
                 />
               </li>
             ))}
+            {!home.contractsEnding.length && (
+              <li className="text-sm text-muted-foreground">
+                Nothing to renew.
+              </li>
+            )}
           </ul>
         </ListCard>
       </div>

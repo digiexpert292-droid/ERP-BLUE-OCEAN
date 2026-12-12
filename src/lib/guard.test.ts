@@ -1,33 +1,33 @@
 import { describe, expect, it } from "vitest"
-import { guardRedirect } from "@/lib/guard"
+import { guardRedirect, portalAllows } from "@/lib/guard"
 import { isPlatformRole } from "@/lib/rbac"
+import { homeForRole } from "@/lib/session"
 
 describe("guardRedirect", () => {
   it("sends signed-out visitors to sign-in", () => {
-    expect(guardRedirect("admin", null)).toEqual({ redirect: "/login" })
+    expect(guardRedirect(false)).toEqual({ redirect: "/login" })
   })
 
+  it("lets visitors with a session through to the server check", () => {
+    expect(guardRedirect(true)).toBeNull()
+  })
+})
+
+describe("portalAllows", () => {
   it("keeps institute staff out of the platform console", () => {
-    expect(guardRedirect("platform", "super_admin")).toEqual({
-      redirect: "/forbidden",
-    })
+    expect(portalAllows("super_admin", "platform")).toBe(false)
   })
 
-  it("sends platform staff from an institute portal to the console", () => {
-    expect(guardRedirect("admin", "platform_owner")).toEqual({
-      redirect: "/platform",
-    })
-  })
-
-  it("lets platform staff into the console", () => {
-    expect(guardRedirect("platform", "platform_support")).toBeNull()
+  it("keeps platform staff in the console", () => {
+    expect(portalAllows("platform_owner", "admin")).toBe(false)
+    expect(portalAllows("platform_support", "platform")).toBe(true)
   })
 
   it("keeps each institute role in its own portal", () => {
-    expect(guardRedirect("trainer", "student")).toEqual({
-      redirect: "/forbidden",
-    })
-    expect(guardRedirect("admin", "super_admin")).toBeNull()
+    expect(portalAllows("student", "trainer")).toBe(false)
+    expect(portalAllows("super_admin", "admin")).toBe(true)
+    expect(portalAllows("parent", "parent")).toBe(true)
+    expect(portalAllows("parent", "student")).toBe(false)
   })
 })
 
@@ -35,5 +35,13 @@ describe("isPlatformRole", () => {
   it("recognises platform roles only", () => {
     expect(isPlatformRole("platform_billing")).toBe(true)
     expect(isPlatformRole("admin")).toBe(false)
+  })
+})
+
+describe("homeForRole", () => {
+  it("sends each person to their portal's home", () => {
+    expect(homeForRole("parent")).toBe("/parent")
+    expect(homeForRole("accounts")).toBe("/admin")
+    expect(homeForRole("platform_owner")).toBe("/platform")
   })
 })

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { verifyUrl } from "@/lib/exam-rules"
-import { tenantBySlug } from "@/lib/mock/tenants"
+import { tenantBySlug } from "@/lib/institutes"
 import {
+  rootHostFor,
   DEFAULT_TENANT,
   resolveTenantSlug,
   tenantRewrite,
@@ -66,17 +67,17 @@ describe("toClientTenant", () => {
     const t = toClientTenant(tenantBySlug("blue-ocean")!)
     expect(t.branding.wordmark).toBe("BLUE OCEAN")
     expect(t.terms.trainer).toBe("Trainer")
+    expect(t.aiCredits).toBe(50_000)
   })
 
   it("uses school words for a school", () => {
-    expect(toClientTenant(tenantBySlug("green-valley")!).terms.trainer).toBe(
-      "Teacher",
-    )
+    const school = { ...tenantBySlug("blue-ocean")!, type: "school" as const }
+    expect(toClientTenant(school).terms.trainer).toBe("Teacher")
   })
 
   it("never lists a module whose dependency is off", () => {
     const t = toClientTenant({
-      ...tenantBySlug("skillup")!,
+      ...tenantBySlug("blue-ocean")!,
       modules: ["core", "fee-challans"],
     })
     expect(t.modules).not.toContain("fee-challans")
@@ -104,5 +105,18 @@ describe("portalPath", () => {
 
   it("leaves non-portal paths alone", () => {
     expect(portalPath("/login")).toBe("/login")
+  })
+})
+
+describe("rootHostFor", () => {
+  it("drops the institute sub-domain and keeps the port", () => {
+    expect(rootHostFor("greenvalley.localhost:3000")).toBe("localhost:3000")
+    expect(rootHostFor("apex.campus.studyblueocean.com")).toBe(
+      "campus.studyblueocean.com",
+    )
+  })
+
+  it("leaves the root host alone", () => {
+    expect(rootHostFor("localhost:3000")).toBe("localhost:3000")
   })
 })

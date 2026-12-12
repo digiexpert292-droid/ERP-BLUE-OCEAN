@@ -7,22 +7,14 @@ import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { InfoList, SectionTitle } from "@/components/shared/info-list"
 import { BackButton } from "@/components/shared/profile-header"
 import { PrintButton } from "@/components/shared/print-button"
-import { CertificateView } from "@/components/exams/documents"
+import { CertificateView } from "@/components/exams/exam-ui"
 import { CertificateActions } from "@/components/certificates/register"
-import {
-  certificateByNumber,
-  certificates,
-  nextCertificateNumber,
-  templateById,
-  verifyUrl,
-} from "@/lib/mock/exams"
-import { studentById } from "@/lib/mock/people"
+import { verifyUrl } from "@/lib/exam-rules"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import { certificateDetail } from "@/server/modules/certificates/register"
 import { formatDate } from "@/lib/time"
 import { getTenant } from "@/lib/tenant-server"
-
-export function generateStaticParams() {
-  return certificates.map((c) => ({ id: c.number }))
-}
 
 export async function generateMetadata({
   params,
@@ -40,10 +32,13 @@ async function Content({
 }) {
   const { id } = await params
   const tenant = await getTenant(params)
-  const c = certificateByNumber(id)
+  const ctx = await getContext()
+  const [c, canEdit] = await Promise.all([
+    certificateDetail(ctx, decodeURIComponent(id)),
+    canDo(ctx, "certificates", "full"),
+  ])
   if (!c) notFound()
-  const t = templateById(c.templateId)!
-  const current = studentById(c.studentId)
+  const t = c.template
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -52,8 +47,8 @@ async function Content({
           <PrintButton targetId="certificate" label="Print" />
           <CertificateActions
             number={c.number}
-            initial={c.status}
-            nextNumber={nextCertificateNumber()}
+            status={c.status}
+            canEdit={canEdit}
           />
         </div>
       </div>
@@ -61,7 +56,7 @@ async function Content({
         <div id="certificate">
           <CertificateView
             template={t}
-            data={c}
+            data={c.data}
             cancelled={c.status !== "Valid"}
           />
         </div>
@@ -78,15 +73,13 @@ async function Content({
                 { label: "Template", value: t.name },
                 {
                   label: "Student",
-                  value: current ? (
+                  value: (
                     <Link
                       href={`/admin/students/${c.studentId}`}
                       className={link}
                     >
-                      {c.studentName} · {c.studentId}
+                      {c.studentName} · {c.studentNo}
                     </Link>
-                  ) : (
-                    `${c.studentName} · ${c.studentId} (alumni)`
                   ),
                 },
                 { label: "Course", value: c.course },

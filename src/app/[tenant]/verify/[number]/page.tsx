@@ -5,14 +5,11 @@ import { BadgeCheck, CircleAlert, CircleX } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { VerifyForm } from "@/components/certificates/verify-form"
-import { certificateByNumber, certificates } from "@/lib/mock/exams"
+import { getContext } from "@/server/context/context"
+import { verifyCertificate } from "@/server/modules/certificates/register"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
 import { TenantText } from "@/components/layout/tenant-provider"
-
-export function generateStaticParams() {
-  return certificates.map((c) => ({ number: c.number }))
-}
 
 export async function generateMetadata({
   params,
@@ -24,7 +21,7 @@ export async function generateMetadata({
 async function Result({ params }: { params: Promise<{ number: string }> }) {
   const { number } = await params
   const raw = decodeURIComponent(number)
-  const c = certificateByNumber(raw)
+  const c = await verifyCertificate(await getContext(), raw)
 
   if (!c) {
     return (
@@ -89,12 +86,12 @@ async function Result({ params }: { params: Promise<{ number: string }> }) {
               </span>,
             ],
             ["Awarded to", c.studentName],
-            ["Student ID", c.studentId],
+            ["Student ID", c.studentNo],
             ["Qualification", c.course],
             ...(c.award ? [["Overall grade", c.award]] : []),
             [
               "Issued on",
-              formatDate(c.issued, {
+              formatDate(c.issuedOn, {
                 day: "numeric",
                 month: "long",
                 year: "numeric",

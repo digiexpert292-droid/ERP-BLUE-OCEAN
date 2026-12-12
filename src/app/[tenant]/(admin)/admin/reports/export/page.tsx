@@ -1,76 +1,85 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { ExportBuilder } from "@/components/reports/export-builder"
-import { batchById, courseById, programmeOf } from "@/lib/mock/academics"
-import { certificates, overallAward } from "@/lib/mock/exams"
-import { expenses, feeSummaryFor, invoices, payments } from "@/lib/mock/finance"
-import { employeeById, payrollRuns } from "@/lib/mock/hr"
-import { studentById, students } from "@/lib/mock/people"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import { listExpenses } from "@/server/modules/accounting/expenses"
+import { certificateRegister } from "@/server/modules/certificates/register"
+import { transcriptRows } from "@/server/modules/exams/transcripts"
+import { payrollExport } from "@/server/modules/hr/payroll"
+import { canReadFees } from "@/server/modules/fees/access"
+import { listInvoices } from "@/server/modules/fees/invoices"
+import { listPayments } from "@/server/modules/fees/payments"
+import { listStudents } from "@/server/modules/students/students"
 
 export const metadata: Metadata = { title: "Custom export" }
 
-export default function ExportPage() {
-  const name = (id: string) => studentById(id)?.name ?? id
+async function Builder() {
+  // Every dataset reads the database, limited to what the viewer may see.
+  const ctx = await getContext()
+  const expenses = (await canDo(ctx, "expenses", "view"))
+    ? await listExpenses(ctx)
+    : []
+  const seesPayroll =
+    (await canDo(ctx, "staff", "view")) ||
+    (await canDo(ctx, "expenses", "view"))
+  const fees = await canReadFees(ctx)
+  const [students, invoices, payments, standing, register, payroll] =
+    await Promise.all([
+      (await canDo(ctx, "students", "view")) ? listStudents(ctx) : [],
+      fees ? listInvoices(ctx) : [],
+      fees ? listPayments(ctx) : [],
+      (await canDo(ctx, "exams", "full")) ? transcriptRows(ctx) : [],
+      (await canDo(ctx, "certificates", "full"))
+        ? certificateRegister(ctx).then((r) => r.rows)
+        : [],
+      seesPayroll ? payrollExport(ctx) : [],
+    ])
   const datasets = [
     {
       key: "students",
       label: "Students",
       description: "Profile, batch, attendance, fee position",
-      rows: students.map((s) => {
-        const b = batchById(s.batchId)
-        const fee = feeSummaryFor(s)
-        return {
-          "Student ID": s.id,
-          Name: s.name,
-          "Father's name": s.fatherName,
-          Phone: s.phone,
-          Email: s.email,
-          City: s.city,
-          Programme: programmeOf(b.courseId).short,
-          Course: courseById(b.courseId).name,
-          Batch: b.code,
-          Status: s.status,
-          "Attendance %": s.attendance,
-          "Fee status": fee.status,
-          Currency: fee.currency,
-          Balance: fee.balance,
-        }
-      }),
+      rows: students.map((s) => ({
+        "Student ID": s.studentNo,
+        Name: s.name,
+        Programme: s.programme,
+        Batch: s.batch,
+        Intake: s.intake,
+        Status: s.status,
+        "Attendance %": s.attendance,
+        "Fee status": s.feeStatus,
+        Balance: s.balance,
+      })),
     },
     {
       key: "results",
       label: "Results summary",
       description: "Units passed, credits and overall award",
-      rows: students
-        .filter((s) => s.status !== "Enrolled" && s.status !== "Withdrawn")
-        .map((s) => {
-          const a = overallAward(s)
-          return {
-            "Student ID": s.id,
-            Name: s.name,
-            Batch: batchById(s.batchId).code,
-            "Units passed": a.passedUnits,
-            "Units total": a.totalUnits,
-            "Credits earned": a.creditsEarned,
-            "Average %": a.average ?? "",
-            Award: a.award ?? "In progress",
-          }
-        }),
+      rows: standing.map((s) => ({
+        Name: s.name,
+        Batch: s.batch,
+        Programme: s.programme,
+        Units: s.units,
+        "Credits earned": s.credits,
+        "Average %": s.average ?? "",
+        Award: s.award,
+      })),
     },
     {
       key: "invoices",
       label: "Invoices",
       description: "Totals, paid and balance per invoice",
       rows: invoices.map((i) => ({
-        Invoice: i.id,
-        "Student ID": i.studentId,
-        Student: name(i.studentId),
-        Batch: batchById(i.batchId).code,
+        Invoice: i.number,
+        "Student ID": i.studentNo,
+        Student: i.student,
+        Course: i.course,
+        Batch: i.batch,
         Issued: i.issued,
-        Currency: i.currency,
         Total: i.total,
-        Discount: i.discount,
-        "Late fees": i.lateFees,
         Paid: i.paid,
         Balance: i.balance,
         Status: i.status,
@@ -83,13 +92,13 @@ export default function ExportPage() {
       rows: payments.map((p) => ({
         Receipt: p.receipt,
         Date: p.date,
-        Invoice: p.invoiceId,
-        Student: name(p.studentId),
-        Currency: p.currency,
+        Invoice: p.invoiceNumber,
+        Student: p.student,
         Amount: p.amount,
         Method: p.method,
         Reference: p.reference ?? "",
         "Recorded by": p.recordedBy,
+        Void: p.voided ? "Yes" : "No",
       })),
     },
     {
@@ -97,41 +106,30 @@ export default function ExportPage() {
       label: "Expenses",
       description: "Spending by category and vendor",
       rows: expenses.map((e) => ({
-        Number: e.id,
+        Number: e.number,
         Date: e.date,
         Category: e.category,
         Description: e.description,
         Vendor: e.vendor,
+        Currency: e.currency,
         Amount: e.amount,
         Method: e.method,
-        "Bill attached": e.hasReceipt ? "Yes" : "No",
+        Void: e.voided ? "Yes" : "No",
       })),
     },
     {
       key: "payroll",
       label: "Payroll",
       description: "Every payslip, all months",
-      rows: payrollRuns.flatMap((r) =>
-        r.payslips.map((p) => ({
-          Month: r.month,
-          Payslip: p.number,
-          Name: employeeById(p.employeeId)!.name,
-          Basis: p.payBasis,
-          Hours: p.hours ?? "",
-          Gross: p.gross,
-          Tax: p.tax,
-          Net: p.net,
-          Status: r.status,
-        })),
-      ),
+      rows: payroll,
     },
     {
       key: "certificates",
       label: "Certificates",
       description: "Register with status",
-      rows: certificates.map((c) => ({
+      rows: register.map((c) => ({
         Number: c.number,
-        "Student ID": c.studentId,
+        "Student ID": c.studentNo,
         Name: c.studentName,
         Course: c.course,
         Award: c.award ?? "",
@@ -140,13 +138,19 @@ export default function ExportPage() {
       })),
     },
   ]
+  return <ExportBuilder datasets={datasets} />
+}
+
+export default function ExportPage() {
   return (
     <>
       <PageHeader
         title="Custom export"
         description="Pick the data you need and download it as an Excel workbook or CSV. Report pages also have Excel and PDF buttons."
       />
-      <ExportBuilder datasets={datasets} />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Builder />
+      </Suspense>
     </>
   )
 }

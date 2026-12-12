@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import { CalendarCheck, Clock, Plane, UserX } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import {
@@ -9,42 +10,53 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { LeaveManager } from "@/components/hr/leave-manager"
-import {
-  leaveBalance,
-  leavePeople,
-  leavePolicy,
-  leaveRequests,
-  leaveRows,
-  trainersOnPayroll,
-} from "@/lib/mock/hr"
-import { holidays } from "@/lib/mock/calendar"
-import { TODAY, addDays } from "@/lib/time"
+import { leavePolicy } from "@/lib/hr-rules"
+import { addDays, campusToday } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import {
+  coverChoices,
+  leaveBalances,
+  leaveHolidays,
+  leaveRows,
+} from "@/server/modules/hr/leave"
+import { hrPeople, hrSelf } from "@/server/modules/hr/people"
 
 export const metadata: Metadata = { title: "Leave requests" }
 
-export default function LeavePage() {
-  const people = leavePeople()
-  const approved = leaveRequests.filter((l) => l.status === "Approved")
-  const away = approved.filter((l) => l.from <= TODAY && l.to >= TODAY)
-  const nextWeek = approved.filter(
-    (l) => l.from > TODAY && l.from <= addDays(TODAY, 14),
+async function Leave() {
+  const ctx = await getContext()
+  const today = campusToday()
+  const [rows, me, people, covers, holidays, canDecide] = await Promise.all([
+    leaveRows(ctx),
+    hrSelf(ctx),
+    hrPeople(ctx),
+    coverChoices(ctx),
+    leaveHolidays(ctx),
+    canDo(ctx, "staff", "full"),
+  ])
+  const monthly = people.filter((p) => p.payBasis === "Monthly")
+  const [mine, ...balances] = await Promise.all([
+    me ? leaveBalances(ctx) : null,
+    ...monthly.map((p) => leaveBalances(ctx, p.id)),
+  ])
+  const year = today.slice(0, 4)
+  const approved = rows.filter((l) => l.status === "Approved")
+  const away = approved.filter((l) => l.from <= today && l.to >= today)
+  const soon = approved.filter(
+    (l) => l.from > today && l.from <= addDays(today, 14),
   )
   return (
     <>
-      <PageHeader
-        title="Leave requests"
-        description={`Yearly entitlement: ${leavePolicy.Annual} annual, ${leavePolicy.Casual} casual, ${leavePolicy.Sick} sick days. Unpaid leave is deducted in payroll.`}
-      />
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Waiting for a decision"
-          value={String(
-            leaveRequests.filter((l) => l.status === "Pending").length,
-          )}
+          value={String(rows.filter((l) => l.status === "Pending").length)}
           icon={Clock}
           tone="warning"
         />
@@ -56,26 +68,33 @@ export default function LeavePage() {
         />
         <StatCard
           label="Starting in 14 days"
-          value={String(nextWeek.length)}
+          value={String(soon.length)}
           icon={CalendarCheck}
         />
         <StatCard
           label="Days taken this year"
-          value={String(approved.reduce((n, l) => n + l.days, 0))}
+          value={String(
+            approved
+              .filter((l) => l.from.startsWith(year))
+              .reduce((n, l) => n + l.days, 0),
+          )}
           icon={UserX}
         />
       </div>
       <div className="grid gap-6 xl:grid-cols-[1fr_380px]">
         <LeaveManager
-          initial={leaveRows()}
-          people={people}
-          trainers={trainersOnPayroll.map((t) => t.name)}
-          holidays={holidays.map((h) => h.date)}
+          rows={rows}
+          balances={mine}
+          covers={covers}
+          holidays={holidays}
+          today={today}
+          isTrainer={me?.kind === "Trainer"}
+          canDecide={canDecide}
         />
         <Card className="h-fit gap-0 py-0">
           <div className="border-b p-4">
             <h2 className="font-semibold">Balances</h2>
-            <p className="text-sm text-muted-foreground">Days left this year</p>
+            <p className="text-sm text-muted-foreground">Days left in {year}</p>
           </div>
           <Table>
             <TableHeader className="bg-muted/50">
@@ -87,10 +106,10 @@ export default function LeavePage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {people.map((p) => (
+              {monthly.map((p, i) => (
                 <TableRow key={p.id}>
                   <TableCell className="font-medium">{p.name}</TableCell>
-                  {leaveBalance(p.id).map((b) => (
+                  {balances[i]!.map((b) => (
                     <TableCell
                       key={b.type}
                       className={cn(
@@ -103,10 +122,34 @@ export default function LeavePage() {
                   ))}
                 </TableRow>
               ))}
+              {!monthly.length && (
+                <TableRow>
+                  <TableCell
+                    colSpan={4}
+                    className="text-center text-muted-foreground"
+                  >
+                    No one on HR yet.
+                  </TableCell>
+                </TableRow>
+              )}
             </TableBody>
           </Table>
         </Card>
       </div>
+    </>
+  )
+}
+
+export default function LeavePage() {
+  return (
+    <>
+      <PageHeader
+        title="Leave requests"
+        description={`Default yearly entitlement: ${leavePolicy.Annual} annual, ${leavePolicy.Casual} casual, ${leavePolicy.Sick} sick days (a contract can set its own). Unpaid leave is deducted in payroll.`}
+      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Leave />
+      </Suspense>
     </>
   )
 }

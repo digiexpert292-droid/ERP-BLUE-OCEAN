@@ -3,38 +3,27 @@ import { Suspense } from "react"
 import { notFound } from "next/navigation"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { SessionDetail } from "@/components/schedule/session-detail"
-import { batchById } from "@/lib/mock/academics"
-import { CURRENT_TRAINER_ID } from "@/lib/mock/people"
-import { sessionById, sessionsForTrainer } from "@/lib/mock/sessions"
-import { users } from "@/lib/mock/users"
+import { getContext } from "@/server/context/context"
+import { getSession } from "@/server/modules/schedule/sessions"
+import { getOwnTrainer } from "@/server/modules/trainers/trainers"
 
-export function generateStaticParams() {
-  return sessionsForTrainer(CURRENT_TRAINER_ID).map((s) => ({ id: s.id }))
-}
-
-export async function generateMetadata({
-  params,
-}: PageProps<"/[tenant]/trainer/classes/[id]">): Promise<Metadata> {
-  const { id } = await params
-  const s = sessionById(id)
-  return { title: s ? `${batchById(s.batchId).code} · ${s.date}` : "Class" }
-}
+export const metadata: Metadata = { title: "Class" }
 
 async function ClassContent({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const session = sessionById(id)
-  // Trainers only reach classes of their own batches.
-  if (
-    !session ||
-    !batchById(session.batchId).trainerIds.includes(CURRENT_TRAINER_ID)
-  )
-    notFound()
-  const switches = users.find((u) => u.id === "U-007")?.switches ?? {}
+  const ctx = await getContext()
+  // getSession returns null for a class outside the trainer's own batches.
+  const [session, me] = await Promise.all([
+    getSession(ctx, id),
+    getOwnTrainer(ctx),
+  ])
+  if (!session || !me) notFound()
   return (
     <SessionDetail
       session={session}
       portal="trainer"
-      canEditLate={switches["attendance.edit_late"] ?? false}
+      canEditLate={me.switches["attendance.edit_late"]}
+      canSchedule={me.switches["classes.schedule"]}
     />
   )
 }

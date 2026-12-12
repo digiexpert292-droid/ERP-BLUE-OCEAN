@@ -1,12 +1,11 @@
 import type { StatusTone } from "@/components/shared/status-badge"
 import { certificateValues, fillTemplate } from "@/lib/exam-rules"
 import type {
-  Certificate,
   CertificateTemplate,
   ExamStatus,
   ExternalStatus,
   ResultStatus,
-} from "@/lib/mock/exams"
+} from "@/lib/exam-rules"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
 import { TenantLogo, TenantText } from "@/components/layout/tenant-provider"
@@ -63,19 +62,19 @@ const accentStyles = {
   },
 } as const
 
-export type CertificateData = Pick<
-  Certificate,
-  | "number"
-  | "studentName"
-  | "studentId"
-  | "fatherName"
-  | "course"
-  | "programme"
-  | "award"
-  | "credits"
-  | "batch"
-  | "issued"
->
+/** What a certificate prints (a snapshot taken when it is issued). */
+export type CertificateData = {
+  number: string
+  studentName: string
+  studentId: string
+  fatherName?: string
+  course: string
+  programme: string
+  award?: string
+  credits?: number
+  batch: string
+  issued: string
+}
 
 /** Landscape certificate; the same layout is used in the designer preview. */
 export function CertificateView({

@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import { Copy, Plus, Save, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -15,9 +16,11 @@ import {
   CertificateView,
   type CertificateData,
 } from "@/components/exams/exam-ui"
-import type { CertificateTemplate, TemplateAccent } from "@/lib/mock/exams"
+import type { CertificateTemplate, TemplateAccent } from "@/lib/exam-rules"
 import { templateVariables } from "@/lib/exam-rules"
 import { cn } from "@/lib/utils"
+import { EmptyState } from "@/components/shared/empty-state"
+import { saveTemplate } from "@/server/modules/certificates/actions"
 
 const accents: { id: TemplateAccent; label: string; swatch: string }[] = [
   { id: "navy", label: "Navy", swatch: "bg-navy-800" },
@@ -31,30 +34,87 @@ const rules = [
   { key: "needFees", label: "Fees fully paid" },
 ] as const
 
+const NEW = "new"
+
+const blankTemplate: CertificateTemplate = {
+  id: NEW,
+  name: "New template",
+  heading: "Certificate of Completion",
+  body: "This is to certify that {{student_name}} has completed {{course}}.",
+  accent: "navy",
+  signatories: [{ name: "Principal", role: "Principal" }],
+  showQr: true,
+  needResults: true,
+  needAttendance: true,
+  needFees: true,
+  active: false,
+}
+
 export function TemplateDesigner({
   initial,
   sample,
+  canEdit,
 }: {
   initial: CertificateTemplate[]
   sample: CertificateData
+  canEdit: boolean
 }) {
+  const router = useRouter()
+  const [pending, start] = useTransition()
   const [templates, setTemplates] = useState(initial)
-  const [id, setId] = useState(initial[0]!.id)
-  const t = templates.find((x) => x.id === id)!
+  const [id, setId] = useState(initial[0]?.id ?? "")
+  const t = templates.find((x) => x.id === id)
+
+  function addBlank(from?: CertificateTemplate) {
+    const copy = from
+      ? { ...from, id: NEW, name: `${from.name} (copy)`, active: false }
+      : blankTemplate
+    setTemplates((list) => [...list.filter((x) => x.id !== NEW), copy])
+    setId(NEW)
+  }
+
+  if (!t)
+    return (
+      <EmptyState
+        title="No certificate templates yet"
+        description="Create a template to design the wording, colours and signatures."
+        action={
+          canEdit ? (
+            <Button onClick={() => addBlank()}>
+              <Plus /> New template
+            </Button>
+          ) : undefined
+        }
+      />
+    )
+
+  function save() {
+    if (!t) return
+    start(async () => {
+      const r = await saveTemplate({
+        ...t,
+        id: t.id === NEW ? undefined : t.id,
+      })
+      if (!r.ok) return void toast.error(r.error)
+      toast.success(`${t.name} saved`, {
+        description: "New certificates use it; issued ones keep their wording.",
+      })
+      if (r.data.created) {
+        setTemplates((list) =>
+          list.map((x) => (x.id === NEW ? { ...x, id: r.data.id } : x)),
+        )
+        setId(r.data.id)
+      }
+      router.refresh()
+    })
+  }
 
   function patch(p: Partial<CertificateTemplate>) {
     setTemplates((list) => list.map((x) => (x.id === id ? { ...x, ...p } : x)))
   }
 
   function duplicate() {
-    const copy = {
-      ...t,
-      id: `tpl-${Date.now()}`,
-      name: `${t.name} (copy)`,
-      active: false,
-    }
-    setTemplates((list) => [...list, copy])
-    setId(copy.id)
+    addBlank(t)
   }
 
   return (
@@ -86,29 +146,16 @@ export function TemplateDesigner({
               </li>
             ))}
           </ul>
-          <div className="flex gap-2 border-t p-3">
-            <Button variant="outline" size="sm" onClick={duplicate}>
-              <Copy /> Duplicate
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                const blank: CertificateTemplate = {
-                  ...t,
-                  id: `tpl-${Date.now()}`,
-                  name: "New template",
-                  heading: "Certificate",
-                  body: "Awarded to {{student_name}} for {{course}}.",
-                  active: false,
-                }
-                setTemplates((list) => [...list, blank])
-                setId(blank.id)
-              }}
-            >
-              <Plus /> New
-            </Button>
-          </div>
+          {canEdit && (
+            <div className="flex gap-2 border-t p-3">
+              <Button variant="outline" size="sm" onClick={duplicate}>
+                <Copy /> Duplicate
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => addBlank()}>
+                <Plus /> New
+              </Button>
+            </div>
+          )}
         </Card>
 
         <Card>
@@ -283,17 +330,14 @@ export function TemplateDesigner({
           <p className="text-sm text-muted-foreground">
             Live preview with sample data · A4 landscape
           </p>
-          <Button
-            disabled={!t.name.trim() || !t.heading.trim()}
-            onClick={() =>
-              toast.success(`${t.name} saved`, {
-                description:
-                  "New certificates use it; issued ones keep their wording. (Demo)",
-              })
-            }
-          >
-            <Save /> Save template
-          </Button>
+          {canEdit && (
+            <Button
+              disabled={pending || !t.name.trim() || !t.heading.trim()}
+              onClick={save}
+            >
+              <Save /> Save template
+            </Button>
+          )}
         </div>
         <CertificateView template={t} data={sample} />
       </div>

@@ -1,0 +1,31 @@
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
+import type { Metadata } from "next"
+import { PageHeader } from "@/components/shared/page-header"
+import { LiveClassesBoard } from "@/components/lms/live-classes-board"
+import { getContext } from "@/server/context/context"
+import { upcomingOnline } from "@/server/modules/schedule/sessions"
+
+export const metadata: Metadata = { title: "Live classes" }
+
+async function TrainerLiveClassesPageContent() {
+  // Only the viewer's own batches for a trainer (server scope).
+  const sessions = await upcomingOnline(await getContext())
+  return (
+    <>
+      <PageHeader
+        title="Live classes"
+        description="Start your online classes."
+      />
+      <LiveClassesBoard sessions={sessions} />
+    </>
+  )
+}
+
+export default function TrainerLiveClassesPage() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <TrainerLiveClassesPageContent />
+    </Suspense>
+  )
+}

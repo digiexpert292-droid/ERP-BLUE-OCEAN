@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/table"
 import { SectionTitle } from "@/components/shared/info-list"
 import { downloadCsvRows, downloadExcel, type SheetRow } from "@/lib/excel"
-import { TODAY } from "@/lib/time"
+import { campusToday } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 export type Dataset = {
@@ -82,7 +82,7 @@ export function ExportBuilder({ datasets }: { datasets: Dataset[] }) {
               disabled={!chosen.length}
               onClick={() => {
                 downloadExcel(
-                  `blue-ocean-export-${TODAY}`,
+                  `blue-ocean-export-${campusToday()}`,
                   chosen.map((d) => ({ name: d.label, rows: d.rows })),
                 )
                 toast.success(
@@ -96,7 +96,7 @@ export function ExportBuilder({ datasets }: { datasets: Dataset[] }) {
               variant="outline"
               disabled={chosen.length !== 1}
               onClick={() =>
-                downloadCsvRows(`${chosen[0]!.key}-${TODAY}`, chosen[0]!.rows)
+                downloadCsvRows(`${chosen[0]!.key}-${campusToday()}`, chosen[0]!.rows)
               }
             >
               <Download /> Download CSV

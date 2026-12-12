@@ -1,3 +1,5 @@
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import type { Metadata } from "next"
 import { CalendarCheck, Clock, UserCheck, UserX } from "lucide-react"
 import {
@@ -19,32 +21,55 @@ import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { AttendanceByProgrammeChart } from "@/components/dashboard/admin-charts"
 import { ReportExport } from "@/components/reports/report-export"
-import { courseById, programmeOf } from "@/lib/mock/academics"
-import { attendanceSummary, attendees } from "@/lib/mock/hr"
-import { LOW_ATTENDANCE, attendanceByProgramme } from "@/lib/mock/insights"
-import { studentsInBatch } from "@/lib/mock/people"
-import { batchAttendance, runningBatches } from "@/lib/mock/sessions"
+import { campusToday } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import { attendanceMonth } from "@/server/modules/hr/attendance"
+import {
+  LOW_ATTENDANCE_LIMIT as LOW_ATTENDANCE,
+  attendanceOverview,
+  lowAttendance,
+} from "@/server/modules/schedule/attendance-stats"
 import { cn } from "@/lib/utils"
 
 export const metadata: Metadata = { title: "Attendance report" }
 
-export default function AttendanceReportPage() {
-  const batches = runningBatches.map((b) => {
-    const roster = studentsInBatch(b.id).filter(
-      (s) => s.status !== "Withdrawn" && s.attendance > 0,
-    )
-    return {
-      batch: b,
-      ...batchAttendance(b.id),
-      students: roster.length,
-      low: roster.filter((s) => s.attendance < LOW_ATTENDANCE).length,
-    }
-  })
-  const marked = batches.filter((b) => b.sessions > 0)
-  const overall = marked.length
-    ? Math.round(marked.reduce((n, b) => n + b.rate, 0) / marked.length)
-    : 0
-  const staff = attendees.map((e) => ({ e, ...attendanceSummary(e.id) }))
+async function AttendanceReportPageContent() {
+  // Staff rows show only to people who may see HR ("staff" view).
+  const ctx = await getContext()
+  const month = campusToday().slice(0, 7)
+  const [overview, low, seesStaff] = await Promise.all([
+    attendanceOverview(ctx),
+    lowAttendance(ctx),
+    canDo(ctx, "staff", "view"),
+  ])
+  const lowByBatch = new Map<string, number>()
+  for (const r of low)
+    lowByBatch.set(r.batch, (lowByBatch.get(r.batch) ?? 0) + 1)
+  const batches = overview.batches.map((b) => ({
+    ...b,
+    low: lowByBatch.get(b.code) ?? 0,
+  }))
+  const overall = overview.overall ?? 0
+  // Programme average weighs each marked batch equally.
+  const byProgramme = [...new Set(batches.map((b) => b.programme))]
+    .map((programme) => {
+      const rates = batches
+        .filter((b) => b.programme === programme && b.rate !== null)
+        .map((b) => b.rate!)
+      return {
+        programme,
+        attendance: rates.length
+          ? Math.round(rates.reduce((n, r) => n + r, 0) / rates.length)
+          : 0,
+      }
+    })
+    .filter((p) => p.attendance > 0)
+  const staff = seesStaff
+    ? (await attendanceMonth(ctx, month)).filter(
+        (s) => s.payBasis === "Monthly",
+      )
+    : []
   const staffDays = staff.reduce((n, s) => n + s.present + s.late, 0)
   const staffPossible = staff.reduce(
     (n, s) => n + s.present + s.late + s.absent,
@@ -64,10 +89,10 @@ export default function AttendanceReportPage() {
               {
                 name: "Batches",
                 rows: batches.map((b) => ({
-                  Batch: b.batch.code,
-                  Programme: programmeOf(b.batch.courseId).short,
+                  Batch: b.code,
+                  Programme: b.programme,
                   Sessions: b.sessions,
-                  "Attendance %": b.rate,
+                  "Attendance %": b.rate ?? "",
                   Students: b.students,
                   [`Below ${LOW_ATTENDANCE}%`]: b.low,
                 })),
@@ -75,12 +100,12 @@ export default function AttendanceReportPage() {
               {
                 name: "Staff",
                 rows: staff.map((s) => ({
-                  Name: s.e.name,
+                  Name: s.name,
                   Present: s.present,
                   Late: s.late,
                   Absent: s.absent,
-                  "On leave": s.leave,
-                  Hours: s.hours,
+                  "On leave": s.onLeave,
+                  Hours: s.hoursWorked,
                 })),
               },
             ]}
@@ -91,13 +116,13 @@ export default function AttendanceReportPage() {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
             label="Student attendance"
-            value={`${overall}%`}
+            value={overview.overall === null ? "—" : `${overall}%`}
             icon={CalendarCheck}
             tone="success"
           />
           <StatCard
             label={`Below ${LOW_ATTENDANCE}%`}
-            value={String(batches.reduce((n, b) => n + b.low, 0))}
+            value={String(low.length)}
             icon={UserX}
             tone="danger"
             hint="students"
@@ -125,7 +150,7 @@ export default function AttendanceReportPage() {
               <CardDescription>Average of student attendance</CardDescription>
             </CardHeader>
             <CardContent>
-              <AttendanceByProgrammeChart data={attendanceByProgramme()} />
+              <AttendanceByProgrammeChart data={byProgramme} />
             </CardContent>
           </Card>
           <Card className="gap-0 py-0 lg:col-span-2">
@@ -145,11 +170,11 @@ export default function AttendanceReportPage() {
               </TableHeader>
               <TableBody>
                 {batches.map((b) => (
-                  <TableRow key={b.batch.id}>
+                  <TableRow key={b.id}>
                     <TableCell>
-                      <p className="font-medium">{b.batch.code}</p>
+                      <p className="font-medium">{b.code}</p>
                       <p className="max-w-64 truncate text-xs text-muted-foreground">
-                        {courseById(b.batch.courseId).name}
+                        {b.course}
                       </p>
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
@@ -158,12 +183,12 @@ export default function AttendanceReportPage() {
                     <TableCell
                       className={cn(
                         "text-right font-medium tabular-nums",
-                        b.sessions &&
+                        b.rate !== null &&
                           b.rate < LOW_ATTENDANCE &&
                           "text-destructive",
                       )}
                     >
-                      {b.sessions ? `${b.rate}%` : "—"}
+                      {b.rate !== null ? `${b.rate}%` : "—"}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {b.low} / {b.students}
@@ -191,9 +216,19 @@ export default function AttendanceReportPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
+              {!staff.length && (
+                <TableRow>
+                  <TableCell
+                    colSpan={6}
+                    className="text-center text-muted-foreground"
+                  >
+                    No staff check-ins this month.
+                  </TableCell>
+                </TableRow>
+              )}
               {staff.map((s) => (
-                <TableRow key={s.e.id}>
-                  <TableCell className="font-medium">{s.e.name}</TableCell>
+                <TableRow key={s.userId}>
+                  <TableCell className="font-medium">{s.name}</TableCell>
                   <TableCell className="text-right tabular-nums">
                     {s.present}
                   </TableCell>
@@ -209,10 +244,10 @@ export default function AttendanceReportPage() {
                     {s.absent}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
-                    {s.leave}
+                    {s.onLeave}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
-                    {s.hours} h
+                    {s.hoursWorked} h
                   </TableCell>
                 </TableRow>
               ))}
@@ -221,5 +256,13 @@ export default function AttendanceReportPage() {
         </Card>
       </div>
     </>
+  )
+}
+
+export default function AttendanceReportPage() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <AttendanceReportPageContent />
+    </Suspense>
   )
 }

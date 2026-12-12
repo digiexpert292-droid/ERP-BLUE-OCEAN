@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { ChevronRight } from "lucide-react"
@@ -46,7 +47,7 @@ export function AppSidebar({ portal }: { portal: Portal }) {
   // The platform console has no institute: it shows its whole menu.
   const tenant = useOptionalTenant()
   const groups = tenant
-    ? filterNav(navigation[portal], new Set(tenant.modules))
+    ? filterNav(navigation[portal], new Set(tenant.modules), tenant.type)
     : navigation[portal]
   const meta = portalMeta[portal]
   // The mobile drawer stays open after navigation unless closed explicitly.
@@ -129,6 +130,14 @@ function CollapsibleNavItem({
 }) {
   const { state, isMobile, setOpen, setOpenMobile } = useSidebar()
   const childActive = item.items!.some((c) => c.href === activeHref)
+  // Opens by itself when one of its pages becomes active; the person can
+  // still open or close it by hand.
+  const [open, setGroupOpen] = useState(childActive)
+  const [wasActive, setWasActive] = useState(childActive)
+  if (childActive !== wasActive) {
+    setWasActive(childActive)
+    if (childActive) setGroupOpen(true)
+  }
 
   // In icon-only mode the sub-menu is hidden, so a click opens the sidebar instead.
   if (state === "collapsed" && !isMobile) {
@@ -148,7 +157,8 @@ function CollapsibleNavItem({
 
   return (
     <Collapsible
-      defaultOpen={childActive}
+      open={open}
+      onOpenChange={setGroupOpen}
       className="group/collapsible"
       render={<SidebarMenuItem />}
     >
@@ -162,7 +172,7 @@ function CollapsibleNavItem({
       >
         <item.icon />
         <span>{item.title}</span>
-        <ChevronRight className="ml-auto transition-transform duration-200 group-data-[open]/collapsible:rotate-90" />
+        <ChevronRight className="ms-auto transition-transform duration-200 group-data-[open]/collapsible:rotate-90 rtl:rotate-180 rtl:group-data-[open]/collapsible:rotate-90" />
       </CollapsibleTrigger>
       <CollapsibleContent>
         <SidebarMenuSub>

@@ -1,10 +1,12 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import type { ColumnDef } from "@tanstack/react-table"
 import {
   KeyRound,
   Mail,
+  Send,
   ShieldCheck,
   SlidersHorizontal,
   UserCheck,
@@ -38,45 +40,45 @@ import {
   AccessLevelSelect,
   TrainerSwitchList,
 } from "@/components/access/access-level"
+import { InviteLinkDialog } from "@/components/access/invite-link-dialog"
 import { initials } from "@/lib/format"
-import { users as initialUsers, type MockUser } from "@/lib/mock/users"
 import {
   defaultMatrix,
-  defaultTrainerSwitches,
   modules,
   roles,
   type AccessLevel,
   type ModuleKey,
   type RoleKey,
-  type TrainerPermissionKey,
 } from "@/lib/rbac"
+import { saveMemberAccess, sendInvite } from "@/server/modules/access/actions"
+import type { InviteSent } from "@/server/modules/access/invites"
+import type { MemberRow } from "@/server/modules/access/members"
 
 const roleLabel = (key: RoleKey) => roles.find((r) => r.key === key)!.label
 const matrix = defaultMatrix()
-const switchDefaults = defaultTrainerSwitches()
 
-type Row = MockUser & { roleLabel: string; overrideCount: number }
+type Row = MemberRow
 
-export function UserAccessManager() {
-  const [people, setPeople] = useState(initialUsers)
+export function UserAccessManager({ members }: { members: MemberRow[] }) {
+  const people = members
   // The id stays set while the sheet animates closed, so its content does not vanish.
   const [editingId, setEditingId] = useState<string | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
   const editing = people.find((u) => u.id === editingId) ?? null
+  const [invite, setInvite] = useState<InviteSent | null>(null)
+  const [inviting, startInviting] = useTransition()
 
-  const rows: Row[] = useMemo(
-    () =>
-      people.map((u) => ({
-        ...u,
-        roleLabel: roleLabel(u.role),
-        overrideCount:
-          Object.keys(u.overrides ?? {}).length +
-          Object.entries(u.switches ?? {}).filter(
-            ([k, v]) => switchDefaults[k as TrainerPermissionKey] !== v,
-          ).length,
-      })),
-    [people],
-  )
+  const invitePerson = (userId: string) =>
+    startInviting(async () => {
+      const result = await sendInvite({ userId })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      setInvite(result.data)
+    })
+
+  const rows: Row[] = people
 
   const columns: ColumnDef<Row>[] = useMemo(
     () => [
@@ -148,21 +150,40 @@ export function UserAccessManager() {
         id: "actions",
         header: "",
         cell: ({ row }) => (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={row.original.role === "super_admin"}
-            onClick={() => {
-              setEditingId(row.original.id)
-              setSheetOpen(true)
-            }}
-          >
-            <SlidersHorizontal /> Manage
-          </Button>
+          <div className="flex justify-end gap-2">
+            {row.original.status === "Invited" && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={inviting}
+                onClick={() => invitePerson(row.original.id)}
+              >
+                <Send /> Send invite
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!row.original.editable}
+              title={
+                row.original.editable
+                  ? undefined
+                  : row.original.role === "super_admin"
+                    ? "The super admin's access can't be changed here"
+                    : "You can't change your own access"
+              }
+              onClick={() => {
+                setEditingId(row.original.id)
+                setSheetOpen(true)
+              }}
+            >
+              <SlidersHorizontal /> Manage
+            </Button>
+          </div>
         ),
       },
     ],
-    [],
+    [inviting],
   )
 
   const staff = people.filter(
@@ -222,6 +243,8 @@ export function UserAccessManager() {
         </CardContent>
       </Card>
 
+      <InviteLinkDialog invite={invite} onClose={() => setInvite(null)} />
+
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent className="w-full gap-0 sm:max-w-xl">
           {editing && (
@@ -229,16 +252,7 @@ export function UserAccessManager() {
               key={editing.id}
               user={editing}
               onCancel={() => setSheetOpen(false)}
-              onSave={(updated) => {
-                setPeople((list) =>
-                  list.map((u) => (u.id === updated.id ? updated : u)),
-                )
-                setSheetOpen(false)
-                toast.success(`Access updated for ${updated.name}`, {
-                  description:
-                    "Saved to the audit log. (Demo — not stored yet.)",
-                })
-              }}
+              onSaved={() => setSheetOpen(false)}
             />
           )}
         </SheetContent>
@@ -249,18 +263,39 @@ export function UserAccessManager() {
 
 function AccessEditor({
   user,
-  onSave,
+  onSaved,
   onCancel,
 }: {
-  user: MockUser
-  onSave: (u: MockUser) => void
+  user: MemberRow
+  onSaved: () => void
   onCancel: () => void
 }) {
-  const [draft, setDraft] = useState<MockUser>(user)
-  const switches = { ...switchDefaults, ...draft.switches }
+  const router = useRouter()
+  const [draft, setDraft] = useState<MemberRow>(user)
+  const [saving, startSaving] = useTransition()
+  const switches = draft.switches
+  const roleFixed = user.linkedTo === "trainer" || user.linkedTo === "parent"
   const roleItems = roles
     .filter((r) => r.key !== "super_admin")
     .map((r) => ({ value: r.key, label: r.label }))
+
+  const save = () =>
+    startSaving(async () => {
+      const result = await saveMemberAccess({
+        userId: draft.id,
+        role: draft.role,
+        active: draft.status !== "Deactivated",
+        overrides: draft.overrides,
+        switches: draft.switches,
+      })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(`Access updated for ${draft.name}`)
+      onSaved()
+      router.refresh()
+    })
 
   function setOverride(module: ModuleKey, value: AccessLevel | "default") {
     setDraft((d) => {
@@ -276,7 +311,8 @@ function AccessEditor({
       <SheetHeader className="border-b">
         <SheetTitle>{user.name}</SheetTitle>
         <SheetDescription>
-          {user.email} · {user.phone}
+          {user.email}
+          {user.phone && ` · ${user.phone}`}
         </SheetDescription>
       </SheetHeader>
 
@@ -288,12 +324,15 @@ function AccessEditor({
               <div>
                 <p className="text-sm font-medium">Role</p>
                 <p className="text-xs text-muted-foreground">
-                  Sets the default permissions.
+                  {roleFixed
+                    ? `This login belongs to a ${user.linkedTo}; its role stays.`
+                    : "Sets the default permissions."}
                 </p>
               </div>
               <Select
                 value={draft.role}
                 items={roleItems}
+                disabled={roleFixed}
                 onValueChange={(v) =>
                   v &&
                   setDraft((d) => ({ ...d, role: v as RoleKey, overrides: {} }))
@@ -327,13 +366,18 @@ function AccessEditor({
                 }))
               }
             />
-            <ToggleRow
-              id="2fa"
-              label="Require two-step sign-in"
-              hint="Recommended for all staff."
-              checked={draft.twoFactor}
-              onChange={(on) => setDraft((d) => ({ ...d, twoFactor: on }))}
-            />
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium">Two-step sign-in</p>
+                <p className="text-xs text-muted-foreground">
+                  Each person turns it on from their own profile.
+                </p>
+              </div>
+              <StatusBadge
+                status={draft.twoFactor ? "On" : "Off"}
+                tone={draft.twoFactor ? "success" : "neutral"}
+              />
+            </div>
           </div>
         </section>
 
@@ -343,7 +387,7 @@ function AccessEditor({
               <h3 className="text-sm font-semibold">Trainer permissions</h3>
               <p className="text-xs text-muted-foreground">
                 Applies only to:{" "}
-                {draft.batches?.join(", ") || "no batches assigned yet"}
+                {draft.batches.join(", ") || "no batches assigned yet"}
               </p>
             </div>
             <TrainerSwitchList
@@ -388,7 +432,9 @@ function AccessEditor({
         <Button variant="outline" onClick={onCancel}>
           Cancel
         </Button>
-        <Button onClick={() => onSave(draft)}>Save access</Button>
+        <Button onClick={save} disabled={saving}>
+          {saving ? "Saving…" : "Save access"}
+        </Button>
       </SheetFooter>
     </>
   )

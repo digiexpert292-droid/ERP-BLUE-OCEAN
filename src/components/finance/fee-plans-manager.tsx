@@ -1,8 +1,9 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import Link from "next/link"
-import { Pencil, Plus } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { Pencil, Plus, Wallet } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -32,24 +33,24 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { StatusBadge } from "@/components/shared/status-badge"
-import type { FeePlan } from "@/lib/mock/finance"
+import { EmptyState } from "@/components/shared/empty-state"
 import {
   buildInstalments,
+  type FeePlan,
   paymentSchedules,
   planTotal,
   scheduleById,
 } from "@/lib/finance-rules"
 import { formatMoney, type Currency } from "@/lib/format"
-import { TODAY, formatDate } from "@/lib/time"
+import { formatDate } from "@/lib/time"
 import { useTenant } from "@/components/layout/tenant-provider"
+import type { FeePlanView, PlanCourse } from "@/server/modules/fees/plans"
+import { createFeePlan, updateFeePlan } from "@/server/modules/fees/actions"
 
-const currencies: Currency[] = ["PKR", "SAR", "EUR"]
-const ALL = "All currencies"
+/** A plan being added or edited; `invoices` > 0 locks its amounts. */
+type Draft = FeePlan & { invoices: number }
 
-type CourseRef = { id: string; code: string; name: string }
-
-const blank = (courseId: string, currency: Currency): FeePlan => ({
+const blank = (courseId: string, currency: Currency): Draft => ({
   id: "",
   courseId,
   name: "",
@@ -61,21 +62,27 @@ const blank = (courseId: string, currency: Currency): FeePlan => ({
   lateFee: 2000,
   graceDays: 7,
   active: true,
+  invoices: 0,
 })
 
 export function FeePlansManager({
-  initial,
+  plans,
   courses,
+  canEdit,
+  today,
 }: {
-  initial: FeePlan[]
-  courses: CourseRef[]
+  plans: FeePlanView[]
+  courses: PlanCourse[]
+  canEdit: boolean
+  /** Campus date, for the instalment preview. */
+  today: string
 }) {
-  const [plans, setPlans] = useState(initial)
+  const router = useRouter()
   const homeCurrency = useTenant().settings.currency
-  const [currency, setCurrency] = useState<string>(ALL)
-  const [draft, setDraft] = useState<FeePlan | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [saving, startSaving] = useTransition()
 
-  const shown = plans.filter((p) => currency === ALL || p.currency === currency)
+  const shown = plans
   const byCourse = courses
     .map((c) => ({
       course: c,
@@ -84,65 +91,103 @@ export function FeePlansManager({
     .filter((g) => g.plans.length)
 
   const num = (v: string) => Number(v.replace(/\D/g, "")) || 0
+  const locked = !!draft && draft.invoices > 0
   const valid = !!draft && draft.name.trim().length > 2 && planTotal(draft) > 0
   const preview = draft
     ? buildInstalments(
         planTotal(draft),
         draft.scheduleId,
-        TODAY,
+        today,
         draft.currency,
       )
     : []
 
-  function save() {
-    if (!draft) return
-    if (draft.id) {
-      setPlans((list) => list.map((p) => (p.id === draft.id ? draft : p)))
-      toast.success(`${draft.name} updated`, {
-        description:
-          "Applies to new invoices only; existing invoices keep their amounts. (Demo)",
-      })
-    } else {
-      const course = courses.find((c) => c.id === draft.courseId)!
-      const id = `FP-${course.code}-${draft.currency}-${plans.length + 1}`
-      setPlans((list) => [...list, { ...draft, id }])
-      toast.success(`Fee plan added for ${course.code}`)
-    }
-    setDraft(null)
+  const fields = (p: Draft | FeePlanView) => ({
+    name: p.name,
+    admission: p.admission,
+    tuition: p.tuition,
+    exam: p.exam,
+    scheduleId: p.scheduleId,
+    lateFee: p.lateFee,
+    graceDays: p.graceDays,
+    active: p.active,
+  })
+
+  function run(send: () => ReturnType<typeof createFeePlan>, done: () => void) {
+    startSaving(async () => {
+      const result = await send()
+      if (!result.ok) {
+        const fieldError = Object.values(result.fieldErrors ?? {})[0]?.[0]
+        toast.error(fieldError ?? result.error)
+        return
+      }
+      done()
+      router.refresh()
+    })
   }
 
-  function toggle(p: FeePlan) {
-    setPlans((list) =>
-      list.map((x) => (x.id === p.id ? { ...x, active: !x.active } : x)),
+  function save() {
+    if (!draft) return
+    const d = draft
+    if (d.id) {
+      run(
+        () => updateFeePlan({ id: d.id, ...fields(d) }),
+        () => {
+          toast.success(`${d.name} updated`, {
+            description:
+              "Applies to new invoices only; existing invoices keep their amounts.",
+          })
+          setDraft(null)
+        },
+      )
+      return
+    }
+    const course = courses.find((c) => c.id === d.courseId)
+    run(
+      () =>
+        createFeePlan({
+          courseId: d.courseId,
+          currency: d.currency,
+          ...fields(d),
+        }),
+      () => {
+        toast.success(`Fee plan added for ${course?.code ?? "the course"}`)
+        setDraft(null)
+      },
     )
-    toast(
-      `${p.name} ${p.active ? "hidden from new enrolments" : "active again"}`,
+  }
+
+  function toggle(p: FeePlanView) {
+    run(
+      () => updateFeePlan({ id: p.id, ...fields(p), active: !p.active }),
+      () =>
+        toast(
+          `${p.name} ${p.active ? "hidden from new enrolments" : "active again"}`,
+        ),
     )
   }
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <Select
-          value={currency}
-          items={[ALL, ...currencies].map((c) => ({ value: c, label: c }))}
-          onValueChange={(v) => v && setCurrency(v)}
-        >
-          <SelectTrigger className="w-44" aria-label="Currency">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {[ALL, ...currencies].map((c) => (
-              <SelectItem key={c} value={c}>
-                {c}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button onClick={() => setDraft(blank(courses[0]!.id, homeCurrency))}>
-          <Plus /> Add fee plan
-        </Button>
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+        {canEdit && courses.length > 0 && (
+          <Button onClick={() => setDraft(blank(courses[0]!.id, homeCurrency))}>
+            <Plus /> Add fee plan
+          </Button>
+        )}
       </div>
+
+      {byCourse.length === 0 && (
+        <EmptyState
+          icon={Wallet}
+          title="No fee plans yet"
+          description={
+            courses.length
+              ? "Add a plan for each course; invoices are made from it when a student enrols."
+              : "Add a course first, then give it a fee plan."
+          }
+        />
+      )}
 
       <div className="grid gap-4">
         {byCourse.map(({ course, plans: list }) => (
@@ -179,7 +224,6 @@ export function FeePlansManager({
                     <TableRow key={p.id}>
                       <TableCell>
                         <p className="font-medium">{p.name}</p>
-                        <StatusBadge status={p.currency} tone="info" />
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {m(p.admission)}
@@ -203,18 +247,21 @@ export function FeePlansManager({
                         <Switch
                           checked={p.active}
                           onCheckedChange={() => toggle(p)}
+                          disabled={!canEdit || saving}
                           aria-label={`${p.name} active`}
                         />
                       </TableCell>
                       <TableCell>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Edit ${p.name}`}
-                          onClick={() => setDraft(p)}
-                        >
-                          <Pencil />
-                        </Button>
+                        {canEdit && (
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Edit ${p.name}`}
+                            onClick={() => setDraft(p)}
+                          >
+                            <Pencil />
+                          </Button>
+                        )}
                       </TableCell>
                     </TableRow>
                   )
@@ -234,7 +281,9 @@ export function FeePlansManager({
                   {draft.id ? `Edit ${draft.name}` : "New fee plan"}
                 </DialogTitle>
                 <DialogDescription>
-                  Invoices are created from this plan when a student enrols.
+                  {locked
+                    ? "Invoices already use this plan, so only its name and active switch can change. Add a new plan for new prices."
+                    : "Invoices are created from this plan when a student enrols."}
                 </DialogDescription>
               </DialogHeader>
               <div className="grid max-h-[60vh] gap-4 overflow-y-auto pr-1 sm:grid-cols-3">
@@ -260,33 +309,11 @@ export function FeePlansManager({
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field>
-                  <FieldLabel htmlFor="fp-cur">Currency</FieldLabel>
-                  <Select
-                    value={draft.currency}
-                    items={currencies.map((c) => ({ value: c, label: c }))}
-                    onValueChange={(v) =>
-                      v && setDraft({ ...draft, currency: v as Currency })
-                    }
-                    disabled={!!draft.id}
-                  >
-                    <SelectTrigger id="fp-cur" className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {currencies.map((c) => (
-                        <SelectItem key={c} value={c}>
-                          {c}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
                 <Field className="sm:col-span-3">
                   <FieldLabel htmlFor="fp-name">Plan name</FieldLabel>
                   <Input
                     id="fp-name"
-                    placeholder="e.g. Online (UAE)"
+                    placeholder="e.g. Standard"
                     value={draft.name}
                     onChange={(e) =>
                       setDraft({ ...draft, name: e.target.value })
@@ -302,6 +329,7 @@ export function FeePlansManager({
                       id={`fp-${k}`}
                       inputMode="numeric"
                       value={draft[k] || ""}
+                      disabled={locked}
                       onChange={(e) =>
                         setDraft({ ...draft, [k]: num(e.target.value) })
                       }
@@ -319,6 +347,7 @@ export function FeePlansManager({
                     onValueChange={(v) =>
                       v && setDraft({ ...draft, scheduleId: v })
                     }
+                    disabled={locked}
                   >
                     <SelectTrigger id="fp-sched" className="w-full">
                       <SelectValue />
@@ -338,6 +367,7 @@ export function FeePlansManager({
                     id="fp-late"
                     inputMode="numeric"
                     value={draft.lateFee || ""}
+                    disabled={locked}
                     onChange={(e) =>
                       setDraft({ ...draft, lateFee: num(e.target.value) })
                     }
@@ -349,6 +379,7 @@ export function FeePlansManager({
                     id="fp-grace"
                     inputMode="numeric"
                     value={draft.graceDays}
+                    disabled={locked}
                     onChange={(e) =>
                       setDraft({ ...draft, graceDays: num(e.target.value) })
                     }
@@ -385,7 +416,7 @@ export function FeePlansManager({
                 <Button variant="outline" onClick={() => setDraft(null)}>
                   Cancel
                 </Button>
-                <Button disabled={!valid} onClick={save}>
+                <Button disabled={!valid || saving} onClick={save}>
                   Save plan
                 </Button>
               </DialogFooter>

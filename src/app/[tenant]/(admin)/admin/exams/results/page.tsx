@@ -1,35 +1,19 @@
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import type { Metadata } from "next"
 import { CheckCircle2, ClipboardCheck, Megaphone, PenLine } from "lucide-react"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { ResultSheetsList } from "@/components/exams/results"
-import { batchById } from "@/lib/mock/academics"
-import { resultSheets, sheetRows } from "@/lib/mock/exams"
+import { getContext } from "@/server/context/context"
+import { resultSheetCards } from "@/server/modules/exams/results"
 
 export const metadata: Metadata = { title: "Results" }
 
-export default function ResultsPage() {
-  const cards = [...resultSheets].reverse().map((s) => {
-    const rows = sheetRows(s)
-    return {
-      id: s.id,
-      batch: batchById(s.batchId).code,
-      unit: s.unit,
-      unitNo: s.unitNo,
-      status: s.status,
-      submittedBy: s.submittedBy,
-      updated: s.updated,
-      students: rows.length,
-      passRate: rows.length
-        ? Math.round((rows.filter((r) => r.passing).length / rows.length) * 100)
-        : 0,
-      average: rows.length
-        ? Math.round(rows.reduce((n, r) => n + r.final, 0) / rows.length)
-        : 0,
-    }
-  })
+async function ResultsPageContent() {
+  const cards = await resultSheetCards(await getContext())
   const count = (status: string) =>
-    resultSheets.filter((s) => s.status === status).length
+    cards.filter((s) => s.status === status).length
   return (
     <>
       <PageHeader
@@ -63,5 +47,13 @@ export default function ResultsPage() {
       </div>
       <ResultSheetsList sheets={cards} />
     </>
+  )
+}
+
+export default function ResultsPage() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <ResultsPageContent />
+    </Suspense>
   )
 }

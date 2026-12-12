@@ -1,7 +1,16 @@
 import { Video } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { StatusBadge } from "@/components/shared/status-badge"
-import type { TodayClass } from "@/lib/mock/dashboard"
+
+export type TodayClass = {
+  id: string
+  time: string
+  batch: string
+  topic: string
+  trainer: string
+  room: string
+  status: "Scheduled" | "Live" | "Completed" | "Cancelled"
+}
 
 /** Timeline list of today's class sessions; trainers get a join button. */
 export function TodayClasses({

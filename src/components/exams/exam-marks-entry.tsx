@@ -1,8 +1,8 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import Link from "next/link"
-import { useSearchParams } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { Lock, Save, Send } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -24,44 +24,45 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { EmptyState } from "@/components/shared/empty-state"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { gradeTone, resultTone } from "@/components/exams/exam-ui"
-import type { ResultStatus } from "@/lib/mock/exams"
+import type { ResultStatus } from "@/lib/exam-rules"
+import type { MarksEntry, MarksSheet } from "@/server/modules/exams/marks"
+import { saveExamMarks, sendResults } from "@/server/modules/exams/actions"
 import { finalScore, gradeFor } from "@/lib/exam-rules"
 import { formatDate } from "@/lib/time"
 
-export type MarksSheet = {
-  examId: string
-  label: string
-  date: string
-  maxMarks: number
-  weight: number
-  sheetStatus: ResultStatus
-  returnNote?: string
-  rows: {
-    studentId: string
-    name: string
-    coursework: number
-    marks: number | null
-    absent: boolean
-  }[]
-}
-
 const editable: ResultStatus[] = ["Draft", "Returned"]
 
-export function ExamMarksEntry({ sheets }: { sheets: MarksSheet[] }) {
+export function ExamMarksEntry({
+  sheets,
+  rules,
+  canEnter,
+  approvesOwn,
+}: MarksEntry) {
   const params = useSearchParams()
+  const router = useRouter()
+  const [busy, start] = useTransition()
   const [examId, setExamId] = useState(
     sheets.find((s) => s.examId === params.get("exam"))?.examId ??
       sheets.find((s) => editable.includes(s.sheetStatus))?.examId ??
-      sheets[0]!.examId,
+      sheets[0]?.examId ??
+      "",
   )
   const [state, setState] = useState(() =>
     Object.fromEntries(sheets.map((s) => [s.examId, s])),
   )
-  const sheet = state[examId]!
-  const locked = !editable.includes(sheet.sheetStatus)
+  const sheet = state[examId]
+  if (!sheet)
+    return (
+      <EmptyState
+        title="No exams to mark yet"
+        description="Exams appear here on their exam day."
+      />
+    )
+  const locked = !canEnter || !editable.includes(sheet.sheetStatus)
   const missing = sheet.rows.filter((r) => r.marks === null && !r.absent)
   const invalid = sheet.rows.some(
     (r) => r.marks !== null && (r.marks < 0 || r.marks > sheet.maxMarks),
@@ -82,13 +83,49 @@ export function ExamMarksEntry({ sheets }: { sheets: MarksSheet[] }) {
     }))
   }
 
+  const payload = () => ({
+    examId,
+    rows: sheet.rows.map((r) => ({
+      studentId: r.studentId,
+      marks: r.absent ? null : r.marks,
+      absent: r.absent,
+    })),
+  })
+
+  function saveDraft() {
+    start(async () => {
+      const r = await saveExamMarks(payload())
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      toast.success("Draft saved")
+      router.refresh()
+    })
+  }
+
   function submit() {
-    setState((all) => ({
-      ...all,
-      [examId]: { ...sheet, sheetStatus: "Pending approval" },
-    }))
-    toast.success("Sent to the coordinator for approval", {
-      description: `${sheet.label} — marks are locked until approved or returned. (Demo)`,
+    start(async () => {
+      const r = await sendResults(payload())
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      setState((all) => ({
+        ...all,
+        [examId]: { ...sheet, sheetStatus: r.data.status },
+      }))
+      toast.success(
+        approvesOwn
+          ? "Results approved"
+          : "Sent to the coordinator for approval",
+        {
+          description: approvesOwn
+            ? `${sheet.label} — publish from Results when ready.`
+            : `${sheet.label} — marks are locked until approved or returned.`,
+        },
+      )
+      router.refresh()
     })
   }
 
@@ -128,7 +165,13 @@ export function ExamMarksEntry({ sheets }: { sheets: MarksSheet[] }) {
           Returned by the coordinator: {sheet.returnNote}
         </p>
       )}
-      {locked && (
+      {!sheet.courseworkReady && (
+        <p className="mb-4 rounded-lg bg-warning/10 p-3 text-sm text-warning">
+          Coursework for this unit is not approved yet. Marks can be saved, but
+          results can be sent only after the unit marks are approved.
+        </p>
+      )}
+      {locked && canEnter && (
         <p className="mb-4 flex items-center gap-2 rounded-lg bg-muted p-3 text-sm text-muted-foreground">
           <Lock className="size-4" /> Marks are locked (
           {sheet.sheetStatus.toLowerCase()}). The coordinator can return the
@@ -147,16 +190,23 @@ export function ExamMarksEntry({ sheets }: { sheets: MarksSheet[] }) {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => toast.success("Draft saved")}
+                disabled={busy || invalid}
+                onClick={saveDraft}
               >
                 <Save /> Save draft
               </Button>
               <Button
                 size="sm"
-                disabled={missing.length > 0 || invalid}
+                disabled={
+                  busy ||
+                  missing.length > 0 ||
+                  invalid ||
+                  !sheet.courseworkReady
+                }
                 onClick={submit}
               >
-                <Send /> Send for approval
+                <Send />{" "}
+                {approvesOwn ? "Send and approve" : "Send for approval"}
               </Button>
             </div>
           )}
@@ -179,17 +229,18 @@ export function ExamMarksEntry({ sheets }: { sheets: MarksSheet[] }) {
                   ? Math.round((r.marks / sheet.maxMarks) * 100)
                   : null
               const ready = r.marks !== null || r.absent
-              const final = ready
-                ? finalScore(r.coursework, pct, sheet.weight)
-                : null
-              const g = final !== null ? gradeFor(final) : null
+              const final =
+                ready && r.coursework !== null
+                  ? finalScore(r.coursework, pct, sheet.weight)
+                  : null
+              const g = final !== null ? gradeFor(final, rules) : null
               return (
                 <TableRow key={r.studentId}>
                   <TableCell>
-                    <PersonCell name={r.name} sub={r.studentId} />
+                    <PersonCell name={r.name} sub={r.studentNo} />
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
-                    {r.coursework}%
+                    {r.coursework !== null ? `${r.coursework}%` : "—"}
                   </TableCell>
                   <TableCell>
                     <Input
@@ -204,7 +255,7 @@ export function ExamMarksEntry({ sheets }: { sheets: MarksSheet[] }) {
                           : undefined
                       }
                       onChange={(e) => {
-                        const v = e.target.value.replace(/\D/g, "")
+                        const v = e.target.value.replace(/[^\d.]/g, "")
                         update(r.studentId, {
                           marks: v === "" ? null : Number(v),
                         })

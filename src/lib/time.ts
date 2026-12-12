@@ -4,8 +4,26 @@
 export const CAMPUS_ZONE = "Asia/Karachi"
 const PKT_OFFSET_MINUTES = 5 * 60
 
-/** Mock "today" for the frontend-first build, so dashboards and sessions agree. */
-export const TODAY = "2026-10-28"
+/** Campus date ("YYYY-MM-DD") and time ("HH:MM") of a moment. */
+export function campusClock(at: Date): { date: string; time: string } {
+  const local = new Date(at.getTime() + PKT_OFFSET_MINUTES * 60_000)
+  return {
+    date: local.toISOString().slice(0, 10),
+    time: local.toISOString().slice(11, 16),
+  }
+}
+
+/** "Good morning" before noon, "Good afternoon" until 17:00, then "Good evening", on campus time. */
+export function campusGreeting(now: Date = new Date()): string {
+  const hour = Number(campusClock(now).time.slice(0, 2))
+  if (hour < 12) return "Good morning"
+  return hour < 17 ? "Good afternoon" : "Good evening"
+}
+
+/** The real date on campus today, as "YYYY-MM-DD". */
+export function campusToday(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: CAMPUS_ZONE }).format(now)
+}
 
 /** UTC instant for a campus-local date ("2026-10-28") and time ("14:30"). */
 export function campusInstant(date: string, time: string): Date {
@@ -34,17 +52,6 @@ export function zonedDayShift(
     campusInstant(date, time),
   )
   return Math.round((Date.parse(local) - Date.parse(date)) / 86_400_000)
-}
-
-export function zoneShort(zone: string): string {
-  return (
-    {
-      "Asia/Karachi": "PKT",
-      "Asia/Riyadh": "AST",
-      "Europe/Madrid": "CET",
-      "Europe/Lisbon": "WET",
-    }[zone] ?? zone
-  )
 }
 
 // ---- Plain calendar-date helpers (ISO "YYYY-MM-DD", no time zone involved) ----
@@ -91,3 +98,7 @@ export function overlaps(
 ) {
   return minutes(aStart) < minutes(bEnd) && minutes(bStart) < minutes(aEnd)
 }
+
+/** "28 Oct, 13:10" from a campus-local "YYYY-MM-DD HH:MM". */
+export const when = (at: string) =>
+  `${formatDate(at.slice(0, 10), { day: "numeric", month: "short" })}, ${at.slice(11, 16)}`

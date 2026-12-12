@@ -1,3 +1,5 @@
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import type { Metadata } from "next"
 import Link from "next/link"
 import {
@@ -19,34 +21,37 @@ import { Progress } from "@/components/ui/progress"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { SessionList } from "@/components/schedule/session-list"
-import {
-  CURRENT_TRAINER_ID,
-  batchesForTrainer,
-  studentsInBatch,
-} from "@/lib/mock/people"
-import {
-  attendanceFor,
-  batchAttendance,
-  sessionsForTrainer,
-} from "@/lib/mock/sessions"
-import { TODAY, addDays, formatDate } from "@/lib/time"
+import { addDays, campusToday, formatDate } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { trainerLearning } from "@/server/modules/lms/stats"
+import { batchRates } from "@/server/modules/schedule/attendance-stats"
+import { listSessions } from "@/server/modules/schedule/sessions"
+import { getOwnTrainer } from "@/server/modules/trainers/trainers"
 
 export const metadata: Metadata = { title: "Today" }
 
-export default function TrainerToday() {
-  const mine = sessionsForTrainer(CURRENT_TRAINER_ID)
+async function TrainerTodayContent() {
+  const ctx = await getContext()
+  const TODAY = campusToday()
+  // Only the signed-in trainer's own batches (scoped on the server).
+  const [mine, me, rates, work] = await Promise.all([
+    listSessions(ctx, { from: TODAY, to: addDays(TODAY, 6) }),
+    getOwnTrainer(ctx),
+    batchRates(ctx),
+    trainerLearning(ctx),
+  ])
   const today = mine.filter((s) => s.date === TODAY)
   const nextDays = mine.filter(
-    (s) =>
-      s.date > TODAY && s.date <= addDays(TODAY, 6) && s.status !== "Cancelled",
+    (s) => s.date > TODAY && s.status !== "Cancelled",
   )
   const toMark = today.filter(
-    (s) =>
-      (s.status === "Completed" || s.status === "Live") &&
-      attendanceFor(s).some((r) => r.mark === null),
+    (s) => (s.status === "Completed" || s.status === "Live") && s.marked === 0,
   )
   const next = today.find((s) => s.status === "Scheduled") ?? nextDays[0]
-  const batches = batchesForTrainer(CURRENT_TRAINER_ID)
+  const batches = me?.batches ?? []
+  const unmarked = work.submissions + work.writtenAnswers
+  const plural = (n: number, word: string) =>
+    `${n} ${word}${n === 1 ? "" : "s"}`
 
   return (
     <>
@@ -72,7 +77,7 @@ export default function TrainerToday() {
           tone="ocean"
           hint={
             next
-              ? `next: ${formatDate(next.date, { weekday: "short" })} ${next.start} PKT`
+              ? `next: ${formatDate(next.date, { weekday: "short" })} ${next.start}`
               : undefined
           }
         />
@@ -85,16 +90,31 @@ export default function TrainerToday() {
         />
         <StatCard
           label="Submissions to mark"
-          value="12"
+          value={String(unmarked)}
           icon={NotebookPen}
-          hint="across 2 assignments"
+          tone={unmarked ? "warning" : "success"}
+          hint={
+            unmarked
+              ? [
+                  work.submissions && plural(work.assignments, "assignment"),
+                  work.writtenAnswers &&
+                    plural(work.writtenAnswers, "quiz answer"),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : "all marked"
+          }
         />
         <StatCard
           label="Marks pending approval"
-          value="2"
+          value={String(work.sheetsSent)}
           icon={ClipboardList}
-          tone="success"
-          hint="sent to coordinator"
+          tone={work.sheetsReturned ? "danger" : "success"}
+          hint={
+            work.sheetsReturned
+              ? `${plural(work.sheetsReturned, "sheet")} returned to you`
+              : "sent to coordinator"
+          }
         />
       </div>
 
@@ -141,22 +161,29 @@ export default function TrainerToday() {
         <Card className="h-fit">
           <CardHeader>
             <CardTitle>My batches</CardTitle>
-            <CardDescription>Attendance over the last 4 weeks</CardDescription>
+            <CardDescription>
+              Attendance since each batch started
+            </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-5">
+            {!batches.length && (
+              <p className="text-sm text-muted-foreground">
+                No batches assigned yet.
+              </p>
+            )}
             {batches.map((b) => {
-              const { rate } = batchAttendance(b.id)
+              const rate = rates.get(b.id)?.rate ?? null
               return (
                 <div key={b.id}>
                   <div className="flex items-baseline justify-between text-sm">
                     <span className="font-medium">{b.code}</span>
                     <span className="text-xs text-muted-foreground tabular-nums">
-                      {rate}%
+                      {rate === null ? "—" : `${rate}%`}
                     </span>
                   </div>
-                  <Progress value={rate} className="mt-2" />
+                  <Progress value={rate ?? 0} className="mt-2" />
                   <p className="mt-1.5 text-xs text-muted-foreground">
-                    {studentsInBatch(b.id).length} students · {b.mode}
+                    {b.students} students · {b.mode}
                   </p>
                 </div>
               )
@@ -165,5 +192,13 @@ export default function TrainerToday() {
         </Card>
       </div>
     </>
+  )
+}
+
+export default function TrainerToday() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <TrainerTodayContent />
+    </Suspense>
   )
 }

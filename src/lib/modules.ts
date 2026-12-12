@@ -74,7 +74,27 @@ export const moduleDefs: ModuleDef[] = [
     "Learning (LMS)",
     "Learning",
     "Courses, lessons, materials and progress.",
-    ["/admin/lessons", "/trainer/lessons", "/student/courses"],
+    [
+      "/admin/lessons",
+      "/trainer/lessons",
+      "/student/courses",
+      "/parent/homework",
+      "/admin/discussions",
+      "/trainer/discussions",
+      "/student/discussions",
+      "/admin/learning-paths",
+      "/student/paths",
+      "/admin/live-classes",
+      "/trainer/live-classes",
+      "/student/recordings",
+      "/admin/library",
+      "/admin/syllabus",
+      "/trainer/lesson-plans",
+      "/admin/surveys",
+      "/student/surveys",
+      "/admin/gamification",
+      "/student/achievements",
+    ],
   ),
   m(
     "assessments",
@@ -87,6 +107,8 @@ export const moduleDefs: ModuleDef[] = [
       "/trainer/assignments",
       "/trainer/quizzes",
       "/trainer/marks",
+      "/admin/gradebook",
+      "/trainer/gradebook",
       "/student/assignments",
       "/student/quizzes",
     ],
@@ -97,7 +119,7 @@ export const moduleDefs: ModuleDef[] = [
     "Attendance",
     "Academics",
     "Class attendance, low-attendance alerts.",
-    ["/admin/attendance"],
+    ["/admin/attendance", "/trainer/attendance", "/parent/attendance"],
   ),
   m(
     "timetable",
@@ -139,7 +161,13 @@ export const moduleDefs: ModuleDef[] = [
       "/admin/finance/dues",
       "/admin/finance/discounts",
       "/admin/finance/refunds",
+      "/admin/finance/scholarships",
+      "/admin/finance/waivers",
+      "/admin/finance/payment-links",
+      "/admin/finance/defaulters",
+      "/admin/finance/day-close",
       "/student/fees",
+      "/pay",
     ],
   ),
   m(
@@ -147,16 +175,15 @@ export const moduleDefs: ModuleDef[] = [
     "Fee challans",
     "Finance",
     "Printable bank challans and bank reconciliation.",
-    [],
+    ["/admin/finance/challans", "/admin/finance/reconciliation"],
     ["fees"],
-    "planned",
   ),
   m(
     "accounting",
     "Accounting & expenses",
     "Finance",
     "Expenses, ledgers and financial statements.",
-    ["/admin/finance/expenses", "/admin/reports/finance"],
+    ["/admin/finance/expenses", "/admin/reports/finance", "/admin/accounting"],
   ),
   m(
     "exams",
@@ -172,9 +199,13 @@ export const moduleDefs: ModuleDef[] = [
     "Certificate designer, issue, register and QR verification.",
     ["/admin/certificates", "/student/certificates"],
   ),
-  m("hr", "HR", "People & HR", "Staff attendance, leave and contracts.", [
-    "/admin/hr",
-  ]),
+  m(
+    "hr",
+    "HR",
+    "People & HR",
+    "Recruitment, onboarding, appraisals, staff documents, attendance, leave and contracts.",
+    ["/admin/hr"],
+  ),
   m(
     "payroll",
     "Payroll",
@@ -195,28 +226,19 @@ export const moduleDefs: ModuleDef[] = [
     "Admissions CRM",
     "Academics",
     "Enquiries, applications, tests and offers.",
-    [],
-    [],
-    "planned",
+    ["/admin/admissions", "/apply"],
   ),
   m(
     "parent-portal",
     "Parent portal",
     "Core",
     "Parents see attendance, homework, results and fees.",
-    [],
-    [],
-    "planned",
+    ["/parent"],
   ),
-  m(
-    "library",
-    "Library",
-    "Operations",
-    "Catalogue, issue and return, fines.",
-    [],
-    [],
-    "planned",
-  ),
+  m("library", "Library", "Operations", "Catalogue, issue and return, fines.", [
+    "/admin/books",
+    "/student/library",
+  ]),
   m(
     "transport",
     "Transport",
@@ -249,45 +271,34 @@ export const moduleDefs: ModuleDef[] = [
     "Front office",
     "Operations",
     "Visitors, calls, postal and gate passes.",
-    [],
-    [],
-    "planned",
+    ["/admin/front-office"],
   ),
-  m(
-    "health",
-    "Health",
-    "Operations",
-    "Medical records and infirmary visits.",
-    [],
-    [],
-    "planned",
-  ),
+  m("health", "Health", "Operations", "Medical records and infirmary visits.", [
+    "/admin/health",
+  ]),
   m(
     "behaviour",
     "Behaviour",
     "Academics",
     "Incidents, merits and counselling.",
-    [],
-    [],
-    "planned",
+    ["/admin/behaviour"],
   ),
   m(
     "storefront",
     "Course storefront",
     "Learning",
     "Sell courses online with a public catalogue.",
-    [],
+    ["/admin/storefront", "/catalog"],
     ["lms", "fees"],
-    "planned",
   ),
   m(
     "ai",
     "AI assistant",
     "AI",
-    "AI tutor, lesson and quiz generation, insights.",
+    "Assistant, quiz generation, feedback drafts, daily summary and at-risk students.",
+    ["/admin/settings/ai", "/admin/at-risk"],
     [],
-    [],
-    "planned",
+    "beta",
   ),
 ]
 
@@ -303,6 +314,7 @@ const starterModules: ModuleId[] = [
 const growthModules: ModuleId[] = [
   ...starterModules,
   "fees",
+  "fee-challans",
   "exams",
   "parent-portal",
   "admissions",
@@ -315,6 +327,8 @@ const proModules: ModuleId[] = [
   "certificates",
   "reports",
   "library",
+  "health",
+  "behaviour",
 ]
 
 /** Demo prices in PKR per active student per month, with a monthly minimum. */
@@ -387,4 +401,18 @@ export function moduleForPath(pathname: string): ModuleId | null {
     ownedPaths.find(({ p }) => pathname === p || pathname.startsWith(`${p}/`))
       ?.id ?? null
   )
+}
+
+/** The module that blocks this path, or null when the path may open. */
+export function lockedModuleFor(
+  pathname: string,
+  enabled: ReadonlySet<ModuleId>,
+): ModuleId | null {
+  const id = moduleForPath(pathname)
+  if (!id) return null
+  return enabledModules([...enabled]).has(id) ? null : id
+}
+
+export function moduleName(id: ModuleId): string {
+  return defById.get(id)?.name ?? id
 }

@@ -15,7 +15,7 @@ import {
   CertificateView,
   type CertificateData,
 } from "@/components/exams/exam-ui"
-import type { CertificateTemplate } from "@/lib/mock/exams"
+import type { CertificateTemplate } from "@/lib/exam-rules"
 
 export function CertificateDialog({
   template,

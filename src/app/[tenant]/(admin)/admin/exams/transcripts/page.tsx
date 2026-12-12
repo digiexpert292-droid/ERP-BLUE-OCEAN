@@ -1,30 +1,16 @@
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import type { Metadata } from "next"
 import { Card, CardContent } from "@/components/ui/card"
 import { PageHeader } from "@/components/shared/page-header"
 import { TranscriptsTable } from "@/components/exams/transcripts-table"
-import { batchById, programmeOf } from "@/lib/mock/academics"
-import { overallAward } from "@/lib/mock/exams"
-import { students } from "@/lib/mock/people"
+import { getContext } from "@/server/context/context"
+import { transcriptRows } from "@/server/modules/exams/transcripts"
 
 export const metadata: Metadata = { title: "Transcripts" }
 
-export default function TranscriptsPage() {
-  const rows = students
-    .filter((s) => s.status !== "Enrolled" && s.status !== "Withdrawn")
-    .map((s) => {
-      const batch = batchById(s.batchId)
-      const a = overallAward(s)
-      return {
-        id: s.id,
-        name: s.name,
-        batch: batch.code,
-        programme: programmeOf(batch.courseId).short,
-        units: `${a.passedUnits} / ${a.totalUnits}`,
-        credits: a.creditsEarned,
-        average: a.average,
-        award: a.award ?? "In progress",
-      }
-    })
+async function TranscriptsPageContent() {
+  const rows = await transcriptRows(await getContext())
   return (
     <>
       <PageHeader
@@ -41,5 +27,13 @@ export default function TranscriptsPage() {
         </CardContent>
       </Card>
     </>
+  )
+}
+
+export default function TranscriptsPage() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <TranscriptsPageContent />
+    </Suspense>
   )
 }

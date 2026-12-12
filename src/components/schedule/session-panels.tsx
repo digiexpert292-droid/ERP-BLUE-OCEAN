@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import {
   AlertTriangle,
   CalendarClock,
@@ -22,28 +23,72 @@ import {
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { findClashes, weekdays, type Slot } from "@/lib/mock/schedule"
-import { minutes, weekdayIndex } from "@/lib/time"
-import { cn } from "@/lib/utils"
+import { timesInOrder } from "@/lib/schedule-rules"
+import {
+  cancelSession,
+  rescheduleSession,
+  saveSessionNotes,
+} from "@/server/modules/schedule/actions"
 
 /** Recording link and class notes, added after the class. */
 export function ClassRecordPanel({
+  sessionId,
+  topic,
   recordingUrl,
   notes,
   editable,
 }: {
-  recordingUrl?: string
-  notes?: string
+  sessionId: string
+  topic: string
+  recordingUrl: string | null
+  notes: string | null
   editable: boolean
 }) {
+  const router = useRouter()
+  const [title, setTitle] = useState(topic)
   const [url, setUrl] = useState(recordingUrl ?? "")
   const [text, setText] = useState(notes ?? "")
   const [dirty, setDirty] = useState(false)
+  const [saving, startSaving] = useTransition()
+
+  const save = () =>
+    startSaving(async () => {
+      const result = await saveSessionNotes({
+        sessionId,
+        topic: title,
+        recordingUrl: url.trim(),
+        notes: text,
+      })
+      if (!result.ok) {
+        toast.error(
+          Object.values(result.fieldErrors ?? {})[0]?.[0] ?? result.error,
+        )
+        return
+      }
+      setDirty(false)
+      toast.success("Class details saved", {
+        description: "Visible to the batch.",
+      })
+      router.refresh()
+    })
 
   return (
     <Card>
       <CardContent className="grid gap-4">
         <h2 className="font-semibold">Recording & notes</h2>
+        <Field>
+          <FieldLabel htmlFor="rec-topic">Topic</FieldLabel>
+          <Input
+            id="rec-topic"
+            value={title}
+            placeholder="What this class covers"
+            disabled={!editable}
+            onChange={(e) => {
+              setTitle(e.target.value)
+              setDirty(true)
+            }}
+          />
+        </Field>
         <Field>
           <FieldLabel htmlFor="rec-url">Recording link</FieldLabel>
           <Input
@@ -77,15 +122,10 @@ export function ClassRecordPanel({
         {editable && (
           <Button
             className="justify-self-end"
-            disabled={!dirty}
-            onClick={() => {
-              setDirty(false)
-              toast.success("Recording and notes saved", {
-                description: "Visible to the batch. (Demo)",
-              })
-            }}
+            disabled={!dirty || saving}
+            onClick={save}
           >
-            <Save /> Save
+            <Save /> {saving ? "Saving…" : "Save"}
           </Button>
         )}
       </CardContent>
@@ -95,25 +135,21 @@ export function ClassRecordPanel({
 
 type SessionActionsProps = {
   sessionId: string
-  batchId: string
   date: string
   start: string
   end: string
-  roomId: string
-  trainerIds: string[]
-  slots: Slot[]
 }
 
-/** Reschedule or cancel one class; both need a reason and notify the batch. */
+/** Reschedule or cancel one class; both need a reason. The server checks clashes. */
 export function SessionActions({
-  batchId,
+  sessionId,
   date,
   start,
   end,
-  roomId,
-  trainerIds,
-  slots,
 }: SessionActionsProps) {
+  const router = useRouter()
+  const [saving, startSaving] = useTransition()
+  const [error, setError] = useState<string | null>(null)
   const [mode, setMode] = useState<"reschedule" | "cancel" | null>(null)
   const [newDate, setNewDate] = useState(date)
   const [newStart, setNewStart] = useState(start)
@@ -121,19 +157,38 @@ export function SessionActions({
   const [reason, setReason] = useState("")
   const [done, setDone] = useState<string | null>(null)
 
-  const day = weekdays[weekdayIndex(newDate)]
-  const validTime = minutes(newEnd) > minutes(newStart)
-  // The class keeps its weekly slot, so it only clashes with other batches' slots.
-  const clashes =
-    mode === "reschedule" && day && validTime
-      ? findClashes(
-          { batchId, day, start: newStart, end: newEnd, roomId, trainerIds },
-          slots.filter((s) => s.batchId !== batchId),
-        )
-      : []
+  const validTime = timesInOrder(newStart, newEnd)
   const canSave =
-    reason.trim().length >= 5 &&
-    (mode === "cancel" || (!!day && validTime && clashes.length === 0))
+    reason.trim().length >= 5 && (mode === "cancel" || (!!newDate && validTime))
+
+  const save = () =>
+    startSaving(async () => {
+      setError(null)
+      const result =
+        mode === "cancel"
+          ? await cancelSession({ sessionId, reason })
+          : await rescheduleSession({
+              sessionId,
+              date: newDate,
+              start: newStart,
+              end: newEnd,
+              reason,
+            })
+      if (!result.ok) {
+        setError(
+          Object.values(result.fieldErrors ?? {})[0]?.[0] ?? result.error,
+        )
+        return
+      }
+      const msg =
+        mode === "cancel"
+          ? "Class cancelled"
+          : `Moved to ${newDate} ${newStart}`
+      toast.success(msg)
+      setDone(msg)
+      setMode(null)
+      router.refresh()
+    })
 
   if (done) {
     return (
@@ -165,8 +220,8 @@ export function SessionActions({
                 : "Reschedule this class"}
             </DialogTitle>
             <DialogDescription>
-              Students{mode === "cancel" ? "" : " and the trainer"} are notified
-              automatically with your reason.
+              The reason is shown on the class. Clashes are checked when you
+              save.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
@@ -180,14 +235,9 @@ export function SessionActions({
                     value={newDate}
                     onChange={(e) => setNewDate(e.target.value)}
                   />
-                  {!day && (
-                    <FieldDescription className="text-destructive">
-                      No classes on Sundays.
-                    </FieldDescription>
-                  )}
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="rs-start">Starts (PKT)</FieldLabel>
+                  <FieldLabel htmlFor="rs-start">Starts</FieldLabel>
                   <Input
                     id="rs-start"
                     type="time"
@@ -196,7 +246,7 @@ export function SessionActions({
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="rs-end">Ends (PKT)</FieldLabel>
+                  <FieldLabel htmlFor="rs-end">Ends</FieldLabel>
                   <Input
                     id="rs-end"
                     type="time"
@@ -220,24 +270,17 @@ export function SessionActions({
                 }
               />
             </Field>
-            {mode === "reschedule" && day && validTime && (
+            {mode === "reschedule" && !validTime && (
+              <p className="text-sm text-destructive">
+                End time must be after the start time.
+              </p>
+            )}
+            {error && (
               <p
-                role="status"
-                className={cn(
-                  "flex items-start gap-1.5 rounded-lg p-3 text-sm",
-                  clashes.length
-                    ? "bg-destructive/10 text-destructive"
-                    : "bg-success/10 text-success",
-                )}
+                role="alert"
+                className="flex items-start gap-1.5 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
               >
-                {clashes.length ? (
-                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                ) : (
-                  <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
-                )}
-                {clashes.length
-                  ? clashes.map((c) => c.detail).join(" · ")
-                  : "No clashes at the new time."}
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" /> {error}
               </p>
             )}
           </div>
@@ -247,18 +290,8 @@ export function SessionActions({
             </Button>
             <Button
               variant={mode === "cancel" ? "destructive" : "default"}
-              disabled={!canSave}
-              onClick={() => {
-                const msg =
-                  mode === "cancel"
-                    ? "Class cancelled"
-                    : `Moved to ${newDate} ${newStart}`
-                toast.success(msg, {
-                  description: "Notification sent to the batch. (Demo)",
-                })
-                setDone(msg)
-                setMode(null)
-              }}
+              disabled={!canSave || saving}
+              onClick={save}
             >
               {mode === "cancel" ? "Cancel class" : "Save new time"}
             </Button>

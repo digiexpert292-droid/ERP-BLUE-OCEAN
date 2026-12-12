@@ -1,9 +1,7 @@
 import {
   Award,
-  Activity,
   Blocks,
   Building2,
-  Receipt,
   Sparkles,
   Tags,
   UsersRound,
@@ -29,15 +27,31 @@ import {
   UserRound,
   Users,
   Wallet,
+  Landmark,
   type LucideIcon,
+  MessageSquare,
+  Sheet,
+  ListChecks,
+  MessagesSquare,
+  Route,
+  Trophy,
+  Video,
 } from "lucide-react"
+import type { InstituteType } from "@/lib/tenancy"
 
-export type Portal = "admin" | "trainer" | "student" | "platform"
+export type Portal = "admin" | "trainer" | "student" | "parent" | "platform"
 
-export type NavLink = { title: string; href: string }
+export type NavLink = {
+  title: string
+  href: string
+  /** Only shown to these kinds of institute (e.g. school-only screens). */
+  types?: InstituteType[]
+}
 
 export type NavItem = NavLink & {
   icon: LucideIcon
+  /** Only shown to these kinds of institute (e.g. school-only screens). */
+  types?: InstituteType[]
   /** Child links shown in a collapsible sub-menu. */
   items?: NavLink[]
 }
@@ -49,44 +63,27 @@ export const portalMeta: Record<
   {
     label: string
     home: string
-    user: { name: string; role: string; email: string }
   }
 > = {
   admin: {
     label: "Admin",
     home: "/admin",
-    user: {
-      name: "Ayesha Khan",
-      role: "Super Admin",
-      email: "admin@studyblueocean.com",
-    },
   },
   trainer: {
     label: "Trainer",
     home: "/trainer",
-    user: {
-      name: "Usman Tariq",
-      role: "Trainer · Computing",
-      email: "usman@studyblueocean.com",
-    },
   },
   student: {
     label: "Student",
     home: "/student",
-    user: {
-      name: "Hamza Ali",
-      role: "HND Business · BO-2410",
-      email: "hamza.ali@student.bo",
-    },
+  },
+  parent: {
+    label: "Parent",
+    home: "/parent",
   },
   platform: {
     label: "Platform",
     home: "/platform",
-    user: {
-      name: "Sohaib Akram",
-      role: "Platform Owner",
-      email: "owner@campus.studyblueocean.com",
-    },
   },
 }
 
@@ -150,6 +147,21 @@ const adminNav: NavGroup[] = [
           { title: "Lessons", href: "/admin/lessons" },
           { title: "Assignments", href: "/admin/assignments" },
           { title: "Quizzes & question bank", href: "/admin/quizzes" },
+          { title: "Gradebook", href: "/admin/gradebook" },
+        ],
+      },
+      {
+        title: "Engagement",
+        href: "/admin/discussions",
+        icon: MessagesSquare,
+        items: [
+          { title: "Discussions", href: "/admin/discussions" },
+          { title: "Learning paths", href: "/admin/learning-paths" },
+          { title: "Live classes", href: "/admin/live-classes" },
+          { title: "Media library", href: "/admin/library" },
+          { title: "Syllabus coverage", href: "/admin/syllabus" },
+          { title: "Surveys", href: "/admin/surveys" },
+          { title: "Gamification", href: "/admin/gamification" },
         ],
       },
       {
@@ -197,13 +209,46 @@ const adminNav: NavGroup[] = [
         icon: Wallet,
         items: [
           { title: "Fee plans", href: "/admin/finance/fee-plans" },
+          { title: "Challans", href: "/admin/finance/challans" },
           { title: "Invoices", href: "/admin/finance/invoices" },
           { title: "Payments", href: "/admin/finance/payments" },
           { title: "Dues", href: "/admin/finance/dues" },
           { title: "Discounts", href: "/admin/finance/discounts" },
           { title: "Refunds", href: "/admin/finance/refunds" },
+          {
+            title: "Scholarships",
+            href: "/admin/finance/scholarships",
+          },
+          { title: "Waivers", href: "/admin/finance/waivers" },
+          { title: "Payment links", href: "/admin/finance/payment-links" },
+          {
+            title: "Bank reconciliation",
+            href: "/admin/finance/reconciliation",
+          },
+          { title: "Defaulters", href: "/admin/finance/defaulters" },
+          { title: "Day close", href: "/admin/finance/day-close" },
           { title: "Expenses", href: "/admin/finance/expenses" },
           { title: "Payroll", href: "/admin/finance/payroll" },
+        ],
+      },
+      {
+        title: "Accounting",
+        href: "/admin/accounting",
+        icon: Landmark,
+        items: [
+          { title: "Chart of accounts", href: "/admin/accounting" },
+          { title: "Vouchers", href: "/admin/accounting/vouchers" },
+          { title: "Cash & bank books", href: "/admin/accounting/books" },
+          { title: "General ledger", href: "/admin/accounting/ledger" },
+          {
+            title: "Bank book reconciliation",
+            href: "/admin/accounting/bank-reconciliation",
+          },
+          { title: "Statements", href: "/admin/accounting/statements" },
+          { title: "Budgets", href: "/admin/accounting/budgets" },
+          { title: "Payables", href: "/admin/accounting/payables" },
+          { title: "Fixed assets", href: "/admin/accounting/assets" },
+          { title: "Year close", href: "/admin/accounting/year-close" },
         ],
       },
       {
@@ -211,6 +256,12 @@ const adminNav: NavGroup[] = [
         href: "/admin/hr",
         icon: Briefcase,
         items: [
+          { title: "Overview", href: "/admin/hr" },
+          { title: "Recruitment", href: "/admin/hr/recruitment" },
+          { title: "Onboarding", href: "/admin/hr/onboarding" },
+          { title: "Appraisals", href: "/admin/hr/appraisals" },
+          { title: "Documents", href: "/admin/hr/documents" },
+          { title: "Org chart", href: "/admin/hr/org-chart" },
           { title: "Staff attendance", href: "/admin/hr/attendance" },
           { title: "Leave requests", href: "/admin/hr/leave" },
           { title: "Contracts", href: "/admin/hr/contracts" },
@@ -231,6 +282,7 @@ const adminNav: NavGroup[] = [
           { title: "Finance", href: "/admin/reports/finance" },
           { title: "Trainer", href: "/admin/reports/trainer" },
           { title: "Custom export", href: "/admin/reports/export" },
+          { title: "At-risk students", href: "/admin/at-risk" },
         ],
       },
       {
@@ -240,22 +292,12 @@ const adminNav: NavGroup[] = [
         items: [
           { title: "Institute", href: "/admin/settings" },
           { title: "Branding", href: "/admin/settings/branding" },
-          { title: "Language & region", href: "/admin/settings/language" },
-          { title: "Terminology", href: "/admin/settings/terminology" },
-          { title: "Academic structure", href: "/admin/settings/structure" },
-          { title: "Academic year", href: "/admin/settings/academic-year" },
-          { title: "Custom fields", href: "/admin/settings/custom-fields" },
-          { title: "ID formats", href: "/admin/settings/id-formats" },
-          { title: "Currencies & tax", href: "/admin/settings/currencies" },
+          { title: "Campuses", href: "/admin/settings/campuses" },
+          { title: "Payroll tax", href: "/admin/settings/currencies" },
           { title: "Grading", href: "/admin/settings/grading" },
           { title: "Templates", href: "/admin/settings/templates" },
-          { title: "Integrations", href: "/admin/settings/integrations" },
-          {
-            title: "Subscription & usage",
-            href: "/admin/settings/subscription",
-          },
+          { title: "AI", href: "/admin/settings/ai" },
           { title: "Audit log & logins", href: "/admin/settings/audit-log" },
-          { title: "Backups", href: "/admin/settings/backups" },
         ],
       },
     ],
@@ -273,6 +315,18 @@ const trainerNav: NavGroup[] = [
       { title: "Assignments", href: "/trainer/assignments", icon: NotebookPen },
       { title: "Quizzes", href: "/trainer/quizzes", icon: FileQuestion },
       { title: "Marks", href: "/trainer/marks", icon: ClipboardList },
+      { title: "Gradebook", href: "/trainer/gradebook", icon: Sheet },
+      {
+        title: "Lesson plans",
+        href: "/trainer/lesson-plans",
+        icon: ListChecks,
+      },
+      { title: "Live classes", href: "/trainer/live-classes", icon: Video },
+      {
+        title: "Discussions",
+        href: "/trainer/discussions",
+        icon: MessagesSquare,
+      },
     ],
   },
   {
@@ -300,6 +354,15 @@ const studentNav: NavGroup[] = [
       { title: "Quizzes", href: "/student/quizzes", icon: FileQuestion },
       { title: "Results", href: "/student/results", icon: FileText },
       { title: "Attendance", href: "/student/attendance", icon: CalendarCheck },
+      { title: "Recordings", href: "/student/recordings", icon: Video },
+      {
+        title: "Discussions",
+        href: "/student/discussions",
+        icon: MessagesSquare,
+      },
+      { title: "Learning paths", href: "/student/paths", icon: Route },
+      { title: "Achievements", href: "/student/achievements", icon: Trophy },
+      { title: "Surveys", href: "/student/surveys", icon: ClipboardList },
     ],
   },
   {
@@ -313,6 +376,29 @@ const studentNav: NavGroup[] = [
   },
 ]
 
+const parentNav: NavGroup[] = [
+  {
+    label: "Overview",
+    items: [{ title: "Dashboard", href: "/parent", icon: LayoutDashboard }],
+  },
+  {
+    label: "My children",
+    items: [
+      { title: "Attendance", href: "/parent/attendance", icon: CalendarCheck },
+      { title: "Classes", href: "/parent/timetable", icon: CalendarDays },
+      { title: "Results", href: "/parent/results", icon: FileText },
+      { title: "Fees", href: "/parent/fees", icon: CreditCard },
+    ],
+  },
+  {
+    label: "Institute",
+    items: [
+      { title: "Announcements", href: "/parent/circulars", icon: Megaphone },
+      { title: "Messages", href: "/parent/messages", icon: MessageSquare },
+    ],
+  },
+]
+
 // The product owner's console (not part of any institute).
 const platformNav: NavGroup[] = [
   {
@@ -322,38 +408,20 @@ const platformNav: NavGroup[] = [
   {
     label: "Customers",
     items: [
-      {
-        title: "Institutes",
-        href: "/platform/institutes",
-        icon: Building2,
-        items: [
-          { title: "All institutes", href: "/platform/institutes" },
-          { title: "New institute", href: "/platform/institutes/new" },
-        ],
-      },
-      { title: "Support", href: "/platform/support", icon: LifeBuoy },
-      {
-        title: "Announcements",
-        href: "/platform/announcements",
-        icon: Megaphone,
-      },
+      { title: "Institutes", href: "/platform/institutes", icon: Building2 },
     ],
   },
   {
-    label: "Business",
+    label: "Product",
     items: [
       { title: "Plans & pricing", href: "/platform/plans", icon: Tags },
-      { title: "Billing", href: "/platform/billing", icon: Receipt },
       { title: "Modules", href: "/platform/modules", icon: Blocks },
       { title: "AI usage", href: "/platform/ai", icon: Sparkles },
     ],
   },
   {
     label: "System",
-    items: [
-      { title: "Team", href: "/platform/team", icon: UsersRound },
-      { title: "System", href: "/platform/system", icon: Activity },
-    ],
+    items: [{ title: "Team", href: "/platform/team", icon: UsersRound }],
   },
 ]
 
@@ -361,6 +429,7 @@ export const navigation: Record<Portal, NavGroup[]> = {
   admin: adminNav,
   trainer: trainerNav,
   student: studentNav,
+  parent: parentNav,
   platform: platformNav,
 }
 

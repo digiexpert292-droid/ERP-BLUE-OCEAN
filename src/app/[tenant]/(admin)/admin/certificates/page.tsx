@@ -6,30 +6,18 @@ import { Card, CardContent } from "@/components/ui/card"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { RegisterTable } from "@/components/certificates/register"
-import {
-  certificateTemplates,
-  certificates,
-  templateById,
-} from "@/lib/mock/exams"
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
+import { getContext } from "@/server/context/context"
+import { certificateRegister } from "@/server/modules/certificates/register"
 
 export const metadata: Metadata = { title: "Certificate register" }
 
-export default function CertificatesPage() {
-  const count = (s: string) => certificates.filter((c) => c.status === s).length
+async function Register() {
+  const { rows, templates } = await certificateRegister(await getContext())
+  const count = (s: string) => rows.filter((c) => c.status === s).length
   return (
     <>
-      <PageHeader
-        title="Certificate register"
-        description="Every certificate issued, with its number and QR check. Cancel or re-issue from a certificate's page."
-        actions={
-          <Button
-            nativeButton={false}
-            render={<Link href="/admin/certificates/issue" />}
-          >
-            <FilePlus2 /> Issue certificates
-          </Button>
-        }
-      />
       <div className="mb-4 grid gap-4 sm:grid-cols-3">
         <StatCard
           label="Valid"
@@ -52,22 +40,31 @@ export default function CertificatesPage() {
       </div>
       <Card className="gap-0 py-0">
         <CardContent className="p-4">
-          <RegisterTable
-            data={certificates.map((c) => ({
-              number: c.number,
-              studentId: c.studentId,
-              studentName: c.studentName,
-              template: templateById(c.templateId)!.name,
-              course: c.course,
-              batch: c.batch,
-              award: c.award,
-              issued: c.issued,
-              status: c.status,
-            }))}
-            templates={certificateTemplates.map((t) => t.name)}
-          />
+          <RegisterTable data={rows} templates={templates} />
         </CardContent>
       </Card>
+    </>
+  )
+}
+
+export default function CertificatesPage() {
+  return (
+    <>
+      <PageHeader
+        title="Certificate register"
+        description="Every certificate issued, with its number and QR check. Cancel or re-issue from a certificate's page."
+        actions={
+          <Button
+            nativeButton={false}
+            render={<Link href="/admin/certificates/issue" />}
+          >
+            <FilePlus2 /> Issue certificates
+          </Button>
+        }
+      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Register />
+      </Suspense>
     </>
   )
 }

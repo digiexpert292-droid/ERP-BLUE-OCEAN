@@ -1,7 +1,8 @@
 "use client"
 
-import { useMemo, useState } from "react"
-import { AlertTriangle, CheckCircle2, Globe, Plus, Video } from "lucide-react"
+import { useMemo, useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
+import { AlertTriangle, CheckCircle2, Plus, Video } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -26,29 +27,29 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useTimeZone } from "@/components/layout/time-zone-select"
 import {
   findClashes,
-  weekdays,
-  type Slot,
+  timesInOrder,
+  weekdays as allWeekdays,
+  type SlotLike,
   type Weekday,
-} from "@/lib/mock/schedule"
+} from "@/lib/schedule-rules"
 import {
-  TODAY,
   addDays,
+  campusToday,
   minutes,
   startOfWeek,
-  zoneShort,
   zonedTime,
 } from "@/lib/time"
+import { createSlot, deleteSlot } from "@/server/modules/schedule/actions"
+import type {
+  SlotView,
+  TimetableChoices,
+} from "@/server/modules/schedule/slots"
 import { cn } from "@/lib/utils"
 
-export type BatchInfo = {
-  id: string
-  code: string
-  course: string
-  roomId: string
-  trainerIds: string[]
-  online: boolean
-}
+type Slot = SlotView
+export type BatchInfo = TimetableChoices["batches"][number]
 type Option = { value: string; label: string }
+type RoomOption = TimetableChoices["rooms"][number]
 
 type View = "batch" | "trainer" | "room"
 
@@ -66,26 +67,25 @@ const palette = [
 const HOUR_PX = 56
 
 type TimetableGridProps = {
+  /** Already limited to what the viewer may see (server side). */
   slots: Slot[]
   batches: BatchInfo[]
   trainers: Option[]
-  rooms: Option[]
+  rooms: RoomOption[]
   /** Admin view: filter switcher and "Add class slot" with clash check. */
   editable?: boolean
-  /** Show only these batch ids (trainer and student timetables). */
-  onlyBatchIds?: string[]
 }
 
 export function TimetableGrid({
-  slots: initial,
+  slots,
   batches,
   trainers,
   rooms,
   editable,
-  onlyBatchIds,
 }: TimetableGridProps) {
   const zone = useTimeZone()
-  const [slots, setSlots] = useState(initial)
+  const router = useRouter()
+  const [removing, startRemoving] = useTransition()
   const [view, setView] = useState<View>("batch")
   const [filter, setFilter] = useState<string>("all")
   const [selected, setSelected] = useState<Slot | null>(null)
@@ -97,18 +97,18 @@ export function TimetableGrid({
   )
   const colorOf = (batchId: string) =>
     palette[batches.findIndex((b) => b.id === batchId) % palette.length]!
-  const weekStart = startOfWeek(TODAY)
-  const dateOf = (day: Weekday) => addDays(weekStart, weekdays.indexOf(day))
+  const today = campusToday()
+  const weekStart = startOfWeek(today)
+  const dateOf = (day: Weekday) => addDays(weekStart, allWeekdays.indexOf(day))
 
   const visible = slots.filter((s) => {
-    if (onlyBatchIds && !onlyBatchIds.includes(s.batchId)) return false
     if (filter === "all") return true
     if (view === "batch") return s.batchId === filter
     if (view === "trainer") return s.trainerIds.includes(filter)
     return s.roomId === filter
   })
 
-  // Visible hour range follows the viewer's zone (e.g. 09:00 PKT is 05:00 in Spain).
+  // Visible hour range in campus time.
   const local = (s: Slot, t: string) =>
     minutes(zonedTime(dateOf(s.day), t, zone))
   const starts = visible.map((s) => local(s, s.start))
@@ -120,13 +120,19 @@ export function TimetableGrid({
     (_, i) => firstHour + i,
   )
 
-  const clashes = slots.flatMap((s) =>
-    findClashes(s, slots).map((c) => ({ a: s, c })),
+  // Saved slots should never clash; this flags any that do (e.g. a batch's
+  // room changed after its classes were set). Each pair is counted once.
+  const clashing = slots.flatMap((a) =>
+    slots
+      .filter((b) => a.id < b.id && findClashes(a, [b]).length)
+      .map((b) => [a.id, b.id]),
   )
-  // Each clashing pair is found from both sides, so count unique pairs.
-  const clashPairs = new Set(
-    clashes.map((x) => [x.a.id, x.c.slot.id].sort().join("|")),
-  ).size
+  const clashIds = new Set(clashing.flat())
+  const clashPairs = clashing.length
+  // Sunday shows only when a class meets on it.
+  const weekdays = visible.some((s) => s.day === "Sun")
+    ? allWeekdays
+    : allWeekdays.filter((d) => d !== "Sun")
 
   const filterOptions: Option[] =
     view === "batch"
@@ -189,17 +195,17 @@ export function TimetableGrid({
           <span
             className={cn(
               "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium",
-              clashes.length
+              clashPairs
                 ? "bg-destructive/10 text-destructive"
                 : "bg-success/10 text-success",
             )}
           >
-            {clashes.length ? (
+            {clashPairs ? (
               <AlertTriangle className="size-3.5" />
             ) : (
               <CheckCircle2 className="size-3.5" />
             )}
-            {clashes.length
+            {clashPairs
               ? `${clashPairs} clash${clashPairs > 1 ? "es" : ""}`
               : "No clashes"}
           </span>
@@ -209,18 +215,17 @@ export function TimetableGrid({
         </div>
       )}
 
-      <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Globe className="size-3.5" /> Times shown in {zoneShort(zone)}
-        {zone !== "Asia/Karachi" && " (campus runs on PKT)"}. Change the zone
-        from the top bar.
-      </p>
-
       <Card className="gap-0 overflow-x-auto p-0">
-        <div className="grid min-w-[760px] grid-cols-[56px_repeat(6,1fr)]">
+        <div
+          className="grid min-w-[760px]"
+          style={{
+            gridTemplateColumns: `56px repeat(${weekdays.length}, 1fr)`,
+          }}
+        >
           <div className="border-b bg-muted/50" />
           {weekdays.map((d) => {
             const date = dateOf(d)
-            const isToday = date === TODAY
+            const isToday = date === today
             return (
               <div
                 key={d}
@@ -273,12 +278,12 @@ export function TimetableGrid({
               ))}
               {layoutLanes(visible.filter((s) => s.day === d)).map(
                 ({ slot: s, lane, lanes }) => {
-                  const b = batchMap.get(s.batchId)!
+                  const b = batchMap.get(s.batchId)
                   const top =
                     ((local(s, s.start) - firstHour * 60) / 60) * HOUR_PX
                   const height =
                     ((local(s, s.end) - local(s, s.start)) / 60) * HOUR_PX
-                  const clash = clashes.some((x) => x.a.id === s.id)
+                  const clash = clashIds.has(s.id)
                   return (
                     <button
                       key={s.id}
@@ -300,11 +305,11 @@ export function TimetableGrid({
                         {zonedTime(dateOf(d), s.start, zone)}–
                         {zonedTime(dateOf(d), s.end, zone)}
                       </p>
-                      <p className="truncate font-medium">{b.code}</p>
+                      <p className="truncate font-medium">{s.batch}</p>
                       {height > 70 && (
                         <p className="truncate opacity-75">{s.room}</p>
                       )}
-                      {b.online && height > 90 && (
+                      {(s.roomOnline || b?.online) && height > 90 && (
                         <p className="mt-0.5 inline-flex items-center gap-1 opacity-75">
                           <Video className="size-3" /> Online
                         </p>
@@ -323,48 +328,41 @@ export function TimetableGrid({
           {selected && (
             <>
               <DialogHeader>
-                <DialogTitle>
-                  {batchMap.get(selected.batchId)!.code}
-                </DialogTitle>
-                <DialogDescription>
-                  {batchMap.get(selected.batchId)!.course}
-                </DialogDescription>
+                <DialogTitle>{selected.batch}</DialogTitle>
+                <DialogDescription>{selected.course}</DialogDescription>
               </DialogHeader>
               <dl className="grid grid-cols-[100px_1fr] gap-y-2 text-sm">
                 <dt className="text-muted-foreground">When</dt>
                 <dd>
                   Every {selected.day},{" "}
                   {zonedTime(dateOf(selected.day), selected.start, zone)}–
-                  {zonedTime(dateOf(selected.day), selected.end, zone)}{" "}
-                  {zoneShort(zone)}
-                </dd>
-                <dt className="text-muted-foreground">Campus time</dt>
-                <dd>
-                  {selected.start}–{selected.end} PKT
+                  {zonedTime(dateOf(selected.day), selected.end, zone)}
                 </dd>
                 <dt className="text-muted-foreground">Room</dt>
                 <dd>{selected.room}</dd>
                 <dt className="text-muted-foreground">Trainer</dt>
-                <dd>
-                  {selected.trainerIds
-                    .map((t) => trainers.find((o) => o.value === t)?.label)
-                    .join(", ") || "Not assigned"}
-                </dd>
+                <dd>{selected.trainers.join(", ") || "Not assigned"}</dd>
               </dl>
               {editable && (
                 <DialogFooter>
                   <Button
                     variant="outline"
-                    onClick={() => {
-                      setSlots((list) =>
-                        list.filter((s) => s.id !== selected.id),
-                      )
-                      toast.success("Class slot removed", {
-                        description:
-                          "Students and trainer are notified. (Demo)",
+                    disabled={removing}
+                    onClick={() =>
+                      startRemoving(async () => {
+                        const result = await deleteSlot({ slotId: selected.id })
+                        if (!result.ok) {
+                          toast.error(result.error)
+                          return
+                        }
+                        const n = result.data.removed
+                        toast.success("Class slot removed", {
+                          description: `${n} upcoming class${n === 1 ? "" : "es"} removed; held classes stay.`,
+                        })
+                        setSelected(null)
+                        router.refresh()
                       })
-                      setSelected(null)
-                    }}
+                    }
                   >
                     Remove slot
                   </Button>
@@ -382,13 +380,7 @@ export function TimetableGrid({
           slots={slots}
           batches={batches}
           rooms={rooms}
-          onAdd={(slot) => {
-            setSlots((list) => [...list, slot])
-            toast.success(
-              `Class added for ${batchMap.get(slot.batchId)!.code}`,
-              { description: "Students see it in their timetable. (Demo)" },
-            )
-          }}
+          onAdded={() => router.refresh()}
         />
       )}
     </div>
@@ -401,15 +393,17 @@ function AddSlotDialog({
   slots,
   batches,
   rooms,
-  onAdd,
+  onAdded,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   slots: Slot[]
   batches: BatchInfo[]
-  rooms: Option[]
-  onAdd: (slot: Slot) => void
+  rooms: RoomOption[]
+  onAdded: () => void
 }) {
+  const [saving, startSaving] = useTransition()
+  const [serverError, setServerError] = useState<string | null>(null)
   const [batchId, setBatchId] = useState<string | null>(null)
   const [day, setDay] = useState<Weekday>("Mon")
   const [start, setStart] = useState("09:00")
@@ -418,21 +412,50 @@ function AddSlotDialog({
 
   const batch = batches.find((b) => b.id === batchId)
   const room = roomId ?? batch?.roomId ?? null
-  const validTime = minutes(end) > minutes(start)
-  const candidate =
-    batch && room && validTime
+  const roomInfo = rooms.find((r) => r.value === room)
+  const validTime = timesInOrder(start, end)
+  const candidate: SlotLike | null =
+    batch && validTime
       ? {
           batchId: batch.id,
           day,
           start,
           end,
           roomId: room,
+          roomName: roomInfo?.label ?? "No room",
+          roomOnline: !!roomInfo?.online,
           trainerIds: batch.trainerIds,
+          label: `${batch.code} · ${day} ${start}–${end}`,
         }
       : null
   const clashes = candidate ? findClashes(candidate, slots) : []
   const batchItems = batches.map((b) => ({ value: b.id, label: b.code }))
-  const dayItems = weekdays.map((d) => ({ value: d, label: d }))
+  const dayItems = allWeekdays.map((d) => ({ value: d, label: d }))
+  const roomItems = rooms.map(({ value, label }) => ({ value, label }))
+
+  const add = () =>
+    startSaving(async () => {
+      if (!candidate || !batch) return
+      setServerError(null)
+      const result = await createSlot({
+        batchId: batch.id,
+        day,
+        start,
+        end,
+        roomId: roomId ?? "",
+      })
+      if (!result.ok) {
+        setServerError(
+          Object.values(result.fieldErrors ?? {})[0]?.[0] ?? result.error,
+        )
+        return
+      }
+      toast.success(`Class added for ${batch.code}`, {
+        description: `${result.data.sessions} classes scheduled to the batch end.`,
+      })
+      onOpenChange(false)
+      onAdded()
+    })
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -440,7 +463,7 @@ function AddSlotDialog({
         <DialogHeader>
           <DialogTitle>Add class slot</DialogTitle>
           <DialogDescription>
-            Weekly class in campus time (PKT). Clashes are checked as you type.
+            Weekly class. Clashes are checked as you type.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -489,14 +512,14 @@ function AddSlotDialog({
             <FieldLabel htmlFor="slot-room">Room</FieldLabel>
             <Select
               value={room}
-              items={rooms}
+              items={roomItems}
               onValueChange={(v) => setRoomId(v)}
             >
               <SelectTrigger id="slot-room" className="w-full">
                 <SelectValue placeholder="Batch default" />
               </SelectTrigger>
               <SelectContent>
-                {rooms.map((o) => (
+                {roomItems.map((o) => (
                   <SelectItem key={o.value} value={o.value}>
                     {o.label}
                   </SelectItem>
@@ -560,23 +583,21 @@ function AddSlotDialog({
             End time must be after the start time.
           </p>
         )}
+        {serverError && (
+          <p className="text-sm text-destructive" role="alert">
+            {serverError}
+          </p>
+        )}
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button
-            disabled={!candidate || clashes.length > 0}
-            onClick={() => {
-              onAdd({
-                ...candidate!,
-                id: `${candidate!.batchId}-${day}-${start}`,
-                room: rooms.find((r) => r.value === candidate!.roomId)!.label,
-              })
-              onOpenChange(false)
-            }}
+            disabled={!candidate || clashes.length > 0 || saving}
+            onClick={add}
           >
-            Add slot
+            {saving ? "Saving…" : "Add slot"}
           </Button>
         </DialogFooter>
       </DialogContent>

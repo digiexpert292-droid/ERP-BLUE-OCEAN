@@ -1,3 +1,5 @@
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import type { Metadata } from "next"
 import { PageHeader } from "@/components/shared/page-header"
 import { InstituteForm } from "@/components/settings/settings-forms"
@@ -5,7 +7,7 @@ import { getTenant } from "@/lib/tenant-server"
 
 export const metadata: Metadata = { title: "Institute settings" }
 
-export default async function InstituteSettingsPage({
+async function InstituteSettingsPageContent({
   params,
 }: PageProps<"/[tenant]/admin/settings">) {
   const { branding, settings } = await getTenant(params)
@@ -13,7 +15,7 @@ export default async function InstituteSettingsPage({
     <>
       <PageHeader
         title="Institute"
-        description="Name, contact details and campus-wide rules."
+        description="Name, contact details and student ID prefix."
       />
       <InstituteForm
         initial={{
@@ -24,13 +26,22 @@ export default async function InstituteSettingsPage({
           email: settings.supportEmail,
           website: settings.website,
           portal: settings.portalUrl,
-          timeZone: settings.timeZone,
           studentIdPrefix: settings.studentIdPrefix,
-          attendanceLimit: "75",
-          idleMinutes: "15",
-          staff2fa: true,
+          bankTitle: settings.bank?.title ?? "",
+          bankName: settings.bank?.bank ?? "",
+          iban: settings.bank?.iban ?? "",
         }}
       />
     </>
+  )
+}
+
+export default function InstituteSettingsPage(
+  props: PageProps<"/[tenant]/admin/settings">,
+) {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <InstituteSettingsPageContent {...props} />
+    </Suspense>
   )
 }

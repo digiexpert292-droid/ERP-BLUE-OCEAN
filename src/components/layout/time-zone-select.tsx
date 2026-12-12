@@ -1,77 +1,13 @@
 "use client"
 
-import { useSyncExternalStore } from "react"
-import { Globe } from "lucide-react"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { useOptionalTenant } from "@/components/layout/tenant-provider"
 
-// Campus time zones from the plan: Pakistan, Saudi Arabia, Spain/Portugal.
-export const timeZones = [
-  { value: "Asia/Karachi", label: "Pakistan (PKT)", short: "PKT" },
-  { value: "Asia/Riyadh", label: "Saudi Arabia (AST)", short: "AST" },
-  { value: "Europe/Madrid", label: "Spain (CET)", short: "CET" },
-  { value: "Europe/Lisbon", label: "Portugal (WET)", short: "WET" },
-]
+// The institute runs in one time zone (Settings › Institute); there is no
+// per-person picker.
 
-const STORAGE_KEY = "bo-time-zone"
-const DEFAULT_ZONE = timeZones[0]!.value
-const listeners = new Set<() => void>()
+const DEFAULT_ZONE = "Asia/Karachi"
 
-function readZone() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (saved && timeZones.some((z) => z.value === saved)) return saved
-  } catch {}
-  return DEFAULT_ZONE
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-/** The viewer's chosen time zone (saved in this browser). */
+/** The institute's time zone. */
 export function useTimeZone() {
-  return useSyncExternalStore(subscribe, readZone, () => DEFAULT_ZONE)
-}
-
-export function TimeZoneSelect() {
-  const zone = useTimeZone()
-
-  function change(value: string | null) {
-    if (!value) return
-    try {
-      localStorage.setItem(STORAGE_KEY, value)
-    } catch {}
-    listeners.forEach((l) => l())
-  }
-
-  return (
-    <Select
-      value={zone}
-      onValueChange={change}
-      items={timeZones.map((z) => ({ value: z.value, label: z.short }))}
-    >
-      <SelectTrigger
-        size="sm"
-        aria-label="Time zone"
-        className="hidden gap-1 sm:flex"
-      >
-        <Globe className="size-3.5 text-muted-foreground" />
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent align="end">
-        {timeZones.map((z) => (
-          <SelectItem key={z.value} value={z.value}>
-            {z.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
+  return useOptionalTenant()?.settings.timeZone ?? DEFAULT_ZONE
 }

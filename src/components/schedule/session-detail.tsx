@@ -18,38 +18,29 @@ import {
   SessionActions,
 } from "@/components/schedule/session-panels"
 import { ZonedRange } from "@/components/schedule/zoned-time"
-import { batchById, courseById, roomById } from "@/lib/mock/academics"
-import { slots } from "@/lib/mock/schedule"
-import {
-  NOW_TIME,
-  attendanceFor,
-  trainerName,
-  type ClassSession,
-} from "@/lib/mock/sessions"
-import { TODAY, campusInstant, formatDate, minutes } from "@/lib/time"
+import { formatDate } from "@/lib/time"
+import type { SessionDetail as Detail } from "@/server/modules/schedule/sessions"
 
 type SessionDetailProps = {
-  session: ClassSession
+  session: Detail
   portal: "admin" | "trainer"
   /** Trainer switch "Edit attendance after 24 hours". */
   canEditLate?: boolean
+  /** Trainer switch "Reschedule / cancel classes" (admins always may). */
+  canSchedule?: boolean
+  /** Allergy or condition alerts by student id (health module on). */
+  healthAlerts?: Record<string, string>
 }
 
 function lockReason(
-  s: ClassSession,
+  s: Detail,
   portal: SessionDetailProps["portal"],
   canEditLate: boolean,
 ) {
   if (s.status === "Cancelled")
     return "This class was cancelled, so attendance is not taken."
-  const notStarted =
-    s.date > TODAY || (s.date === TODAY && minutes(s.start) > minutes(NOW_TIME))
-  if (notStarted) return "Attendance opens when the class starts."
-  const hoursSinceEnd =
-    (campusInstant(TODAY, NOW_TIME).getTime() -
-      campusInstant(s.date, s.end).getTime()) /
-    3_600_000
-  if (portal === "trainer" && hoursSinceEnd > 24 && !canEditLate)
+  if (s.status === "Scheduled") return "Attendance opens when the class starts."
+  if (portal === "trainer" && s.hoursSinceEnd > 24 && !canEditLate)
     return "More than 24 hours have passed. Ask the coordinator to change this attendance."
   return undefined
 }
@@ -59,10 +50,9 @@ export function SessionDetail({
   session: s,
   portal,
   canEditLate = false,
+  canSchedule = portal === "admin",
+  healthAlerts,
 }: SessionDetailProps) {
-  const batch = batchById(s.batchId)
-  const course = courseById(batch.courseId)
-  const room = roomById(s.roomId)
   const upcoming = s.status === "Scheduled" || s.status === "Live"
 
   return (
@@ -72,7 +62,7 @@ export function SessionDetail({
         backLabel={portal === "admin" ? "Classes" : "Today"}
         icon={Presentation}
         title={s.topic}
-        subtitle={`${batch.code} · ${course.name}`}
+        subtitle={`${s.batch} · ${s.course}`}
         badges={<StatusBadge status={s.status} />}
         meta={[
           {
@@ -84,11 +74,8 @@ export function SessionDetail({
               year: "numeric",
             }),
           },
-          {
-            icon: room.type === "Online" ? Monitor : DoorOpen,
-            label: room.name,
-          },
-          { icon: UserRound, label: trainerName(s) },
+          { icon: s.roomOnline ? Monitor : DoorOpen, label: s.room },
+          { icon: UserRound, label: s.trainers.join(", ") || "No trainer yet" },
         ]}
         actions={
           <>
@@ -101,16 +88,12 @@ export function SessionDetail({
                 <Video /> {s.status === "Live" ? "Join now" : "Join link"}
               </Button>
             )}
-            {s.status === "Scheduled" && (
+            {s.status === "Scheduled" && canSchedule && (
               <SessionActions
                 sessionId={s.id}
-                batchId={s.batchId}
                 date={s.date}
                 start={s.start}
                 end={s.end}
-                roomId={s.roomId}
-                trainerIds={batch.trainerIds}
-                slots={slots}
               />
             )}
           </>
@@ -122,9 +105,6 @@ export function SessionDetail({
           <span className="inline-flex items-center gap-2">
             <Clock className="size-4 text-muted-foreground" />
             <ZonedRange date={s.date} start={s.start} end={s.end} />
-            <span className="text-xs text-muted-foreground">
-              ({s.start}–{s.end} PKT)
-            </span>
           </span>
           {s.joinUrl && (
             <span className="inline-flex min-w-0 items-center gap-2">
@@ -141,7 +121,7 @@ export function SessionDetail({
           )}
           {s.rescheduledFrom && (
             <span className="inline-flex items-center gap-2 text-warning">
-              <History className="size-4" /> Moved from {s.rescheduledFrom} PKT
+              <History className="size-4" /> Moved from {s.rescheduledFrom}
             </span>
           )}
           {s.cancelReason && (
@@ -154,11 +134,15 @@ export function SessionDetail({
 
       <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
         <AttendanceMarker
-          initial={attendanceFor(s)}
+          sessionId={s.id}
+          initial={s.roster}
           lockedReason={lockReason(s, portal, canEditLate)}
           linkStudents={portal === "admin"}
+          healthAlerts={healthAlerts}
         />
         <ClassRecordPanel
+          sessionId={s.id}
+          topic={s.topic}
           recordingUrl={s.recordingUrl}
           notes={s.notes}
           editable={s.status === "Completed" || s.status === "Live"}

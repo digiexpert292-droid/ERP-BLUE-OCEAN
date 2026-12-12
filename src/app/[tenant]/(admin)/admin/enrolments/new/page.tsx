@@ -1,12 +1,19 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { BackButton } from "@/components/shared/profile-header"
 import { EnrolmentWizard } from "@/components/academics/enrolment-wizard"
-import { batchById } from "@/lib/mock/academics"
-import { feePlans, nextInvoiceNumber } from "@/lib/mock/finance"
-import { students } from "@/lib/mock/people"
+import { getContext } from "@/server/context/context"
+import { enrolmentChoices } from "@/server/modules/enrolments/enrolments"
 
 export const metadata: Metadata = { title: "New enrolment" }
+
+async function Wizard() {
+  return (
+    <EnrolmentWizard choices={await enrolmentChoices(await getContext())} />
+  )
+}
 
 export default function NewEnrolmentPage() {
   return (
@@ -15,17 +22,11 @@ export default function NewEnrolmentPage() {
       <PageHeader
         className="mt-2"
         title="New enrolment"
-        description="Student → course → batch → fee plan. The invoice is created from the course fee plan."
+        description="Student → course → batch → fee plan. The invoice and its instalments are created with the enrolment."
       />
-      <EnrolmentWizard
-        students={students.map((s) => ({
-          id: s.id,
-          name: s.name,
-          sub: batchById(s.batchId).code,
-        }))}
-        feePlans={feePlans}
-        invoiceNumber={nextInvoiceNumber()}
-      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Wizard />
+      </Suspense>
     </>
   )
 }

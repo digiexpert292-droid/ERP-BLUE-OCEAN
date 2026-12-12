@@ -15,6 +15,8 @@ const cinzel = Cinzel({
   weight: ["600", "700"],
 })
 
+// Headings on institutes' public home pages.
+
 export const metadata: Metadata = {
   title: { default: PRODUCT.name, template: `%s · ${PRODUCT.name}` },
   description: PRODUCT.description,

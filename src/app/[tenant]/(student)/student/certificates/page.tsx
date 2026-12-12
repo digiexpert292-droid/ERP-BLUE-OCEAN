@@ -6,40 +6,34 @@ import { SectionTitle } from "@/components/shared/info-list"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { CertificateDialog } from "@/components/certificates/certificate-dialog"
-import {
-  certificateTemplates,
-  certificatesFor,
-  eligibility,
-  templateById,
-} from "@/lib/mock/exams"
-import { CURRENT_STUDENT_ID, studentById } from "@/lib/mock/people"
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
+import { getContext } from "@/server/context/context"
+import { myCertificates } from "@/server/modules/certificates/register"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 export const metadata: Metadata = { title: "Certificates" }
 
-export default function StudentCertificatesPage() {
-  const s = studentById(CURRENT_STUDENT_ID)!
-  const mine = certificatesFor(s.id).filter((c) => c.status === "Valid")
-  const award = certificateTemplates[0]!
-  const e = eligibility(s, award)
-  const checks = [
-    { label: "All units passed", check: e.results },
-    { label: "Attendance", check: e.attendance },
-    { label: "Fees", check: e.fees },
-  ]
-
+async function Content() {
+  const [me] = await myCertificates(await getContext())
+  if (!me)
+    return (
+      <EmptyState
+        icon={Award}
+        title="No certificates yet"
+        description="Your certificates appear here once they are issued."
+      />
+    )
+  const mine = me.certificates
+  const checks = me.checks
   return (
     <>
-      <PageHeader
-        title="Certificates"
-        description="Download your certificates. Each one has a QR code anyone can scan to check it."
-      />
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <div className="grid content-start gap-3">
           {mine.length ? (
             mine.map((c) => {
-              const t = templateById(c.templateId)!
+              const t = c.template
               return (
                 <Card key={c.number}>
                   <CardContent className="flex flex-wrap items-center gap-4">
@@ -55,7 +49,7 @@ export default function StudentCertificatesPage() {
                         {c.number}
                       </p>
                     </div>
-                    <CertificateDialog template={t} data={c} />
+                    <CertificateDialog template={t} data={c.data} />
                   </CardContent>
                 </Card>
               )
@@ -98,13 +92,27 @@ export default function StudentCertificatesPage() {
             </ul>
             <div className="mt-4">
               <StatusBadge
-                status={e.eligible ? "Ready to issue" : "In progress"}
-                tone={e.eligible ? "success" : "info"}
+                status={me.ready ? "Ready to issue" : "In progress"}
+                tone={me.ready ? "success" : "info"}
               />
             </div>
           </CardContent>
         </Card>
       </div>
+    </>
+  )
+}
+
+export default function StudentCertificatesPage() {
+  return (
+    <>
+      <PageHeader
+        title="Certificates"
+        description="Download your certificates. Each one has a QR code anyone can scan to check it."
+      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Content />
+      </Suspense>
     </>
   )
 }

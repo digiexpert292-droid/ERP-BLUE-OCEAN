@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import Link from "next/link"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Ban, ExternalLink, RefreshCw } from "lucide-react"
@@ -19,8 +20,13 @@ import { Textarea } from "@/components/ui/textarea"
 import { DataTable, SortableHeader } from "@/components/shared/data-table"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
-import type { CertificateStatus } from "@/lib/mock/exams"
+import type { CertificateStatus } from "@/lib/exam-rules"
 import { formatDate } from "@/lib/time"
+import type { RegisterRow } from "@/server/modules/certificates/register"
+import {
+  cancelCertificate,
+  reissueCertificate,
+} from "@/server/modules/certificates/actions"
 
 export const certificateTone: Record<CertificateStatus, StatusTone> = {
   Valid: "success",
@@ -28,17 +34,7 @@ export const certificateTone: Record<CertificateStatus, StatusTone> = {
   Replaced: "neutral",
 }
 
-export type RegisterRow = {
-  number: string
-  studentId: string
-  studentName: string
-  template: string
-  course: string
-  batch: string
-  award?: string
-  issued: string
-  status: CertificateStatus
-}
+export type { RegisterRow }
 
 const columns: ColumnDef<RegisterRow>[] = [
   {
@@ -60,11 +56,11 @@ const columns: ColumnDef<RegisterRow>[] = [
     cell: ({ row }) => (
       <PersonCell
         name={row.original.studentName}
-        sub={row.original.studentId}
+        sub={row.original.studentNo}
       />
     ),
   },
-  { accessorKey: "studentId", header: "Student ID" },
+  { accessorKey: "studentNo", header: "Student ID" },
   {
     accessorKey: "course",
     header: "Course",
@@ -118,7 +114,7 @@ export function RegisterTable({
       data={data}
       searchPlaceholder="Search number, student, course…"
       exportFileName="certificate-register"
-      columnVisibility={{ studentId: false, batch: false }}
+      columnVisibility={{ studentNo: false, batch: false }}
       filters={[
         {
           columnId: "status",
@@ -134,31 +130,38 @@ export function RegisterTable({
 /** Cancel (with reason) or re-issue under a new number; the old one shows as replaced. */
 export function CertificateActions({
   number,
-  initial,
-  nextNumber,
+  status,
+  canEdit,
 }: {
   number: string
-  initial: CertificateStatus
-  nextNumber: string
+  status: CertificateStatus
+  canEdit: boolean
 }) {
-  const [status, setStatus] = useState(initial)
+  const router = useRouter()
+  const [pending, start] = useTransition()
   const [mode, setMode] = useState<"cancel" | "reissue" | null>(null)
   const [reason, setReason] = useState("")
 
   function confirm() {
-    if (mode === "cancel") {
-      setStatus("Cancelled")
-      toast.success(`${number} cancelled`, {
-        description: "The verify page now shows it as cancelled. (Demo)",
-      })
-    } else {
-      setStatus("Replaced")
-      toast.success(`Re-issued as ${nextNumber}`, {
-        description: `${number} now points to the new certificate on the verify page. (Demo)`,
-      })
-    }
-    setMode(null)
-    setReason("")
+    start(async () => {
+      if (mode === "cancel") {
+        const r = await cancelCertificate({ number, reason })
+        if (!r.ok) return void toast.error(r.error)
+        toast.success(`${number} cancelled`, {
+          description: "The verify page now shows it as cancelled.",
+        })
+        router.refresh()
+      } else {
+        const r = await reissueCertificate({ number, reason })
+        if (!r.ok) return void toast.error(r.error)
+        toast.success(`Re-issued as ${r.data.number}`, {
+          description: `${number} now points to the new certificate on the verify page.`,
+        })
+        router.push(`/admin/certificates/${r.data.number}`)
+      }
+      setMode(null)
+      setReason("")
+    })
   }
 
   return (
@@ -171,7 +174,7 @@ export function CertificateActions({
       >
         <ExternalLink /> Verify page
       </Button>
-      {status === "Valid" && (
+      {canEdit && status === "Valid" && (
         <>
           <Button variant="outline" onClick={() => setMode("reissue")}>
             <RefreshCw /> Re-issue
@@ -190,7 +193,7 @@ export function CertificateActions({
             <DialogDescription>
               {mode === "cancel"
                 ? "The certificate stays in the register and shows as cancelled when scanned."
-                : `A corrected copy gets number ${nextNumber}; this one is marked replaced.`}
+                : "A corrected copy gets a new number; this one is marked replaced."}
             </DialogDescription>
           </DialogHeader>
           <Field>
@@ -213,7 +216,7 @@ export function CertificateActions({
             </Button>
             <Button
               variant={mode === "cancel" ? "destructive" : "default"}
-              disabled={reason.trim().length < 5}
+              disabled={pending || reason.trim().length < 5}
               onClick={confirm}
             >
               {mode === "cancel" ? "Cancel certificate" : "Re-issue"}

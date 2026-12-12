@@ -1,0 +1,410 @@
+import "server-only"
+import { z } from "zod"
+import {
+  hoursBetween,
+  isLate,
+  lateBy,
+  monthEnd,
+  monthStart,
+  type StaffMark,
+} from "@/lib/hr-rules"
+import { addDays, campusClock, campusInstant, campusToday } from "@/lib/time"
+import {
+  ActionError,
+  runAction,
+  type ActionResult,
+} from "@/server/actions/define-action"
+import type { Context } from "@/server/context/context"
+import type { TenantDb, TenantTx } from "@/server/db/tenant-scope"
+import { requirePermission } from "@/server/guards/guards"
+import { dateOf, isoDay, loadPeople } from "./people"
+import { runSelfAction } from "./self"
+
+// Staff attendance: one row per person per day. People check themselves in
+// and out (source "web"); HR corrects a day with a note (source "manual").
+// Trainers' taught hours come from their COMPLETED class sessions.
+
+type Db = TenantDb | TenantTx
+
+const markLabel: Record<string, StaffMark> = {
+  PRESENT: "Present",
+  LATE: "Late",
+  HALF_DAY: "Half day",
+  ABSENT: "Absent",
+  ON_LEAVE: "On leave",
+  HOLIDAY: "Holiday",
+}
+const markEnum = {
+  Present: "PRESENT",
+  Late: "LATE",
+  "Half day": "HALF_DAY",
+  Absent: "ABSENT",
+  "On leave": "ON_LEAVE",
+  Holiday: "HOLIDAY",
+} as const
+
+/** Approved leave covering `date`, per user. */
+async function leaveOn(db: Db, date: string, userIds?: string[]) {
+  const rows = await db.leaveRequest.findMany({
+    where: {
+      status: "APPROVED",
+      fromDate: { lte: dateOf(date) },
+      toDate: { gte: dateOf(date) },
+      ...(userIds ? { userId: { in: userIds } } : {}),
+    },
+    select: { userId: true, type: true, toDate: true },
+  })
+  return new Map(rows.map((r) => [r.userId, r]))
+}
+
+/** Hours of COMPLETED class sessions in a month, per trainer user id. */
+export async function hoursTaught(
+  db: Db,
+  month: string,
+): Promise<Map<string, number>> {
+  const from = campusInstant(monthStart(month), "00:00")
+  const to = campusInstant(addDays(monthEnd(month), 1), "00:00")
+  const sessions = await db.classSession.findMany({
+    where: {
+      status: "COMPLETED",
+      startsAt: { gte: from, lt: to },
+      trainer: { userId: { not: null } },
+    },
+    select: {
+      startsAt: true,
+      endsAt: true,
+      trainer: { select: { userId: true } },
+    },
+  })
+  const hours = new Map<string, number>()
+  for (const s of sessions) {
+    const id = s.trainer!.userId!
+    const h = (s.endsAt.getTime() - s.startsAt.getTime()) / 3_600_000
+    hours.set(id, (hours.get(id) ?? 0) + h)
+  }
+  for (const [id, h] of hours) hours.set(id, Math.round(h * 10) / 10)
+  return hours
+}
+
+export type TodayStatus = StaffMark | "Not in yet"
+
+export type TodayRow = {
+  userId: string
+  name: string
+  designation: string
+  href: string
+  checkIn?: string
+  checkOut?: string
+  status: TodayStatus
+  lateBy: number
+  leaveNote?: string
+  isSelf: boolean
+}
+
+/** Today's row for each person who checks in (monthly pay). Needs "staff" view. */
+export async function attendanceToday(ctx: Context): Promise<TodayRow[]> {
+  await requirePermission(ctx, "staff", "view")
+  const today = campusToday()
+  const people = (await loadPeople(ctx.db)).filter(
+    (p) => p.payBasis === "Monthly",
+  )
+  const [rows, leave] = await Promise.all([
+    ctx.db.staffAttendance.findMany({ where: { date: dateOf(today) } }),
+    leaveOn(ctx.db, today),
+  ])
+  const byUser = new Map(rows.map((r) => [r.userId, r]))
+  return people.map((p) => {
+    const a = byUser.get(p.id)
+    const l = leave.get(p.id)
+    const status: TodayStatus = a
+      ? markLabel[a.status]!
+      : l
+        ? "On leave"
+        : "Not in yet"
+    return {
+      userId: p.id,
+      name: p.name,
+      designation: p.designation,
+      href: p.href,
+      checkIn: a?.checkIn ?? undefined,
+      checkOut: a?.checkOut ?? undefined,
+      status,
+      lateBy: a?.checkIn ? lateBy(a.checkIn) : 0,
+      leaveNote: l
+        ? `${l.type.charAt(0)}${l.type.slice(1).toLowerCase()} leave until ${isoDay(l.toDate)}`
+        : undefined,
+      isSelf: p.id === ctx.viewer?.membershipId,
+    }
+  })
+}
+
+export type MonthRow = {
+  userId: string
+  name: string
+  href: string
+  kind: "Staff" | "Trainer"
+  payBasis: "Monthly" | "Hourly"
+  rate?: number
+  present: number
+  late: number
+  absent: number
+  onLeave: number
+  /** Hours between check-in and check-out. */
+  hoursWorked: number
+  /** Trainers only: COMPLETED class-session hours. */
+  hoursTaught?: number
+  days: Record<string, StaffMark>
+}
+
+/** Each person's month: marks per day and totals. Needs "staff" view. */
+export async function attendanceMonth(
+  ctx: Context,
+  month: string,
+): Promise<MonthRow[]> {
+  await requirePermission(ctx, "staff", "view")
+  return monthRows(ctx.db, month)
+}
+
+export async function monthRows(db: Db, month: string): Promise<MonthRow[]> {
+  const [people, rows, taught] = await Promise.all([
+    loadPeople(db),
+    db.staffAttendance.findMany({
+      where: {
+        date: { gte: dateOf(monthStart(month)), lte: dateOf(monthEnd(month)) },
+      },
+    }),
+    hoursTaught(db, month),
+  ])
+  return people.map((p) => {
+    const mine = rows.filter((r) => r.userId === p.id)
+    const count = (s: string) => mine.filter((r) => r.status === s).length
+    return {
+      userId: p.id,
+      name: p.name,
+      href: p.href,
+      kind: p.kind,
+      payBasis: p.payBasis,
+      rate: p.rate,
+      present: count("PRESENT") + count("HALF_DAY"),
+      late: count("LATE"),
+      absent: count("ABSENT"),
+      onLeave: count("ON_LEAVE"),
+      hoursWorked: Math.round(
+        mine.reduce(
+          (n, r) =>
+            n +
+            (r.checkIn && r.checkOut ? hoursBetween(r.checkIn, r.checkOut) : 0),
+          0,
+        ),
+      ),
+      hoursTaught: p.kind === "Trainer" ? (taught.get(p.id) ?? 0) : undefined,
+      days: Object.fromEntries(
+        mine.map((r) => [isoDay(r.date), markLabel[r.status]!]),
+      ),
+    }
+  })
+}
+
+/** The viewer's own recent days, newest first. */
+export async function myAttendance(ctx: Context, take = 31) {
+  if (!ctx.viewer) return []
+  const rows = await ctx.db.staffAttendance.findMany({
+    where: { userId: ctx.viewer.membershipId },
+    orderBy: { date: "desc" },
+    take,
+  })
+  return rows.map((r) => ({
+    date: isoDay(r.date),
+    checkIn: r.checkIn ?? undefined,
+    checkOut: r.checkOut ?? undefined,
+    status: markLabel[r.status]!,
+  }))
+}
+
+async function selfRecord(ctx: Context, tx: TenantTx) {
+  const [me] = await loadPeople(tx, { userId: ctx.viewer!.membershipId })
+  if (!me) throw new ActionError("You are not on the HR records.")
+  return me
+}
+
+/** Self service: check in now (campus clock). Late after 09:15. */
+export function checkInFor(
+  ctx: Context,
+  now: Date = new Date(),
+): Promise<ActionResult<{ id: string; time: string; late: boolean }>> {
+  return runSelfAction(
+    ctx,
+    {
+      input: z.object({}),
+      module: "hr",
+      audit: (_i, r) => ({
+        action: "create",
+        module: "staff",
+        recordType: "staff_attendance",
+        recordId: r.id,
+        summary: `Checked in at ${r.time}${r.late ? " (late)" : ""}`,
+      }),
+    },
+    async ({ tx }) => {
+      await selfRecord(ctx, tx)
+      const { date, time } = campusClock(now)
+      const userId = ctx.viewer!.membershipId
+      const existing = await tx.staffAttendance.findFirst({
+        where: { userId, date: dateOf(date) },
+        select: { id: true },
+      })
+      if (existing) throw new ActionError("You have already checked in today.")
+      const late = isLate(time)
+      const row = await tx.staffAttendance.create({
+        data: {
+          tenantId: ctx.tenantId,
+          userId,
+          date: dateOf(date),
+          checkIn: time,
+          status: late ? "LATE" : "PRESENT",
+          source: "web",
+        },
+        select: { id: true },
+      })
+      return { id: row.id, time, late }
+    },
+    {},
+  )
+}
+
+/** Self service: check out now (campus clock). */
+export function checkOutFor(
+  ctx: Context,
+  now: Date = new Date(),
+): Promise<ActionResult<{ id: string; time: string }>> {
+  return runSelfAction(
+    ctx,
+    {
+      input: z.object({}),
+      module: "hr",
+      audit: (_i, r) => ({
+        action: "update",
+        module: "staff",
+        recordType: "staff_attendance",
+        recordId: r.id,
+        summary: `Checked out at ${r.time}`,
+      }),
+    },
+    async ({ tx }) => {
+      await selfRecord(ctx, tx)
+      const { date, time } = campusClock(now)
+      const row = await tx.staffAttendance.findFirst({
+        where: { userId: ctx.viewer!.membershipId, date: dateOf(date) },
+      })
+      if (!row?.checkIn) throw new ActionError("Check in first.")
+      if (row.checkOut) throw new ActionError("You have already checked out.")
+      if (time <= row.checkIn)
+        throw new ActionError("Check-out must be after check-in.")
+      await tx.staffAttendance.update({
+        where: { id: row.id },
+        data: { checkOut: time },
+      })
+      return { id: row.id, time }
+    },
+    {},
+  )
+}
+
+const time = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter a time like 09:05.")
+  .optional()
+  .or(z.literal("").transform(() => undefined))
+
+export const correctionSchema = z.object({
+  userId: z.string().min(1),
+  date: z.iso.date("Enter a valid date."),
+  status: z.enum([
+    "Present",
+    "Late",
+    "Half day",
+    "Absent",
+    "On leave",
+    "Holiday",
+  ]),
+  checkIn: time,
+  checkOut: time,
+  note: z
+    .string()
+    .trim()
+    .min(5, "Say why the day is corrected (at least 5 characters).")
+    .max(255),
+})
+
+/** HR corrects one person's day. Needs "staff" full; the note is required. */
+export function correctAttendanceFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      input: correctionSchema,
+      module: "hr",
+      permission: { module: "staff", level: "full" },
+      audit: (input, r) => ({
+        action: "update",
+        module: "staff",
+        recordType: "staff_attendance",
+        recordId: r.id,
+        summary: `Attendance corrected for ${input.date}: ${input.status} — ${input.note}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      if (input.checkIn && input.checkOut && input.checkOut <= input.checkIn)
+        throw new ActionError("Check-out must be after check-in.")
+      if (input.date > campusToday())
+        throw new ActionError("You can't correct a day in the future.")
+      const [person] = await loadPeople(tx, { userId: input.userId })
+      if (!person) throw new ActionError("This person is not on HR.")
+      const data = {
+        checkIn: input.checkIn ?? null,
+        checkOut: input.checkOut ?? null,
+        status: markEnum[input.status],
+        source: "manual",
+        note: input.note,
+        editedById: ctx.viewer!.membershipId,
+      }
+      const existing = await tx.staffAttendance.findFirst({
+        where: { userId: input.userId, date: dateOf(input.date) },
+        select: { id: true },
+      })
+      if (existing)
+        return tx.staffAttendance.update({
+          where: { id: existing.id },
+          data,
+          select: { id: true },
+        })
+      return tx.staffAttendance.create({
+        data: {
+          tenantId: ctx.tenantId,
+          userId: input.userId,
+          date: dateOf(input.date),
+          ...data,
+        },
+        select: { id: true },
+      })
+    },
+    raw,
+  )
+}
+
+/** The viewer's own taught hours for each month (trainer portal). */
+export async function myHoursTaught(
+  ctx: Context,
+  months: string[],
+): Promise<{ month: string; hours: number }[]> {
+  if (!ctx.viewer) return []
+  const me = ctx.viewer.membershipId
+  return Promise.all(
+    months.map(async (month) => ({
+      month,
+      hours: (await hoursTaught(ctx.db, month)).get(me) ?? 0,
+    })),
+  )
+}

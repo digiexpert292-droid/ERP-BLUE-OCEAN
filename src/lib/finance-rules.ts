@@ -1,5 +1,5 @@
 import type { Currency } from "@/lib/format"
-import type { Invoice } from "@/lib/mock/finance"
+import { addDays } from "@/lib/time"
 
 // Pure finance rules and option lists, safe to import in client components
 // (no sample data). The mock data module re-exports everything here.
@@ -100,17 +100,32 @@ export type FeePlan = {
 export const planTotal = (p: Pick<FeePlan, "admission" | "tuition" | "exam">) =>
   p.admission + p.tuition + p.exam
 
-/** Instalment amounts and due dates for a net total; rounding goes on the last one. */
+/**
+ * The day an enrolment's instalments are counted from: the batch start, or
+ * the enrolment day for a student who joins after the batch has started, so
+ * a late joiner's first instalment is due on the day they enrol, not overdue.
+ * Dates are "YYYY-MM-DD".
+ */
+export const scheduleStart = (batchStart: string, enrolledOn: string) =>
+  enrolledOn > batchStart ? enrolledOn : batchStart
+
+/**
+ * Instalment amounts and due dates for a net total; rounding goes on the last
+ * one. With `end` (the batch end), no instalment falls due after the course is
+ * over: a later due date moves back to the end date.
+ */
 export function buildInstalments(
   net: number,
   scheduleId: string,
   start: string,
   currency: Currency,
+  end?: string,
 ) {
   const steps = scheduleById(scheduleId).steps
+  const cap = (due: string) => (end && end >= start && due > end ? end : due)
   const rows = steps.map((s) => ({
     label: s.label,
-    due: addMonths(start, s.monthsAfterStart),
+    due: cap(addMonths(start, s.monthsAfterStart)),
     amount: roundMoney(net * s.share, currency),
   }))
   rows[rows.length - 1]!.amount += net - rows.reduce((n, r) => n + r.amount, 0)
@@ -127,18 +142,124 @@ export const paymentMethods: PaymentMethod[] = [
   "Online",
 ]
 
+// ---- Invoices and instalments (shared by the server and the screens) ----
+
+export type InstalmentLike = {
+  seq: number
+  label: string
+  /** ISO due date. */
+  dueOn: string
+  amount: number
+  paid: number
+  /** Late fee already charged on this instalment. */
+  lateFee: number
+  waived: boolean
+}
+
+export type InvoiceLike = {
+  total: number
+  paid: number
+  cancelled: boolean
+  instalments: InstalmentLike[]
+}
+
+export type InstalmentStatusLabel =
+  "Paid" | "Partial" | "Due" | "Overdue" | "Waived"
+export type InvoiceStatusLabel =
+  "Issued" | "Partial" | "Paid" | "Overdue" | "Cancelled"
+
+/** What is still owed on an instalment, charged late fee included. */
+const owedOn = (i: Pick<InstalmentLike, "amount" | "lateFee" | "paid">) =>
+  i.amount + i.lateFee - i.paid
+
+/** Unpaid after its due date plus the grace days. */
+const pastGrace = (
+  i: Pick<InstalmentLike, "dueOn">,
+  today: string,
+  graceDays: number,
+) => today > addDays(i.dueOn, graceDays)
+
+export function instalmentStatus(
+  i: InstalmentLike,
+  today: string,
+  graceDays: number,
+): InstalmentStatusLabel {
+  if (i.waived) return "Waived"
+  if (owedOn(i) <= 0) return "Paid"
+  if (pastGrace(i, today, graceDays)) return "Overdue"
+  return i.paid > 0 ? "Partial" : "Due"
+}
+
+/** The plan's late fee when an unpaid instalment is past grace and none is charged yet. */
+export function lateFeeDue(
+  i: InstalmentLike,
+  today: string,
+  plan: { lateFee: number; graceDays: number },
+): number {
+  if (i.waived || i.lateFee > 0 || i.paid >= i.amount) return 0
+  return pastGrace(i, today, plan.graceDays) ? plan.lateFee : 0
+}
+
+/** Precedence: Cancelled, Paid, Overdue, Partial, Issued. */
+export function invoiceStatus(
+  inv: InvoiceLike,
+  today: string,
+  graceDays: number,
+): InvoiceStatusLabel {
+  if (inv.cancelled) return "Cancelled"
+  const open = inv.instalments.filter((i) => !i.waived && owedOn(i) > 0)
+  if (!open.length) return "Paid"
+  if (open.some((i) => pastGrace(i, today, graceDays))) return "Overdue"
+  return inv.paid > 0 ? "Partial" : "Issued"
+}
+
 /** Spreads a payment over unpaid instalments, oldest due first. */
-export function allocate(inv: Invoice, amount: number) {
+export function allocate(
+  inv: {
+    instalments: (Pick<
+      InstalmentLike,
+      "label" | "amount" | "paid" | "lateFee"
+    > & {
+      waived?: boolean
+    })[]
+  },
+  amount: number,
+) {
   let left = amount
   const rows: { label: string; amount: number; clears: boolean }[] = []
   for (const i of inv.instalments) {
-    const owed = i.amount + i.lateFee - i.paid
-    if (owed <= 0 || left <= 0) continue
+    const owed = owedOn(i)
+    if (i.waived || owed <= 0 || left <= 0) continue
     const take = Math.min(owed, left)
     rows.push({ label: i.label, amount: take, clears: take >= owed })
     left -= take
   }
   return { rows, unallocated: left }
+}
+
+/**
+ * New amounts after taking `amount` off the unpaid part of the instalments,
+ * from the last one backwards (a discount after part-payment). An instalment
+ * never drops below what is already paid. Returns only the changed ones.
+ */
+export function spreadReduction(
+  instalments: InstalmentLike[],
+  amount: number,
+): { seq: number; amount: number }[] {
+  const open = instalments.filter((i) => !i.waived)
+  const unpaid = open.reduce((n, i) => n + Math.max(0, i.amount - i.paid), 0)
+  if (amount > unpaid)
+    throw new Error("The reduction is more than the unpaid fee.")
+  let left = amount
+  const changed: { seq: number; amount: number }[] = []
+  for (const i of [...open].sort((a, b) => b.seq - a.seq)) {
+    if (left <= 0) break
+    const take = Math.min(left, Math.max(0, i.amount - i.paid))
+    if (!take) continue
+    changed.push({ seq: i.seq, amount: i.amount - take })
+    left -= take
+  }
+  return changed.sort((a, b) => a.seq - b.seq)
 }
 
 export type DiscountKind =

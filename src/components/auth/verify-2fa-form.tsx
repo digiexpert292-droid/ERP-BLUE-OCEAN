@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, useSyncExternalStore } from "react"
+import { TWO_FACTOR_EMAIL } from "@/components/auth/login-form"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { AlertCircle, Info, Loader2, ShieldCheck } from "lucide-react"
@@ -12,15 +13,9 @@ import {
   InputOTPSeparator,
   InputOTPSlot,
 } from "@/components/ui/input-otp"
-import { DEMO_OTP, anyUserById } from "@/lib/mock/users"
-import {
-  PENDING_2FA_COOKIE,
-  homeForRole,
-  readCookie,
-  readPending2fa,
-  safeNext,
-  startSession,
-} from "@/lib/session"
+import { authClient } from "@/lib/auth-client"
+import { safeNext } from "@/lib/session"
+import { completeSignIn, devOtpFor } from "@/server/auth/actions"
 
 const RESEND_SECONDS = 30
 
@@ -32,16 +27,22 @@ function maskEmail(email: string) {
 export function Verify2faForm() {
   const router = useRouter()
   const next = safeNext(useSearchParams().get("next"))
-  // Re-read on the client only; the server never sees this cookie value.
-  const pendingRaw = useSyncExternalStore(
+  // Set by the login form; read on the client only.
+  const email = useSyncExternalStore(
     () => () => {},
-    () => readCookie(PENDING_2FA_COOKIE) ?? "",
+    () => sessionStorage.getItem(TWO_FACTOR_EMAIL) ?? "",
     () => null,
   )
+  const [devCode, setDevCode] = useState<string | null>(null)
   const [code, setCode] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [verifying, setVerifying] = useState(false)
   const [cooldown, setCooldown] = useState(RESEND_SECONDS)
+
+  // Send the first code as soon as the page opens.
+  useEffect(() => {
+    if (email) void sendCode(email)
+  }, [email])
 
   useEffect(() => {
     if (cooldown <= 0) return
@@ -49,11 +50,14 @@ export function Verify2faForm() {
     return () => clearTimeout(t)
   }, [cooldown])
 
-  if (pendingRaw === null) return null // first server render
-  const pending = pendingRaw ? readPending2fa() : null
-  const user = pending && anyUserById(pending.userId)
+  async function sendCode(to: string) {
+    await authClient.twoFactor.sendOtp()
+    setDevCode(await devOtpFor(to))
+  }
 
-  if (!pending || !user) {
+  if (email === null) return null // first server render
+
+  if (!email) {
     return (
       <Alert>
         <Info />
@@ -69,40 +73,44 @@ export function Verify2faForm() {
   }
 
   async function verify(value: string) {
-    if (!pending) return
     setError(null)
     setVerifying(true)
-    await new Promise((r) => setTimeout(r, 500))
-    if (value !== DEMO_OTP) {
+    const { error: otpError } = await authClient.twoFactor.verifyOtp({
+      code: value,
+    })
+    if (otpError) {
       setVerifying(false)
       setCode("")
       setError("That code is not correct. Check the latest code and try again.")
       return
     }
-    startSession(
-      { userId: pending.userId, role: pending.role },
-      pending.remember,
-    )
-    router.push(next ?? homeForRole(pending.role))
+    const result = await completeSignIn()
+    if (!result.ok) {
+      setVerifying(false)
+      setError(result.error)
+      return
+    }
+    sessionStorage.removeItem(TWO_FACTOR_EMAIL)
+    router.push(next ?? result.home)
+    router.refresh()
   }
 
   return (
     <div className="grid gap-6">
       <p className="text-sm text-muted-foreground">
         We sent a 6-digit code to{" "}
-        <span className="font-medium text-foreground">
-          {maskEmail(user.email)}
-        </span>
-        .
+        <span className="font-medium text-foreground">{maskEmail(email)}</span>.
       </p>
 
-      <Alert className="border-wave-200 bg-wave-50 dark:border-wave-400/20 dark:bg-wave-400/10">
-        <Info />
-        <AlertDescription>
-          Demo mode: the code is{" "}
-          <span className="font-mono font-semibold">{DEMO_OTP}</span>
-        </AlertDescription>
-      </Alert>
+      {devCode && (
+        <Alert className="border-wave-200 bg-wave-50 dark:border-wave-400/20 dark:bg-wave-400/10">
+          <Info />
+          <AlertDescription>
+            Development: the code is{" "}
+            <span className="font-mono font-semibold">{devCode}</span>
+          </AlertDescription>
+        </Alert>
+      )}
 
       {error && (
         <Alert variant="destructive">
@@ -156,7 +164,10 @@ export function Verify2faForm() {
         <button
           type="button"
           disabled={cooldown > 0}
-          onClick={() => setCooldown(RESEND_SECONDS)}
+          onClick={() => {
+            setCooldown(RESEND_SECONDS)
+            void sendCode(email)
+          }}
           className="font-medium text-ocean-500 disabled:text-muted-foreground dark:text-wave-400"
         >
           {cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}

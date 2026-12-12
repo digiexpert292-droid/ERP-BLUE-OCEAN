@@ -1,21 +1,53 @@
 "use client"
 
-import { useRef, useState } from "react"
-import { Mail, MessageCircle, Save, Smartphone } from "lucide-react"
+import { useRef, useState, useTransition } from "react"
+import {
+  FileText,
+  Mail,
+  MessageCircle,
+  Plus,
+  Save,
+  Smartphone,
+} from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import type { Template } from "@/lib/mock/communication"
+import { EmptyState } from "@/components/shared/empty-state"
+import {
+  fillTemplate,
+  templateVariables,
+  variablesIn,
+  type Template,
+} from "@/lib/comms-rules"
 import { cn } from "@/lib/utils"
+import { saveTemplate } from "@/server/modules/comms/actions"
 
 const channelIcon = { Email: Mail, SMS: Smartphone, WhatsApp: MessageCircle }
 
-function fill(text: string, values: Record<string, string>) {
-  return text.replace(/\{\{(\w+)\}\}/g, (m, key: string) => values[key] ?? m)
-}
+const fill = fillTemplate
+const NEW = "new"
+const channelItems = (["Email", "SMS", "WhatsApp"] as const).map((c) => ({
+  value: c,
+  label: c,
+}))
+const blank = (): Template => ({
+  id: NEW,
+  name: "",
+  channel: "Email",
+  subject: "",
+  body: "",
+  variables: templateVariables,
+})
 
 /** Email, SMS and WhatsApp templates with {{variables}} and a live preview. */
 export function TemplatesEditor({
@@ -26,10 +58,63 @@ export function TemplatesEditor({
   sample: Record<string, string>
 }) {
   const [templates, setTemplates] = useState(initial)
-  const [currentId, setCurrentId] = useState(initial[0]!.id)
+  const [currentId, setCurrentId] = useState(initial[0]?.id ?? null)
   const [dirty, setDirty] = useState(false)
+  const [pending, startTransition] = useTransition()
   const bodyRef = useRef<HTMLTextAreaElement>(null)
-  const t = templates.find((x) => x.id === currentId)!
+  const t = templates.find((x) => x.id === currentId)
+
+  function addNew() {
+    setTemplates((all) => [...all.filter((x) => x.id !== NEW), blank()])
+    setCurrentId(NEW)
+    setDirty(true)
+  }
+
+  if (!t)
+    return (
+      <EmptyState
+        icon={FileText}
+        title="No templates yet"
+        description="Add wording for automatic emails, SMS and WhatsApp messages."
+        action={
+          <Button onClick={addNew}>
+            <Plus /> New template
+          </Button>
+        }
+      />
+    )
+
+  function save(current: Template) {
+    startTransition(async () => {
+      const r = await saveTemplate({
+        id: current.id === NEW ? undefined : current.id,
+        name: current.name,
+        channel: current.channel,
+        subject: current.channel === "Email" ? current.subject : undefined,
+        body: current.body,
+      })
+      if (!r.ok) {
+        toast.error(r.error, {
+          description: Object.values(r.fieldErrors ?? {})
+            .flat()
+            .join(" "),
+        })
+        return
+      }
+      setTemplates((all) =>
+        all.map((x) =>
+          x.id === current.id
+            ? { ...x, id: r.data.id, variables: templateVariables }
+            : x,
+        ),
+      )
+      setCurrentId(r.data.id)
+      setDirty(false)
+      toast.success("Template saved", {
+        description: "Pick it for an automatic notification to use it.",
+      })
+    })
+  }
 
   function patch(p: Partial<Template>) {
     setTemplates((all) =>
@@ -38,7 +123,10 @@ export function TemplatesEditor({
     setDirty(true)
   }
 
+  const current: Template = t
+
   function insert(variable: string) {
+    const t = current
     const el = bodyRef.current
     const token = `{{${variable}}}`
     const start = el?.selectionStart ?? t.body.length
@@ -50,15 +138,22 @@ export function TemplatesEditor({
     })
   }
 
-  const unknown = [...t.body.matchAll(/\{\{(\w+)\}\}/g)]
-    .map((m) => m[1]!)
-    .filter((v) => !t.variables.includes(v))
+  const unknown = variablesIn(`${t.subject ?? ""}
+${t.body}`).filter((v) => !templateVariables.includes(v))
   const preview = fill(t.body, sample)
   const smsParts = Math.ceil(preview.length / 160)
 
   return (
     <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
       <Card className="h-fit gap-0 p-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="mb-1 justify-start"
+          onClick={addNew}
+        >
+          <Plus /> New template
+        </Button>
         {templates.map((x) => {
           const Icon = channelIcon[x.channel]
           return (
@@ -77,7 +172,7 @@ export function TemplatesEditor({
               <Icon className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0">
                 <span className="block truncate text-sm font-medium">
-                  {x.name}
+                  {x.name || "New template"}
                 </span>
                 <span className="text-xs text-muted-foreground">
                   {x.channel}
@@ -99,6 +194,29 @@ export function TemplatesEditor({
                 onChange={(e) => patch({ name: e.target.value })}
               />
             </Field>
+            {t.id === NEW && (
+              <Field>
+                <FieldLabel htmlFor="tp-channel">Channel</FieldLabel>
+                <Select
+                  value={t.channel}
+                  items={channelItems}
+                  onValueChange={(v) =>
+                    v && patch({ channel: v as Template["channel"] })
+                  }
+                >
+                  <SelectTrigger id="tp-channel">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {channelItems.map((c) => (
+                      <SelectItem key={c.value} value={c.value}>
+                        {c.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
             {t.channel === "Email" && (
               <Field>
                 <FieldLabel htmlFor="tp-subject">Subject</FieldLabel>
@@ -130,7 +248,7 @@ export function TemplatesEditor({
               )}
             </Field>
             <div className="flex flex-wrap gap-1.5">
-              {t.variables.map((v) => (
+              {templateVariables.map((v) => (
                 <button
                   key={v}
                   type="button"
@@ -143,13 +261,8 @@ export function TemplatesEditor({
             </div>
             <Button
               className="justify-self-end"
-              disabled={!dirty || unknown.length > 0}
-              onClick={() => {
-                setDirty(false)
-                toast.success("Template saved", {
-                  description: "Used by the matching automatic notification.",
-                })
-              }}
+              disabled={!dirty || pending || unknown.length > 0}
+              onClick={() => save(t)}
             >
               <Save /> Save template
             </Button>

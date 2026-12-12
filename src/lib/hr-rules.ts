@@ -1,6 +1,6 @@
 import { addDays, weekdayIndex } from "@/lib/time"
 
-// Pure HR rules, safe to import in client components (no sample data).
+// Pure HR rules and types, safe to import in client components (no data).
 
 export const OFFICE = { start: "09:00", end: "17:00", graceMinutes: 15 }
 
@@ -14,4 +14,227 @@ export function countWorkingDays(from: string, to: string, holidays: string[]) {
   for (let d = from; d <= to; d = addDays(d, 1))
     if (weekdayIndex(d) !== 6 && !off.has(d)) n++
   return n
+}
+
+// ---------- People ----------
+
+export type PayBasis = "Monthly" | "Hourly"
+
+/** A staff member or trainer with a login; `id` is their user id. */
+export type Employee = {
+  id: string
+  name: string
+  kind: "Staff" | "Trainer"
+  designation: string
+  department: string
+  payBasis: PayBasis
+  salary?: number
+  rate?: number
+  allowances: number
+  /** ISO date. */
+  joined: string
+  status: string
+  /** Salary account, or "" when not on file. */
+  bank: string
+  /** Staff or trainer record id, for profile links. */
+  recordId: string
+  href: string
+}
+
+// ---------- Leave ----------
+
+export type LeaveType = "Annual" | "Casual" | "Sick" | "Unpaid"
+export type LeaveStatus = "Pending" | "Approved" | "Rejected" | "Cancelled"
+export type PaidLeaveType = Exclude<LeaveType, "Unpaid">
+
+/** Default yearly entitlement when a contract sets none. */
+export const leavePolicy: Record<PaidLeaveType, number> = {
+  Annual: 18,
+  Casual: 10,
+  Sick: 8,
+}
+
+export const LEAVE_TYPES: LeaveType[] = ["Annual", "Casual", "Sick", "Unpaid"]
+
+/** A contract's stored `{ annual, casual, sick }`, falling back to the defaults. */
+export function policyFrom(json: unknown): Record<PaidLeaveType, number> {
+  const p = (json ?? {}) as Record<string, unknown>
+  const pick = (k: string, d: number) =>
+    typeof p[k] === "number" && (p[k] as number) >= 0 ? (p[k] as number) : d
+  return {
+    Annual: pick("annual", leavePolicy.Annual),
+    Casual: pick("casual", leavePolicy.Casual),
+    Sick: pick("sick", leavePolicy.Sick),
+  }
+}
+
+// ---------- Staff attendance ----------
+
+export type StaffMark =
+  "Present" | "Late" | "Half day" | "Absent" | "On leave" | "Holiday"
+
+const minutesOf = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3))
+
+/** Minutes after the office start. */
+export const lateBy = (checkIn: string) =>
+  Math.max(0, minutesOf(checkIn) - minutesOf(OFFICE.start))
+
+/** A check-in counts as late after the grace period. */
+export const isLate = (checkIn: string) => lateBy(checkIn) > OFFICE.graceMinutes
+
+/** Hours between check-in and check-out, to one decimal. */
+export const hoursBetween = (checkIn: string, checkOut: string) =>
+  Math.round(((minutesOf(checkOut) - minutesOf(checkIn)) / 60) * 10) / 10
+
+// ---------- Contracts ----------
+
+export type ContractKind = "Permanent" | "Fixed term" | "Visiting"
+export type ContractState = "Active" | "Ending soon" | "Expired"
+
+export const contractState = (
+  c: { end?: string },
+  today: string,
+): ContractState =>
+  !c.end
+    ? "Active"
+    : c.end < today
+      ? "Expired"
+      : c.end <= addDays(today, 90)
+        ? "Ending soon"
+        : "Active"
+
+// ---------- Payroll ----------
+
+export type PayrollStatus = "Draft" | "Approved" | "Paid"
+
+export type PayLine = { label: string; amount: number }
+
+export type Payslip = {
+  number: string
+  month: string
+  employeeId: string
+  payBasis: PayBasis
+  hours?: number
+  rate?: number
+  earnings: PayLine[]
+  deductions: PayLine[]
+  gross: number
+  tax: number
+  net: number
+  daysWorked?: number
+  late?: number
+}
+
+/**
+ * Simplified salaried income-tax slabs (yearly, PKR). To confirm with the
+ * institute's tax adviser; shown read-only on Settings › Currencies.
+ */
+export const taxSlabs: [from: number, fixed: number, rate: number][] = [
+  [0, 0, 0],
+  [600_000, 0, 0.01],
+  [1_200_000, 6_000, 0.11],
+  [2_200_000, 116_000, 0.23],
+  [3_200_000, 346_000, 0.3],
+  [4_100_000, 616_000, 0.35],
+]
+export const VISITING_WHT = 0.1
+
+export function monthlyTax(gross: number, basis: PayBasis) {
+  if (basis === "Hourly") return Math.round(gross * VISITING_WHT)
+  const yearly = gross * 12
+  const [from, fixed, rate] =
+    [...taxSlabs].reverse().find(([f]) => yearly > f) ?? taxSlabs[0]!
+  return Math.round((fixed + (yearly - from) * rate) / 12)
+}
+
+/** Working days a monthly salary is divided by for unpaid leave. */
+export const SALARY_DAYS = 26
+
+const money = (n: number) => n.toLocaleString("en-US")
+
+/** One month's pay for one person, in whole rupees. */
+export function buildPayslip(p: {
+  payBasis: PayBasis
+  salary?: number
+  rate?: number
+  allowances: number
+  hours: number
+  isTrainer: boolean
+  unpaidDays: number
+}): {
+  earnings: PayLine[]
+  deductions: PayLine[]
+  gross: number
+  tax: number
+  net: number
+} {
+  const earnings: PayLine[] = []
+  const deductions: PayLine[] = []
+  const rate = p.rate ?? 0
+  if (p.payBasis === "Hourly") {
+    earnings.push({
+      label: `Teaching ${p.hours} h × ${money(rate)}`,
+      amount: Math.round(p.hours * rate),
+    })
+  } else {
+    const salary = p.salary ?? 0
+    earnings.push({ label: "Basic salary", amount: Math.round(salary) })
+    if (p.allowances > 0)
+      earnings.push({
+        label: "Allowances",
+        amount: Math.round(p.allowances),
+      })
+    const extra = p.isTrainer ? p.hours - TEACHING_LOAD : 0
+    if (extra > 0 && rate > 0)
+      earnings.push({
+        label: `Extra teaching ${extra} h × ${money(rate)}`,
+        amount: Math.round(extra * rate),
+      })
+    if (p.unpaidDays > 0)
+      deductions.push({
+        label: `Unpaid leave ${p.unpaidDays} day${p.unpaidDays > 1 ? "s" : ""}`,
+        amount: Math.round((salary / SALARY_DAYS) * p.unpaidDays),
+      })
+  }
+  const gross = earnings.reduce((n, l) => n + l.amount, 0)
+  const tax = monthlyTax(gross, p.payBasis)
+  deductions.unshift({
+    label: p.payBasis === "Hourly" ? "Withholding tax (10%)" : "Income tax",
+    amount: tax,
+  })
+  const net = gross - deductions.reduce((n, l) => n + l.amount, 0)
+  return { earnings, deductions, gross, tax, net }
+}
+
+/** "2026-10" → "2026-10-01". */
+export const monthStart = (month: string) => `${month}-01`
+
+/** Last day of a "YYYY-MM" month. */
+export function monthEnd(month: string) {
+  const [y, m] = month.split("-").map(Number) as [number, number]
+  const next =
+    m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`
+  return addDays(next, -1)
+}
+
+/** A person's latest contract (or none yet), for the contracts screen. */
+export type ContractRow = {
+  userId: string
+  name: string
+  designation: string
+  href: string
+  personKind: "Staff" | "Trainer"
+  kind: ContractKind | null
+  start?: string
+  end?: string
+  payBasis: PayBasis
+  salary?: number
+  rate?: number
+  allowances: number
+  noticeDays: number
+  leave: Record<PaidLeaveType, number>
+  bankAccount: string
+  /** Stored file key of the signed copy. */
+  fileKey?: string
+  state: ContractState | "No contract"
 }

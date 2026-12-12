@@ -10,9 +10,12 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { TodayClasses } from "@/components/dashboard/today-classes"
-import type { Alert, Approval } from "@/lib/mock/insights"
-import { todayClassList } from "@/lib/mock/insights"
+import type {
+  DashboardAlert as Alert,
+  DashboardApproval as Approval,
+} from "@/server/modules/insights/dashboard"
 import { cn } from "@/lib/utils"
+import type { SessionView } from "@/server/modules/schedule/sessions"
 
 const alertStyles = {
   danger: {
@@ -114,15 +117,27 @@ export function ApprovalsCard({
   )
 }
 
-export function TodayClassesCard({ className }: { className?: string }) {
-  const classes = todayClassList()
+export function TodayClassesCard({
+  sessions,
+  className,
+}: {
+  sessions: SessionView[]
+  className?: string
+}) {
+  const classes = sessions.map((s) => ({
+    id: s.id,
+    time: s.start,
+    batch: s.batch,
+    topic: s.topic,
+    trainer: s.trainers.join(", ") || "Unassigned",
+    room: s.room,
+    status: s.status,
+  }))
   return (
     <Card className={className}>
       <CardHeader>
         <CardTitle>Today&apos;s classes</CardTitle>
-        <CardDescription>
-          {classes.length} sessions · times in PKT
-        </CardDescription>
+        <CardDescription>{classes.length} sessions today</CardDescription>
         <CardAction>
           <Button
             variant="ghost"

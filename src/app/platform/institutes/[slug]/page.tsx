@@ -7,21 +7,13 @@ import {
   CalendarDays,
   Globe,
   GraduationCap,
-  HardDrive,
+  History,
+  KeyRound,
   Sparkles,
   Users,
-  Wallet,
 } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { InfoList, SectionTitle } from "@/components/shared/info-list"
 import { ProfileHeader } from "@/components/shared/profile-header"
@@ -30,38 +22,25 @@ import { StatusBadge } from "@/components/shared/status-badge"
 import { InstituteActions } from "@/components/platform/institute-actions"
 import { ModuleSwitches } from "@/components/platform/module-switches"
 import {
-  platformAudit,
-  platformInvoices,
-  platformTenantBySlug,
-  statsFor,
-} from "@/lib/mock/platform"
-import { subdomainFor, tenants } from "@/lib/mock/tenants"
-import { plans } from "@/lib/modules"
-import {
   instituteTypeLabel,
   monthlyBill,
   tenantStatusLabel,
   tenantStatusTone,
-  trialDaysLeft,
   usagePercent,
   usageTone,
   type HealthTone,
 } from "@/lib/platform-rules"
 import { formatMoney, formatNumber } from "@/lib/format"
-import { TODAY, formatDate } from "@/lib/time"
+import { campusClock, formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import { getInstituteDetail, listPlans } from "@/server/platform/platform"
 
-export function generateStaticParams() {
-  return tenants.map((t) => ({ slug: t.slug }))
-}
+export const metadata: Metadata = { title: "Institute" }
 
-export async function generateMetadata({
-  params,
-}: PageProps<"/platform/institutes/[slug]">): Promise<Metadata> {
-  const { slug } = await params
-  return {
-    title: platformTenantBySlug(slug)?.branding.displayName ?? "Institute",
-  }
+/** A stored moment (UTC ISO) as campus date and time, e.g. "7 Dec 2026 17:05". */
+const when = (isoTime: string) => {
+  const { date, time } = campusClock(new Date(isoTime))
+  return `${formatDate(date)} ${time}`
 }
 
 const barTone: Record<HealthTone, string> = {
@@ -108,18 +87,9 @@ async function InstitutePageContent({
   params: Promise<{ slug: string }>
 }) {
   const { slug } = await params
-  const t = platformTenantBySlug(slug)
-  if (!t) notFound()
-
-  const s = statsFor(t.slug)!
-  const plan = plans.find((p) => p.id === t.planId)!
-  const subdomain = subdomainFor(t.slug)
-  const invoices = platformInvoices
-    .filter((i) => i.slug === t.slug)
-    .toReversed()
-  const audit = platformAudit.filter((a) => a.target === t.slug)
-  const base = monthlyBill(t.planId, s.activeStudents)
-  const perStudent = s.activeStudents * plan.pricePerStudent
+  const [d, plans] = await Promise.all([getInstituteDetail(slug), listPlans()])
+  if (!d) notFound()
+  const plan = plans.find((p) => p.id === d.planId)
 
   return (
     <>
@@ -127,84 +97,81 @@ async function InstitutePageContent({
         backHref="/platform/institutes"
         backLabel="Institutes"
         icon={Building2}
-        title={t.branding.displayName}
-        subtitle={`${instituteTypeLabel[t.type]} · ${plan.name} plan`}
+        title={d.name}
+        subtitle={`${instituteTypeLabel[d.type]} · ${d.planName} plan`}
         badges={
-          <>
-            <StatusBadge
-              status={tenantStatusLabel[t.status]}
-              tone={tenantStatusTone[t.status]}
-            />
-            {s.trialEnds && (
-              <StatusBadge
-                status={`${trialDaysLeft(s.trialEnds, TODAY)} days left`}
-                tone="warning"
-              />
-            )}
-          </>
+          <StatusBadge
+            status={tenantStatusLabel[d.status]}
+            tone={tenantStatusTone[d.status]}
+          />
         }
         meta={[
-          { icon: Globe, label: `${subdomain}.campus.studyblueocean.com` },
+          { icon: Globe, label: d.settings.portalUrl },
           {
             icon: Building2,
-            label: `${t.campuses.length} campus${t.campuses.length === 1 ? "" : "es"}`,
+            label: `${d.campuses} campus${d.campuses === 1 ? "" : "es"}`,
           },
-          { icon: CalendarDays, label: `Joined ${formatDate(s.createdOn)}` },
+          { icon: CalendarDays, label: `Joined ${formatDate(d.createdOn)}` },
         ]}
         actions={
           <InstituteActions
-            name={t.branding.displayName}
-            subdomain={subdomain}
-            status={t.status}
-            planId={t.planId}
-            activeStudents={s.activeStudents}
+            slug={d.slug}
+            name={d.name}
+            status={d.status}
+            planId={d.planId}
+            activeStudents={d.students}
+            plans={plans
+              .filter((p) => p.active)
+              .map((p) => ({
+                id: p.id,
+                name: p.name,
+                pricePerStudent: p.pricePerStudent,
+                minimum: p.minimum,
+              }))}
           />
         }
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          label="Active students"
-          value={formatNumber(s.activeStudents)}
+          label="Students studying"
+          value={formatNumber(d.students)}
           icon={GraduationCap}
-          hint={`of ${formatNumber(t.limits.students)} seats`}
+          hint={`of ${formatNumber(d.limits.students)} seats`}
         />
         <StatCard
-          label="Staff accounts"
-          value={formatNumber(s.staff)}
+          label="Staff logins"
+          value={formatNumber(d.staff)}
           icon={Users}
           tone="ocean"
+          hint={`${formatNumber(d.logins)} active logins in all`}
         />
         <StatCard
-          label="Monthly bill"
-          value={s.mrr ? formatMoney(s.mrr) : "Trial"}
-          icon={Wallet}
+          label="Plan price"
+          value={formatMoney(monthlyBill(d.planId, d.students))}
+          icon={KeyRound}
           tone="success"
+          hint="per month for these students"
         />
         <StatCard
-          label="Storage"
-          value={`${s.storageGb} GB`}
-          icon={HardDrive}
+          label="AI credits this month"
+          value={formatNumber(d.aiUsed)}
+          icon={Sparkles}
           tone="warning"
-          hint={`of ${t.limits.storageGb} GB`}
+          hint={`of ${formatNumber(d.limits.aiCredits)}`}
         />
       </div>
 
       <Tabs defaultValue="overview">
         <div className="mb-4 overflow-x-auto overflow-y-hidden p-0.5">
           <TabsList>
-            {[
-              "overview",
-              "modules",
-              "subscription",
-              "usage",
-              "branding",
-              "audit",
-            ].map((tab) => (
-              <TabsTrigger key={tab} value={tab} className="px-3 capitalize">
-                {tab}
-              </TabsTrigger>
-            ))}
+            {["overview", "modules", "usage", "branding", "history"].map(
+              (tab) => (
+                <TabsTrigger key={tab} value={tab} className="px-3 capitalize">
+                  {tab}
+                </TabsTrigger>
+              ),
+            )}
           </TabsList>
         </div>
 
@@ -215,26 +182,24 @@ async function InstitutePageContent({
                 <SectionTitle title="Institute" />
                 <InfoList
                   items={[
-                    { label: "Legal name", value: t.branding.legalName },
-                    { label: "Type", value: instituteTypeLabel[t.type] },
-                    { label: "Plan", value: plan.name },
+                    { label: "Legal name", value: d.branding.legalName },
+                    { label: "Type", value: instituteTypeLabel[d.type] },
+                    { label: "Plan", value: d.planName },
+                    { label: "Status", value: tenantStatusLabel[d.status] },
+                    { label: "Joined", value: formatDate(d.createdOn) },
                     {
-                      label: "Status",
-                      value: tenantStatusLabel[t.status],
+                      label: "Last sign-in",
+                      value: d.lastActive ? when(d.lastActive) : "—",
                     },
-                    { label: "Joined", value: formatDate(s.createdOn) },
-                    { label: "Last active", value: s.lastActive },
-                    { label: "Currency", value: t.settings.currency },
-                    { label: "Time zone", value: t.settings.timeZone },
                   ]}
                 />
                 <SectionTitle title="Contact" />
                 <InfoList
                   items={[
-                    { label: "Email", value: t.settings.supportEmail },
-                    { label: "Phone", value: t.settings.phone },
-                    { label: "Website", value: t.settings.website },
-                    { label: "Address", value: t.settings.address },
+                    { label: "Email", value: d.settings.supportEmail || "—" },
+                    { label: "Phone", value: d.settings.phone || "—" },
+                    { label: "Website", value: d.settings.website || "—" },
+                    { label: "Address", value: d.settings.address || "—" },
                   ]}
                 />
               </CardContent>
@@ -243,7 +208,7 @@ async function InstitutePageContent({
               <CardContent>
                 <SectionTitle title="Campuses" />
                 <ul className="grid gap-2">
-                  {t.campuses.map((c) => (
+                  {d.campusList.map((c) => (
                     <li
                       key={c.id}
                       className="flex items-center gap-3 rounded-lg border p-3 text-sm"
@@ -255,7 +220,6 @@ async function InstitutePageContent({
                         <span className="block font-medium">{c.name}</span>
                         <span className="block text-xs text-muted-foreground">
                           {c.city}
-                          {c.currency && ` · ${c.currency}`}
                         </span>
                       </span>
                     </li>
@@ -268,94 +232,11 @@ async function InstitutePageContent({
 
         <TabsContent value="modules">
           <ModuleSwitches
-            instituteName={t.branding.displayName}
-            planId={t.planId}
-            initial={t.modules}
+            slug={d.slug}
+            instituteName={d.name}
+            planModules={plan?.modules ?? []}
+            initial={d.enabledModules}
           />
-        </TabsContent>
-
-        <TabsContent value="subscription">
-          <div className="grid gap-4 lg:grid-cols-3">
-            <Card>
-              <CardContent>
-                <SectionTitle title="Monthly bill" />
-                <InfoList
-                  columns={1}
-                  items={[
-                    { label: "Plan", value: plan.name },
-                    {
-                      label: "Per student",
-                      value: `${formatMoney(plan.pricePerStudent)} × ${formatNumber(s.activeStudents)} = ${formatMoney(perStudent)}`,
-                    },
-                    {
-                      label: "Plan minimum",
-                      value: formatMoney(plan.minimum),
-                    },
-                    { label: "Add-ons", value: formatMoney(s.addOns) },
-                    {
-                      label: "Total",
-                      value: (
-                        <span className="font-semibold">
-                          {t.status === "trial"
-                            ? `Free trial (then ${formatMoney(base + s.addOns)})`
-                            : formatMoney(s.mrr)}
-                        </span>
-                      ),
-                    },
-                  ]}
-                />
-              </CardContent>
-            </Card>
-            <Card className="lg:col-span-2">
-              <CardContent>
-                <SectionTitle title="Invoices" />
-                {invoices.length ? (
-                  <div className="overflow-x-auto">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Invoice</TableHead>
-                          <TableHead>Month</TableHead>
-                          <TableHead className="text-right">Amount</TableHead>
-                          <TableHead>Status</TableHead>
-                          <TableHead>Paid on</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {invoices.map((i) => (
-                          <TableRow key={i.id}>
-                            <TableCell className="font-mono text-xs">
-                              {i.id}
-                            </TableCell>
-                            <TableCell>
-                              {formatDate(`${i.month}-01`, {
-                                month: "short",
-                                year: "numeric",
-                              })}
-                            </TableCell>
-                            <TableCell className="text-right tabular-nums">
-                              {formatMoney(i.amount)}
-                            </TableCell>
-                            <TableCell>
-                              <StatusBadge status={i.status} />
-                            </TableCell>
-                            <TableCell className="text-muted-foreground">
-                              {i.paidOn ? formatDate(i.paidOn) : "—"}
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    No invoices yet — the first one is raised when the trial
-                    ends.
-                  </p>
-                )}
-              </CardContent>
-            </Card>
-          </div>
         </TabsContent>
 
         <TabsContent value="usage">
@@ -367,25 +248,19 @@ async function InstitutePageContent({
               />
               <ul className="grid gap-5">
                 <UsageRow
-                  label="Students"
-                  used={s.activeStudents}
-                  limit={t.limits.students}
+                  label="Students studying"
+                  used={d.students}
+                  limit={d.limits.students}
                 />
                 <UsageRow
-                  label="Staff accounts"
-                  used={s.staff}
-                  limit={t.limits.staff}
-                />
-                <UsageRow
-                  label="Storage"
-                  used={s.storageGb}
-                  limit={t.limits.storageGb}
-                  unit=" GB"
+                  label="Staff logins"
+                  used={d.staff}
+                  limit={d.limits.staff}
                 />
                 <UsageRow
                   label="AI credits this month"
-                  used={s.aiCredits}
-                  limit={t.limits.aiCredits}
+                  used={d.aiUsed}
+                  limit={d.limits.aiCredits}
                 />
               </ul>
             </CardContent>
@@ -398,77 +273,76 @@ async function InstitutePageContent({
               <SectionTitle title="Branding" />
               <div className="mb-5 flex items-center gap-4 rounded-xl bg-navy-900 p-4 text-white">
                 <Image
-                  src={t.branding.logo}
-                  alt={t.branding.legalName}
+                  src={d.branding.logo}
+                  alt={d.branding.legalName}
                   width={48}
                   height={48}
                   className="size-12 rounded-md bg-white object-contain p-1"
                 />
                 <div className="leading-tight">
                   <p className="font-display font-bold tracking-wide">
-                    {t.branding.wordmark}
+                    {d.branding.wordmark}
                   </p>
                   <p className="text-xs tracking-[0.2em] text-wave-400 uppercase">
-                    {t.branding.tagline}
+                    {d.branding.tagline}
                   </p>
                 </div>
               </div>
               <InfoList
                 items={[
-                  { label: "Display name", value: t.branding.displayName },
-                  { label: "Wordmark", value: t.branding.wordmark },
-                  { label: "Subline", value: t.branding.subline },
+                  { label: "Display name", value: d.branding.displayName },
+                  { label: "Wordmark", value: d.branding.wordmark },
+                  { label: "Subline", value: d.branding.subline },
                   {
                     label: "Accent",
                     value: (
-                      <span className="capitalize">{t.branding.accent}</span>
+                      <span className="capitalize">{d.branding.accent}</span>
                     ),
                   },
-                  { label: "Portal URL", value: t.settings.portalUrl },
+                  { label: "Portal URL", value: d.settings.portalUrl },
                   {
                     label: "Sub-domain",
                     value: (
                       <span className="font-mono text-xs">
-                        {subdomain}.campus.studyblueocean.com
+                        {d.slug}.campus.studyblueocean.com
                       </span>
                     ),
                   },
                   {
                     label: "Student ID prefix",
-                    value: t.settings.studentIdPrefix,
+                    value: d.settings.studentIdPrefix,
                   },
-                  { label: "Language", value: t.settings.locale.toUpperCase() },
                 ]}
               />
             </CardContent>
           </Card>
         </TabsContent>
 
-        <TabsContent value="audit">
+        <TabsContent value="history">
           <Card>
             <CardContent>
               <SectionTitle
-                title="Audit log"
-                description="What platform staff changed for this institute."
+                title="Platform changes"
+                description="What the platform team changed for this institute. The institute sees these in its own audit log too."
               />
-              {audit.length ? (
+              {d.history.length ? (
                 <ul className="divide-y">
-                  {audit.map((a) => (
+                  {d.history.map((h) => (
                     <li
-                      key={a.id}
+                      key={h.id}
                       className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm"
                     >
-                      <Sparkles className="size-4 text-muted-foreground" />
-                      <span className="min-w-0 flex-1">{a.action}</span>
+                      <History className="size-4 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">{h.summary}</span>
                       <span className="text-xs text-muted-foreground">
-                        {a.who} · {a.time}
+                        {when(h.date)}
                       </span>
                     </li>
                   ))}
                 </ul>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  No platform changes recorded yet.
+                  No platform changes yet.
                 </p>
               )}
             </CardContent>
@@ -479,7 +353,6 @@ async function InstitutePageContent({
   )
 }
 
-// The institute is read from the URL, so it streams in behind a skeleton.
 export default function InstitutePage({
   params,
 }: PageProps<"/platform/institutes/[slug]">) {

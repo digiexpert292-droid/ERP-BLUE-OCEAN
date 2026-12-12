@@ -19,13 +19,10 @@ import { GroupedBarChart } from "@/components/charts"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { ReportExport } from "@/components/reports/report-export"
-import { batchById, programmeOf, programmes } from "@/lib/mock/academics"
-import {
-  externalExams,
-  gradeRules,
-  resultSheets,
-  sheetRows,
-} from "@/lib/mock/exams"
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
+import { getContext } from "@/server/context/context"
+import { academicReport } from "@/server/modules/exams/stats"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
@@ -33,13 +30,12 @@ export const metadata: Metadata = { title: "Academic report" }
 
 const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0)
 
-export default function AcademicReportPage() {
-  const published = resultSheets.filter((s) => s.status === "Published")
-  const sheets = published.map((s) => {
-    const rows = sheetRows(s)
+async function Report() {
+  const report = await academicReport(await getContext())
+  const sheets = report.sheets.map((s) => {
+    const rows = s.rows
     return {
       sheet: s,
-      batch: batchById(s.batchId),
       rows,
       pass: rows.filter((r) => r.passing).length,
       avg: rows.length
@@ -48,15 +44,15 @@ export default function AcademicReportPage() {
     }
   })
   const all = sheets.flatMap((s) => s.rows)
-  const grades = gradeRules.map((g) => g.grade)
+  const grades = report.rules.map((g) => g.grade)
 
-  const byProgramme = programmes
+  const byProgramme = [...new Set(sheets.map((s) => s.sheet.programme))]
     .map((p) => {
       const rows = sheets
-        .filter((s) => programmeOf(s.batch.courseId).id === p.id)
+        .filter((s) => s.sheet.programme === p)
         .flatMap((s) => s.rows)
       return {
-        programme: p.short,
+        programme: p,
         total: rows.length,
         ...Object.fromEntries(
           grades.map((g) => [g, rows.filter((r) => r.grade === g).length]),
@@ -65,13 +61,13 @@ export default function AcademicReportPage() {
     })
     .filter((p) => p.total > 0)
 
-  const external = externalExams.filter((e) => e.status === "Result received")
+  const external = report.external
   const externalPass = external.filter(
     (e) => !/not passed/i.test(e.result ?? ""),
   )
 
   const unitRows = sheets.map((s) => ({
-    Batch: s.batch.code,
+    Batch: s.sheet.batch,
     Unit: `${s.sheet.unitNo}. ${s.sheet.unit}`,
     Published: s.sheet.publishedOn ?? "",
     Students: s.rows.length,
@@ -179,7 +175,7 @@ export default function AcademicReportPage() {
                 return (
                   <TableRow key={s.sheet.id}>
                     <TableCell>
-                      <p className="font-medium">{s.batch.code}</p>
+                      <p className="font-medium">{s.sheet.batch}</p>
                       <p className="text-xs text-muted-foreground">
                         Unit {s.sheet.unitNo}: {s.sheet.unit}
                       </p>
@@ -216,5 +212,13 @@ export default function AcademicReportPage() {
         </Card>
       </div>
     </>
+  )
+}
+
+export default function AcademicReportPage() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <Report />
+    </Suspense>
   )
 }

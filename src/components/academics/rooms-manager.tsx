@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import { DoorOpen, Monitor, Plus, Users } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -22,19 +22,20 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
-import type { Room } from "@/lib/mock/academics"
-
-type RoomWithUse = Room & { batches: string[] }
+import { createRoom } from "@/server/modules/academics/actions"
+import type { RoomType, RoomView } from "@/server/modules/academics/rooms"
 
 const typeItems = [
   { value: "Physical", label: "Physical room" },
   { value: "Online", label: "Online room (Zoom / Meet)" },
 ]
 
-export function RoomsManager({ initial }: { initial: RoomWithUse[] }) {
+export function RoomsManager({ initial }: { initial: RoomView[] }) {
   const [rooms, setRooms] = useState(initial)
   const [open, setOpen] = useState(false)
+  const [saving, startSaving] = useTransition()
   const [draft, setDraft] = useState({
     name: "",
     type: "Physical",
@@ -46,25 +47,21 @@ export function RoomsManager({ initial }: { initial: RoomWithUse[] }) {
     Number(draft.capacity) > 0 &&
     draft.location.trim()
 
-  function add() {
-    setRooms((r) => [
-      ...r,
-      {
-        id: `room-${r.length + 1}`,
-        name: draft.name.trim(),
-        type: draft.type as Room["type"],
-        capacity: Number(draft.capacity),
-        location: draft.location.trim(),
-        features: [],
-        batches: [],
-      },
-    ])
-    toast.success(`${draft.name} added`)
-    setDraft({ name: "", type: "Physical", capacity: "", location: "" })
-    setOpen(false)
-  }
+  const add = () =>
+    startSaving(async () => {
+      const result = await createRoom(draft)
+      if (!result.ok) {
+        const fieldError = Object.values(result.fieldErrors ?? {})[0]?.[0]
+        toast.error(fieldError ?? result.error)
+        return
+      }
+      setRooms((r) => [...r, result.data])
+      toast.success(`${result.data.name} added`)
+      setDraft({ name: "", type: "Physical", capacity: "", location: "" })
+      setOpen(false)
+    })
 
-  const groups: Room["type"][] = ["Physical", "Online"]
+  const groups: RoomType[] = ["Physical", "Online"]
 
   return (
     <>
@@ -77,6 +74,13 @@ export function RoomsManager({ initial }: { initial: RoomWithUse[] }) {
           </Button>
         }
       />
+      {rooms.length === 0 && (
+        <EmptyState
+          icon={DoorOpen}
+          title="No rooms yet"
+          description="Add your classrooms and online rooms; batches and the timetable use them."
+        />
+      )}
       {groups.map((type) => (
         <section key={type} className="mb-6">
           <h2 className="mb-3 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
@@ -137,7 +141,9 @@ export function RoomsManager({ initial }: { initial: RoomWithUse[] }) {
           </DialogHeader>
           <div className="grid gap-4">
             <Field>
-              <FieldLabel htmlFor="room-name">Name</FieldLabel>
+              <FieldLabel htmlFor="room-name">
+                Name<span className="text-destructive">*</span>
+              </FieldLabel>
               <Input
                 id="room-name"
                 value={draft.name}
@@ -166,7 +172,9 @@ export function RoomsManager({ initial }: { initial: RoomWithUse[] }) {
             </Field>
             <div className="grid grid-cols-2 gap-4">
               <Field>
-                <FieldLabel htmlFor="room-cap">Capacity</FieldLabel>
+                <FieldLabel htmlFor="room-cap">
+                  Capacity<span className="text-destructive">*</span>
+                </FieldLabel>
                 <Input
                   id="room-cap"
                   inputMode="numeric"
@@ -182,6 +190,7 @@ export function RoomsManager({ initial }: { initial: RoomWithUse[] }) {
               <Field>
                 <FieldLabel htmlFor="room-loc">
                   {draft.type === "Online" ? "Platform" : "Location"}
+                  <span className="text-destructive">*</span>
                 </FieldLabel>
                 <Input
                   id="room-loc"
@@ -198,8 +207,8 @@ export function RoomsManager({ initial }: { initial: RoomWithUse[] }) {
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button disabled={!valid} onClick={add}>
-              Add room
+            <Button disabled={!valid || saving} onClick={add}>
+              {saving ? "Saving…" : "Add room"}
             </Button>
           </DialogFooter>
         </DialogContent>

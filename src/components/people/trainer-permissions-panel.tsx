@@ -1,24 +1,36 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import { Save } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { TrainerSwitchList } from "@/components/access/access-level"
-import { defaultTrainerSwitches, type TrainerPermissionKey } from "@/lib/rbac"
+import { type TrainerPermissionKey } from "@/lib/rbac"
+import { setTrainerSwitches } from "@/server/modules/trainers/actions"
 
 export function TrainerPermissionsPanel({
+  trainerId,
   name,
   initial,
 }: {
+  trainerId: string
   name: string
-  initial: Partial<Record<TrainerPermissionKey, boolean>>
+  initial: Record<TrainerPermissionKey, boolean>
 }) {
-  const [values, setValues] = useState({
-    ...defaultTrainerSwitches(),
-    ...initial,
-  })
+  const [values, setValues] = useState(initial)
   const [dirty, setDirty] = useState(false)
+  const [saving, startSaving] = useTransition()
+
+  const save = () =>
+    startSaving(async () => {
+      const result = await setTrainerSwitches({ trainerId, switches: values })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      setDirty(false)
+      toast.success(`Permissions updated for ${name}`)
+    })
 
   return (
     <div className="grid gap-3">
@@ -31,13 +43,8 @@ export function TrainerPermissionsPanel({
       />
       <Button
         className="justify-self-end"
-        disabled={!dirty}
-        onClick={() => {
-          setDirty(false)
-          toast.success(`Permissions updated for ${name}`, {
-            description: "Logged in the audit log. (Demo)",
-          })
-        }}
+        disabled={!dirty || saving}
+        onClick={save}
       >
         <Save /> Save permissions
       </Button>

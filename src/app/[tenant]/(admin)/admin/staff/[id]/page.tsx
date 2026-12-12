@@ -1,35 +1,28 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
 import { notFound } from "next/navigation"
-import { Briefcase, Building2, Mail, Phone } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import {
+  Briefcase,
+  Building2,
+  CalendarCheck,
+  CalendarOff,
+  Mail,
+  Phone,
+  ReceiptText,
+} from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { EmptyState } from "@/components/shared/empty-state"
 import { InfoList, SectionTitle } from "@/components/shared/info-list"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatusBadge } from "@/components/shared/status-badge"
-import { staff, staffById } from "@/lib/mock/people"
-import { users } from "@/lib/mock/users"
-import { employeeById, payslipsFor } from "@/lib/mock/hr"
-import { PayslipsList } from "@/components/hr/payslips-list"
-import {
-  AttendanceTab,
-  ContractTab,
-  LeaveTab,
-} from "@/components/hr/profile-tabs"
-import { roles } from "@/lib/rbac"
+import { EditStaffButton } from "@/components/people/staff-forms"
+import { formatMoney } from "@/lib/format"
+import { getContext } from "@/server/context/context"
+import { getStaffMember } from "@/server/modules/staff/staff"
 
-export function generateStaticParams() {
-  return staff.map((s) => ({ id: s.id }))
-}
-
-export async function generateMetadata({
-  params,
-}: PageProps<"/[tenant]/admin/staff/[id]">): Promise<Metadata> {
-  const { id } = await params
-  return { title: staffById(id)?.name ?? "Staff" }
-}
+export const metadata: Metadata = { title: "Staff" }
 
 async function StaffProfilePageContent({
   params,
@@ -37,12 +30,8 @@ async function StaffProfilePageContent({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const s = staffById(id)
+  const s = await getStaffMember(await getContext(), id)
   if (!s) notFound()
-  const account = users.find((u) => u.email === s.email)
-  const role = account
-    ? roles.find((r) => r.key === account.role)?.label
-    : undefined
 
   return (
     <>
@@ -55,7 +44,13 @@ async function StaffProfilePageContent({
         badges={
           <StatusBadge
             status={s.status}
-            tone={s.status === "On leave" ? "warning" : undefined}
+            tone={
+              s.status === "On leave"
+                ? "warning"
+                : s.status === "Invited"
+                  ? "info"
+                  : undefined
+            }
           />
         }
         meta={[
@@ -64,25 +59,32 @@ async function StaffProfilePageContent({
           { icon: Building2, label: s.department },
           { icon: Briefcase, label: `Since ${s.joined}` },
         ]}
-        actions={<Button>Edit</Button>}
+        actions={
+          <EditStaffButton
+            member={{
+              id: s.id,
+              name: s.name,
+              designation: s.designation,
+              department: s.department,
+              email: s.email,
+              phone: s.phone,
+              joined: s.form.joined,
+              contractEnd: s.form.contractEnd,
+              salary: s.form.salary,
+              status: s.form.employment,
+            }}
+          />
+        }
       />
       <Tabs defaultValue="profile">
         <TabsList className="mb-4">
-          <TabsTrigger value="profile" className="px-3">
-            Profile
-          </TabsTrigger>
-          <TabsTrigger value="contract" className="px-3">
-            Contract
-          </TabsTrigger>
-          <TabsTrigger value="attendance" className="px-3">
-            Attendance
-          </TabsTrigger>
-          <TabsTrigger value="leave" className="px-3">
-            Leave
-          </TabsTrigger>
-          <TabsTrigger value="payslips" className="px-3">
-            Payslips
-          </TabsTrigger>
+          {["Profile", "Contract", "Attendance", "Leave", "Payslips"].map(
+            (t) => (
+              <TabsTrigger key={t} value={t.toLowerCase()} className="px-3">
+                {t}
+              </TabsTrigger>
+            ),
+          )}
         </TabsList>
         <TabsContent value="profile">
           <Card>
@@ -96,25 +98,64 @@ async function StaffProfilePageContent({
                   { label: "Department", value: s.department },
                   { label: "Email", value: s.email },
                   { label: "Phone", value: s.phone },
-                  { label: "System role", value: role ?? "No login" },
+                  { label: "System role", value: s.login },
                 ]}
               />
             </CardContent>
           </Card>
         </TabsContent>
         <TabsContent value="contract">
-          <ContractTab employeeId={s.id} />
+          <Card>
+            <CardContent>
+              <SectionTitle
+                title="Contract"
+                description="Terms used by payroll."
+                action={
+                  <StatusBadge
+                    status={
+                      !s.contractEnd
+                        ? "Permanent"
+                        : s.endingSoon
+                          ? "Ending soon"
+                          : "Active"
+                    }
+                    tone={s.endingSoon ? "warning" : "success"}
+                  />
+                }
+              />
+              <InfoList
+                columns={3}
+                items={[
+                  { label: "Joined on", value: s.joined },
+                  {
+                    label: "Contract ends",
+                    value: s.contractEnd || "Permanent",
+                  },
+                  { label: "Monthly salary", value: formatMoney(s.salary) },
+                ]}
+              />
+            </CardContent>
+          </Card>
         </TabsContent>
         <TabsContent value="attendance">
-          <AttendanceTab employeeId={s.id} />
+          <EmptyState
+            icon={CalendarCheck}
+            title="No attendance yet"
+            description="Staff attendance appears here once HR moves to the database."
+          />
         </TabsContent>
         <TabsContent value="leave">
-          <LeaveTab employeeId={s.id} />
+          <EmptyState
+            icon={CalendarOff}
+            title="No leave yet"
+            description="Leave requests and balances appear here once HR moves to the database."
+          />
         </TabsContent>
         <TabsContent value="payslips">
-          <PayslipsList
-            employee={employeeById(s.id)!}
-            slips={payslipsFor(s.id)}
+          <EmptyState
+            icon={ReceiptText}
+            title="No payslips yet"
+            description="Payslips and the tax certificate appear here once payroll is run."
           />
         </TabsContent>
       </Tabs>

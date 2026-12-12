@@ -1,8 +1,9 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import Image from "next/image"
 import { ImageUp, RotateCcw } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
@@ -11,6 +12,7 @@ import { SaveBar, TextField } from "@/components/settings/settings-forms"
 import { brandAccents } from "@/lib/settings-rules"
 import type { TenantBranding } from "@/lib/tenancy"
 import { cn } from "@/lib/utils"
+import { saveBranding } from "@/server/modules/settings/actions"
 
 export type BrandingValues = {
   displayName: string
@@ -27,7 +29,7 @@ export type BrandingValues = {
 export function BrandingPreview({ value }: { value: BrandingValues }) {
   const swatch = brandAccents.find((a) => a.id === value.accent)?.swatch
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <div className="overflow-hidden rounded-xl border">
         <div className="flex items-center gap-3 bg-sidebar p-3">
           <Image
@@ -105,10 +107,33 @@ export function AccentPicker({
 
 export function BrandingForm({ initial }: { initial: BrandingValues }) {
   const [d, setD] = useState(initial)
+  const [pending, startSaving] = useTransition()
   const set = (k: keyof BrandingValues) => (v: string) => setD({ ...d, [k]: v })
+
+  const save = () =>
+    startSaving(async () => {
+      // The logo is not sent: uploads arrive with file storage.
+      const result = await saveBranding({
+        displayName: d.displayName,
+        legalName: d.legalName,
+        wordmark: d.wordmark,
+        tagline: d.tagline,
+        subline: d.subline,
+        accent: d.accent,
+        address: d.address,
+      })
+      if (result.ok) {
+        toast.success("Branding saved", {
+          description: "The new details show across the portal.",
+        })
+        return
+      }
+      const firstFieldError = Object.values(result.fieldErrors ?? {})[0]?.[0]
+      toast.error(firstFieldError ?? result.error)
+    })
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
-      <div className="grid content-start gap-6">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="grid min-w-0 content-start gap-6">
         <Card>
           <CardContent className="grid gap-4">
             <SectionTitle
@@ -181,10 +206,10 @@ export function BrandingForm({ initial }: { initial: BrandingValues }) {
           <Button variant="outline" onClick={() => setD(initial)}>
             <RotateCcw /> Reset
           </Button>
-          <SaveBar />
+          <SaveBar onSave={save} pending={pending} />
         </div>
       </div>
-      <div className="lg:sticky lg:top-20 lg:self-start">
+      <div className="min-w-0 lg:sticky lg:top-20 lg:self-start">
         <p className="mb-2 text-sm font-medium">Preview</p>
         <BrandingPreview value={d} />
       </div>

@@ -1,21 +1,21 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import { AlertTriangle, CheckCircle2, Inbox, UserX } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { TicketsTable } from "@/components/communication/tickets"
-import { tickets } from "@/lib/mock/communication"
+import { getContext } from "@/server/context/context"
+import { listTickets } from "@/server/modules/comms/tickets"
 
 export const metadata: Metadata = { title: "Support tickets" }
 
-export default function TicketsPage() {
+async function Content() {
+  const tickets = await listTickets(await getContext())
   const open = tickets.filter((t) => t.status !== "Resolved")
   return (
     <>
-      <PageHeader
-        title="Support tickets"
-        description="Help requests from students, trainers and parents."
-      />
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Open tickets"
@@ -40,7 +40,6 @@ export default function TicketsPage() {
           value={String(tickets.length - open.length)}
           icon={CheckCircle2}
           tone="success"
-          hint="this week"
         />
       </div>
       <Card className="gap-0 py-0">
@@ -48,6 +47,20 @@ export default function TicketsPage() {
           <TicketsTable data={tickets} />
         </CardContent>
       </Card>
+    </>
+  )
+}
+
+export default function TicketsPage() {
+  return (
+    <>
+      <PageHeader
+        title="Support tickets"
+        description="Help requests from students, trainers and parents."
+      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Content />
+      </Suspense>
     </>
   )
 }

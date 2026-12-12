@@ -12,7 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { endSession } from "@/lib/session"
+import { authClient } from "@/lib/auth-client"
 
 const ACTIVITY_EVENTS = [
   "mousemove",
@@ -40,8 +40,7 @@ export function IdleLogout({
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   const signOut = useCallback(() => {
-    endSession()
-    router.push("/login?reason=idle")
+    void authClient.signOut().then(() => router.push("/login?reason=idle"))
   }, [router])
 
   const restart = useCallback(() => {

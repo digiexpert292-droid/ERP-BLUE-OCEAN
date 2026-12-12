@@ -1,50 +1,38 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
-import Link from "next/link"
 import { notFound } from "next/navigation"
 import {
   Briefcase,
+  CalendarOff,
   Clock,
   GraduationCap,
   Mail,
   MapPin,
   Phone,
+  ReceiptText,
   Users,
   Wallet,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { EmptyState } from "@/components/shared/empty-state"
 import { InfoList, SectionTitle } from "@/components/shared/info-list"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { TrainerPermissionsPanel } from "@/components/people/trainer-permissions-panel"
-import { courseById, intakeById } from "@/lib/mock/academics"
 import {
-  batchesForTrainer,
-  studentsInBatch,
-  trainerById,
-  trainers,
-} from "@/lib/mock/people"
-import { slots, weekdays } from "@/lib/mock/schedule"
-import { users } from "@/lib/mock/users"
-import { employeeById, payslipsFor } from "@/lib/mock/hr"
-import { PayslipsList } from "@/components/hr/payslips-list"
-import { HoursTaughtTab, LeaveTab } from "@/components/hr/profile-tabs"
+  EditTrainerButton,
+  TrainerBatches,
+} from "@/components/people/trainer-profile-actions"
 import { formatMoney } from "@/lib/format"
+import { getContext } from "@/server/context/context"
+import { getTrainer } from "@/server/modules/trainers/trainers"
 
-export function generateStaticParams() {
-  return trainers.map((t) => ({ id: t.id }))
-}
+export const metadata: Metadata = { title: "Trainer" }
 
-export async function generateMetadata({
-  params,
-}: PageProps<"/[tenant]/admin/trainers/[id]">): Promise<Metadata> {
-  const { id } = await params
-  return { title: trainerById(id)?.name ?? "Trainer" }
-}
+const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
 async function TrainerProfilePageContent({
   params,
@@ -52,13 +40,10 @@ async function TrainerProfilePageContent({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const t = trainerById(id)
+  const t = await getTrainer(await getContext(), id)
   if (!t) notFound()
 
-  const own = batchesForTrainer(t.id)
-  const mySlots = slots.filter((s) => own.some((b) => b.id === s.batchId))
-  const switches = users.find((u) => u.id === t.userId)?.switches ?? {}
-  const students = own.reduce((n, b) => n + studentsInBatch(b.id).length, 0)
+  const students = t.batches.reduce((n, b) => n + b.students, 0)
   return (
     <>
       <ProfileHeader
@@ -66,7 +51,7 @@ async function TrainerProfilePageContent({
         backLabel="Trainers"
         avatar
         title={t.name}
-        subtitle={`${t.qualification} · ${t.subjects.join(", ")}`}
+        subtitle={`${t.qualification} · ${t.subjects}`}
         badges={
           <>
             <StatusBadge
@@ -79,23 +64,31 @@ async function TrainerProfilePageContent({
         meta={[
           { icon: Mail, label: t.email },
           { icon: Phone, label: t.phone },
-          { icon: MapPin, label: t.city },
+          ...(t.city ? [{ icon: MapPin, label: t.city }] : []),
           { icon: Briefcase, label: `Since ${t.joined}` },
         ]}
         actions={
-          <>
-            {t.status === "Invited" && (
-              <Button variant="outline">Resend invite</Button>
-            )}
-            <Button>Edit trainer</Button>
-          </>
+          <EditTrainerButton
+            trainer={{
+              id: t.id,
+              name: t.name,
+              email: t.email,
+              phone: t.phone,
+              type: t.type,
+              qualification: t.qualification,
+              subjects: t.subjects,
+              ratePerHour: String(t.ratePerHour),
+              city: t.city,
+              status: t.employment,
+            }}
+          />
         }
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Batches"
-          value={String(own.length)}
+          value={String(t.batches.length)}
           icon={GraduationCap}
         />
         <StatCard
@@ -106,9 +99,10 @@ async function TrainerProfilePageContent({
         />
         <StatCard
           label="Hours this month"
-          value={`${t.hoursThisMonth} h`}
+          value="—"
           icon={Clock}
           tone="success"
+          hint="Shown once classes are recorded"
         />
         <StatCard
           label={t.monthlySalary ? "Monthly salary" : "Rate per hour"}
@@ -148,7 +142,7 @@ async function TrainerProfilePageContent({
                   { label: "Email", value: t.email },
                   { label: "Phone", value: t.phone },
                   { label: "Qualification", value: t.qualification },
-                  { label: "Subjects", value: t.subjects.join(", ") },
+                  { label: "Subjects", value: t.subjects },
                   { label: "Contract", value: t.type },
                   { label: "Rate per hour", value: formatMoney(t.ratePerHour) },
                   {
@@ -157,7 +151,7 @@ async function TrainerProfilePageContent({
                       ? formatMoney(t.monthlySalary)
                       : "Paid per hour",
                   },
-                  { label: "City", value: t.city },
+                  { label: "City", value: t.city || "—" },
                 ]}
               />
             </CardContent>
@@ -165,57 +159,24 @@ async function TrainerProfilePageContent({
         </TabsContent>
 
         <TabsContent value="permissions">
-          <TrainerPermissionsPanel name={t.name} initial={switches} />
+          <TrainerPermissionsPanel
+            trainerId={t.id}
+            name={t.name}
+            initial={t.switches}
+          />
         </TabsContent>
 
         <TabsContent value="batches">
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {own.length ? (
-              own.map((b) => (
-                <Link
-                  key={b.id}
-                  href={`/admin/batches/${b.id}`}
-                  className="group"
-                >
-                  <Card className="h-full gap-2 p-5 transition-shadow group-hover:shadow-md">
-                    <p className="font-semibold group-hover:text-ocean-500">
-                      {b.code}
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      {courseById(b.courseId).name}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {intakeById(b.intakeId).name} · {b.mode} ·{" "}
-                      {studentsInBatch(b.id).length} students
-                    </p>
-                    {b.trainerIds.length > 1 && (
-                      <StatusBadge
-                        status="Co-trained"
-                        tone="info"
-                        className="mt-1 w-fit"
-                      />
-                    )}
-                  </Card>
-                </Link>
-              ))
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                No batches assigned yet.
-              </p>
-            )}
-          </div>
+          <TrainerBatches trainerId={t.id} batches={t.batches} />
         </TabsContent>
 
         <TabsContent value="timetable">
           <Card>
             <CardContent>
-              <SectionTitle
-                title="Weekly timetable"
-                description="Times in Pakistan time (PKT)."
-              />
+              <SectionTitle title="Weekly timetable" />
               <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
                 {weekdays.map((d) => {
-                  const day = mySlots.filter((s) => s.day === d)
+                  const day = t.slots.filter((s) => s.day === d)
                   return (
                     <div key={d} className="rounded-lg border bg-muted/30 p-3">
                       <p className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
@@ -224,15 +185,13 @@ async function TrainerProfilePageContent({
                       {day.length ? (
                         day.map((s) => (
                           <div
-                            key={s.batchId + s.start}
+                            key={s.id}
                             className="mb-2 rounded-md bg-card p-2 text-xs shadow-sm ring-1 ring-border last:mb-0"
                           >
                             <p className="font-semibold text-navy-700 dark:text-wave-400">
                               {s.start}–{s.end}
                             </p>
-                            <p className="truncate">
-                              {own.find((b) => b.id === s.batchId)?.code}
-                            </p>
+                            <p className="truncate">{s.batch}</p>
                             <p className="truncate text-muted-foreground">
                               {s.room}
                             </p>
@@ -250,17 +209,26 @@ async function TrainerProfilePageContent({
         </TabsContent>
 
         <TabsContent value="hours">
-          <HoursTaughtTab trainerId={t.id} />
+          <EmptyState
+            icon={Clock}
+            title="No hours yet"
+            description="Hours appear here once this trainer's classes are recorded."
+          />
         </TabsContent>
 
         <TabsContent value="leave">
-          <LeaveTab employeeId={t.id} />
+          <EmptyState
+            icon={CalendarOff}
+            title="No leave yet"
+            description="Leave requests and balances appear here once HR moves to the database."
+          />
         </TabsContent>
 
         <TabsContent value="payslips">
-          <PayslipsList
-            employee={employeeById(t.id)!}
-            slips={payslipsFor(t.id)}
+          <EmptyState
+            icon={ReceiptText}
+            title="No payslips yet"
+            description="Payslips appear here once payroll is run."
           />
         </TabsContent>
       </Tabs>

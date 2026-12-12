@@ -1,7 +1,15 @@
 "use client"
 
-import { useState } from "react"
-import { CheckCircle2, Download, Eye, Landmark, Printer } from "lucide-react"
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
+import {
+  CheckCircle2,
+  Download,
+  Eye,
+  Landmark,
+  Printer,
+  RefreshCw,
+} from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -25,25 +33,82 @@ import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { PayslipView, payrollTone, monthName } from "@/components/hr/payslip"
 import { downloadText } from "@/lib/csv"
-import { TEACHING_LOAD } from "@/lib/hr-rules"
-import type { Employee, PayrollStatus, Payslip } from "@/lib/mock/hr"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { EmptyState } from "@/components/shared/empty-state"
+import {
+  TEACHING_LOAD,
+  type Employee,
+  type PayrollStatus,
+  type Payslip,
+} from "@/lib/hr-rules"
 import { formatMoney } from "@/lib/format"
-import { TODAY } from "@/lib/time"
+import {
+  approvePayroll,
+  markPayrollPaid,
+  preparePayroll,
+} from "@/server/modules/hr/actions"
 
+/**
+ * One month's run. HR prepares (again while Draft) and approves; Accounts
+ * marks it paid, which posts the journal entry and emails the payslips.
+ */
 export function PayrollRunView({
   month,
-  initialStatus,
+  status,
   slips,
   employees,
+  today,
+  canPrepare,
+  canPay,
+  emailOn,
 }: {
   month: string
-  initialStatus: PayrollStatus
+  status: PayrollStatus | null
   slips: Payslip[]
   employees: Employee[]
+  today: string
+  canPrepare: boolean
+  canPay: boolean
+  /** Whether payslips go out by email when the run is paid. */
+  emailOn: boolean
 }) {
-  const [status, setStatus] = useState(initialStatus)
+  const router = useRouter()
+  const [busy, start] = useTransition()
   const [open, setOpen] = useState<Payslip | null>(null)
-  const emp = (id: string) => employees.find((e) => e.id === id)!
+  const [paying, setPaying] = useState(false)
+  const [paidOn, setPaidOn] = useState(today)
+  const unknown: Employee = {
+    id: "",
+    name: "Former staff",
+    kind: "Staff",
+    designation: "",
+    department: "",
+    payBasis: "Monthly",
+    allowances: 0,
+    joined: "",
+    status: "",
+    bank: "",
+    recordId: "",
+    href: "",
+  }
+  const emp = (id: string) => employees.find((e) => e.id === id) ?? unknown
+
+  function run(
+    action: () => Promise<{ ok: true } | { ok: false; error: string }>,
+    message: string,
+  ) {
+    start(async () => {
+      const r = await action()
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      toast.success(message)
+      setPaying(false)
+      router.refresh()
+    })
+  }
   const total = (k: "gross" | "tax" | "net") =>
     slips.reduce((n, s) => n + s[k], 0)
   const other = slips.reduce(
@@ -72,120 +137,182 @@ export function PayrollRunView({
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <StatusBadge status={status} tone={payrollTone[status]} />
+        {status && <StatusBadge status={status} tone={payrollTone[status]} />}
         <span className="text-sm text-muted-foreground">
           {slips.length} payslips · {monthName(month)}
         </span>
         <div className="ml-auto flex flex-wrap gap-2">
-          <Button variant="outline" onClick={bankFile}>
-            <Download /> Bank file (CSV)
-          </Button>
-          {status === "Draft" && (
+          {slips.length > 0 && (
+            <Button variant="outline" onClick={bankFile}>
+              <Download /> Bank file (CSV)
+            </Button>
+          )}
+          {canPrepare && (!status || status === "Draft") && (
             <Button
-              onClick={() => {
-                setStatus("Approved")
-                toast.success("Payroll approved", {
-                  description:
-                    "Accounts can now pay salaries and mark the run paid. (Demo)",
-                })
-              }}
+              variant={status ? "outline" : "default"}
+              disabled={busy}
+              onClick={() =>
+                run(
+                  () => preparePayroll({ month }),
+                  status ? "Payroll prepared again" : "Payroll prepared",
+                )
+              }
+            >
+              <RefreshCw /> {status ? "Prepare again" : "Prepare payroll"}
+            </Button>
+          )}
+          {canPrepare && status === "Draft" && slips.length > 0 && (
+            <Button
+              disabled={busy}
+              onClick={() =>
+                run(
+                  () => approvePayroll({ month }),
+                  "Payroll approved; Accounts can now pay it",
+                )
+              }
             >
               <CheckCircle2 /> Approve payroll
             </Button>
           )}
-          {status === "Approved" && (
-            <Button
-              onClick={() => {
-                setStatus("Paid")
-                toast.success("Marked as paid", {
-                  description: `${formatMoney(total("net"))} sent on ${TODAY}. Payslips emailed to everyone. (Demo)`,
-                })
-              }}
-            >
+          {canPay && status === "Approved" && (
+            <Button disabled={busy} onClick={() => setPaying(true)}>
               <Landmark /> Mark as paid
             </Button>
           )}
         </div>
       </div>
 
-      <Card className="gap-0 py-0">
-        <Table>
-          <TableHeader className="bg-muted/50">
-            <TableRow>
-              <TableHead>Person</TableHead>
-              <TableHead>Basis</TableHead>
-              <TableHead className="text-right">Gross</TableHead>
-              <TableHead className="text-right">Tax</TableHead>
-              <TableHead className="text-right">Other deductions</TableHead>
-              <TableHead className="text-right">Net pay</TableHead>
-              <TableHead className="w-10" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {slips.map((s) => {
-              const e = emp(s.employeeId)
-              const others =
-                s.deductions.reduce((n, d) => n + d.amount, 0) - s.tax
-              return (
-                <TableRow key={s.number}>
-                  <TableCell>
-                    <PersonCell name={e.name} sub={e.designation} />
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {s.payBasis === "Hourly"
-                      ? `${s.hours} h × ${formatMoney(s.rate!)}`
-                      : s.hours !== undefined && s.hours > TEACHING_LOAD
-                        ? `Salary + ${s.hours - TEACHING_LOAD} h extra`
-                        : "Salary"}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatMoney(s.gross)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatMoney(s.tax)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {others ? formatMoney(others) : "—"}
-                  </TableCell>
-                  <TableCell className="text-right font-medium tabular-nums">
-                    {formatMoney(s.net)}
-                  </TableCell>
-                  <TableCell>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Payslip for ${e.name}`}
-                      onClick={() => setOpen(s)}
-                    >
-                      <Eye />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              )
-            })}
-          </TableBody>
-          <TableFooter>
-            <TableRow>
-              <TableCell colSpan={2} className="font-semibold">
-                Total
-              </TableCell>
-              <TableCell className="text-right font-semibold tabular-nums">
-                {formatMoney(total("gross"))}
-              </TableCell>
-              <TableCell className="text-right font-semibold tabular-nums">
-                {formatMoney(total("tax"))}
-              </TableCell>
-              <TableCell className="text-right font-semibold tabular-nums">
-                {formatMoney(other)}
-              </TableCell>
-              <TableCell className="text-right font-semibold tabular-nums">
-                {formatMoney(total("net"))}
-              </TableCell>
-              <TableCell />
-            </TableRow>
-          </TableFooter>
-        </Table>
-      </Card>
+      {!slips.length && (
+        <EmptyState
+          title={status ? "No payslips in this run" : "Not prepared yet"}
+          description="Payroll uses each person's contract, hours taught and unpaid leave. People need a login to be on HR."
+        />
+      )}
+
+      {slips.length > 0 && (
+        <Card className="gap-0 py-0">
+          <Table>
+            <TableHeader className="bg-muted/50">
+              <TableRow>
+                <TableHead>Person</TableHead>
+                <TableHead>Basis</TableHead>
+                <TableHead className="text-right">Gross</TableHead>
+                <TableHead className="text-right">Tax</TableHead>
+                <TableHead className="text-right">Other deductions</TableHead>
+                <TableHead className="text-right">Net pay</TableHead>
+                <TableHead className="w-10" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {slips.map((s) => {
+                const e = emp(s.employeeId)
+                const others =
+                  s.deductions.reduce((n, d) => n + d.amount, 0) - s.tax
+                return (
+                  <TableRow key={s.number}>
+                    <TableCell>
+                      <PersonCell name={e.name} sub={e.designation} />
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {s.payBasis === "Hourly"
+                        ? `${s.hours} h × ${formatMoney(s.rate!)}`
+                        : s.hours !== undefined && s.hours > TEACHING_LOAD
+                          ? `Salary + ${s.hours - TEACHING_LOAD} h extra`
+                          : "Salary"}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {formatMoney(s.gross)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {formatMoney(s.tax)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {others ? formatMoney(others) : "—"}
+                    </TableCell>
+                    <TableCell className="text-right font-medium tabular-nums">
+                      {formatMoney(s.net)}
+                    </TableCell>
+                    <TableCell>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Payslip for ${e.name}`}
+                        onClick={() => setOpen(s)}
+                      >
+                        <Eye />
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+            <TableFooter>
+              <TableRow>
+                <TableCell colSpan={2} className="font-semibold">
+                  Total
+                </TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">
+                  {formatMoney(total("gross"))}
+                </TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">
+                  {formatMoney(total("tax"))}
+                </TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">
+                  {formatMoney(other)}
+                </TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">
+                  {formatMoney(total("net"))}
+                </TableCell>
+                <TableCell />
+              </TableRow>
+            </TableFooter>
+          </Table>
+        </Card>
+      )}
+
+      <Dialog open={paying} onOpenChange={setPaying}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Mark {monthName(month)} as paid</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            {formatMoney(total("net"))} net to {slips.length} people. This posts
+            the salaries entry to the books
+            {emailOn
+              ? " and emails everyone their payslip"
+              : "; everyone can see their payslip in their portal"}
+            . A paid run can&apos;t be changed.
+          </p>
+          <Field>
+            <FieldLabel htmlFor="paid-on">Paid on</FieldLabel>
+            <Input
+              id="paid-on"
+              type="date"
+              max={today}
+              value={paidOn}
+              onChange={(e) => setPaidOn(e.target.value)}
+            />
+          </Field>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPaying(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={busy || !paidOn}
+              onClick={() =>
+                run(
+                  () => markPayrollPaid({ month, paidOn }),
+                  emailOn
+                    ? "Payroll marked paid; payslips are being emailed"
+                    : "Payroll marked paid; payslips are in each person's portal",
+                )
+              }
+            >
+              Mark as paid
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!open} onOpenChange={(o) => !o && setOpen(null)}>
         <DialogContent className="sm:max-w-2xl">
@@ -197,7 +324,7 @@ export function PayrollRunView({
               <PayslipView
                 slip={open}
                 employee={emp(open.employeeId)}
-                status={status}
+                status={status ?? "Draft"}
               />
             </div>
           )}

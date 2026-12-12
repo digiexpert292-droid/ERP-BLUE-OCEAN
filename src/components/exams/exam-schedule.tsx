@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import Link from "next/link"
 import type { ColumnDef } from "@tanstack/react-table"
 import { AlertTriangle, CalendarPlus, X } from "lucide-react"
@@ -26,33 +27,10 @@ import {
 import { DataTable, SortableHeader } from "@/components/shared/data-table"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { examTone } from "@/components/exams/exam-ui"
-import type { ExamStatus, ExamType } from "@/lib/mock/exams"
-import { TODAY, formatDate, overlaps } from "@/lib/time"
-
-export type ExamRow = {
-  id: string
-  batchId: string
-  batch: string
-  unit: string
-  unitNo: number
-  type: ExamType
-  date: string
-  start: string
-  end: string
-  roomId: string
-  room: string
-  invigilators: string[]
-  candidates: number
-  status: ExamStatus
-}
-
-export type BatchOption = {
-  id: string
-  code: string
-  units: string[]
-  roomId: string
-  candidates: number
-}
+import type { ExamStatus, ExamType } from "@/lib/exam-rules"
+import { formatDate, overlaps } from "@/lib/time"
+import type { BatchOption, ExamRow } from "@/server/modules/exams/exams"
+import { saveExam } from "@/server/modules/exams/actions"
 
 const types: ExamType[] = ["Written", "Practical", "Viva", "Presentation"]
 
@@ -71,7 +49,7 @@ const columns: ColumnDef<ExamRow>[] = [
           })}
         </p>
         <p className="text-xs text-muted-foreground">
-          {row.original.start}–{row.original.end} PKT
+          {row.original.start}–{row.original.end}
         </p>
       </div>
     ),
@@ -120,30 +98,36 @@ const columns: ColumnDef<ExamRow>[] = [
 ]
 
 export function ExamSchedule({
-  initial,
+  rows,
   batches,
   rooms,
   people,
+  canEdit,
+  today,
 }: {
-  initial: ExamRow[]
+  rows: ExamRow[]
   batches: BatchOption[]
   rooms: { id: string; name: string }[]
-  people: string[]
+  people: { id: string; name: string }[]
+  canEdit: boolean
+  today: string
 }) {
-  const [rows, setRows] = useState(initial)
+  const router = useRouter()
+  const [saving, startSaving] = useTransition()
   const [open, setOpen] = useState(false)
-  const first = batches[0]!
+  const first = batches[0]
+  const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? id
   const [d, setD] = useState({
-    batchId: first.id,
-    unit: first.units[0]!,
+    batchId: first?.id ?? "",
+    unit: first?.units[0] ?? "",
     type: "Written" as ExamType,
-    date: TODAY,
+    date: today,
     start: "10:00",
     end: "12:00",
-    roomId: first.roomId,
+    roomId: first?.roomId ?? "",
     invigilators: [] as string[],
   })
-  const batch = batches.find((b) => b.id === d.batchId)!
+  const batch = batches.find((b) => b.id === d.batchId)
 
   const clashes = useMemo(() => {
     const same = rows.filter(
@@ -160,53 +144,57 @@ export function ExamSchedule({
       .filter((r) => r.batchId === d.batchId)
       .forEach((r) => list.push(`${r.batch} already sits ${r.unit}`))
     same.forEach((r) =>
-      r.invigilators
+      r.invigilatorIds
         .filter((p) => d.invigilators.includes(p))
-        .forEach((p) => list.push(`${p} invigilates ${r.batch} then`)),
+        .forEach((p) =>
+          list.push(
+            `${people.find((x) => x.id === p)?.name ?? p} invigilates ${r.batch} then`,
+          ),
+        ),
     )
     return list
-  }, [rows, d])
+  }, [rows, d, people])
 
   const valid =
-    d.date >= TODAY &&
+    !!batch &&
+    !!d.roomId &&
+    d.date >= today &&
     d.start < d.end &&
     d.invigilators.length > 0 &&
     clashes.length === 0
 
   function save() {
-    const room = rooms.find((r) => r.id === d.roomId)!
-    const unitNo = batch.units.indexOf(d.unit) + 1
-    setRows((list) =>
-      [
-        ...list,
-        {
-          id: `EX-new-${list.length}`,
-          batchId: batch.id,
-          batch: batch.code,
-          unit: d.unit,
-          unitNo,
-          type: d.type,
-          date: d.date,
-          start: d.start,
-          end: d.end,
-          roomId: room.id,
-          room: room.name,
-          invigilators: d.invigilators,
-          candidates: batch.candidates,
-          status: "Scheduled" as const,
-        },
-      ].sort((a, b) => a.date.localeCompare(b.date)),
-    )
-    toast.success(`Exam scheduled for ${batch.code}`, {
-      description: `${formatDate(d.date)} ${d.start}. Added to the calendar; ${batch.candidates} students and invigilators notified. (Demo)`,
+    if (!batch) return
+    startSaving(async () => {
+      const r = await saveExam({
+        batchId: d.batchId,
+        unit: d.unit,
+        type: d.type,
+        date: d.date,
+        start: d.start,
+        end: d.end,
+        roomId: d.roomId,
+        invigilatorIds: d.invigilators,
+      })
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      toast.success(`Exam scheduled for ${batch.code}`, {
+        description: `${formatDate(d.date)} ${d.start} · ${batch.candidates} candidates.`,
+      })
+      setOpen(false)
+      router.refresh()
     })
-    setOpen(false)
   }
 
   return (
     <>
       <div className="mb-3 flex justify-end">
-        <Button onClick={() => setOpen(true)}>
+        <Button
+          disabled={!canEdit || !batches.length}
+          onClick={() => setOpen(true)}
+        >
           <CalendarPlus /> Schedule exam
         </Button>
       </div>
@@ -236,8 +224,7 @@ export function ExamSchedule({
           <DialogHeader>
             <DialogTitle>Schedule exam</DialogTitle>
             <DialogDescription>
-              Room, batch and invigilators are checked for clashes. Times are
-              campus time (PKT).
+              Room, batch and invigilators are checked for clashes.
             </DialogDescription>
           </DialogHeader>
           <div className="grid max-h-[60vh] gap-4 overflow-y-auto pr-1 sm:grid-cols-2">
@@ -292,14 +279,17 @@ export function ExamSchedule({
               <FieldLabel htmlFor="ex-unit">Unit</FieldLabel>
               <Select
                 value={d.unit}
-                items={batch.units.map((u) => ({ value: u, label: u }))}
+                items={(batch?.units ?? []).map((u) => ({
+                  value: u,
+                  label: u,
+                }))}
                 onValueChange={(v) => v && setD({ ...d, unit: v })}
               >
                 <SelectTrigger id="ex-unit" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {batch.units.map((u, i) => (
+                  {(batch?.units ?? []).map((u, i) => (
                     <SelectItem key={u} value={u}>
                       {i + 1}. {u}
                     </SelectItem>
@@ -312,7 +302,7 @@ export function ExamSchedule({
               <Input
                 id="ex-date"
                 type="date"
-                min={TODAY}
+                min={today}
                 value={d.date}
                 onChange={(e) => setD({ ...d, date: e.target.value })}
               />
@@ -358,7 +348,7 @@ export function ExamSchedule({
               <FieldLabel htmlFor="ex-inv">Invigilators</FieldLabel>
               <Select
                 value=""
-                items={people.map((p) => ({ value: p, label: p }))}
+                items={people.map((p) => ({ value: p.id, label: p.name }))}
                 onValueChange={(v) =>
                   v &&
                   !d.invigilators.includes(v) &&
@@ -370,10 +360,10 @@ export function ExamSchedule({
                 </SelectTrigger>
                 <SelectContent>
                   {people
-                    .filter((p) => !d.invigilators.includes(p))
+                    .filter((p) => !d.invigilators.includes(p.id))
                     .map((p) => (
-                      <SelectItem key={p} value={p}>
-                        {p}
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name}
                       </SelectItem>
                     ))}
                 </SelectContent>
@@ -385,10 +375,10 @@ export function ExamSchedule({
                       key={p}
                       className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
                     >
-                      {p}
+                      {nameOf(p)}
                       <button
                         type="button"
-                        aria-label={`Remove ${p}`}
+                        aria-label={`Remove ${nameOf(p)}`}
                         onClick={() =>
                           setD({
                             ...d,
@@ -421,7 +411,7 @@ export function ExamSchedule({
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button disabled={!valid} onClick={save}>
+            <Button disabled={!valid || saving} onClick={save}>
               Schedule
             </Button>
           </DialogFooter>

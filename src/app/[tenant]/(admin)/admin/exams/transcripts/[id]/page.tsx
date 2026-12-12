@@ -6,23 +6,15 @@ import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { BackButton } from "@/components/shared/profile-header"
 import { TranscriptView } from "@/components/exams/documents"
 import { PrintButton } from "@/components/shared/print-button"
-import { studentById, students } from "@/lib/mock/people"
+import { getContext } from "@/server/context/context"
+import { transcript } from "@/server/modules/exams/transcripts"
 
-export function generateStaticParams() {
-  return students.map((s) => ({ id: s.id }))
-}
-
-export async function generateMetadata({
-  params,
-}: PageProps<"/[tenant]/admin/exams/transcripts/[id]">): Promise<Metadata> {
-  const { id } = await params
-  return { title: `Transcript · ${studentById(id)?.name ?? id}` }
-}
+export const metadata: Metadata = { title: "Transcript" }
 
 async function Content({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const s = studentById(id)
-  if (!s) notFound()
+  const t = await transcript(await getContext(), id)
+  if (!t) notFound()
   return (
     <>
       <div className="mb-4">
@@ -38,7 +30,7 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
             <PrintButton targetId="doc-transcript" label="Print transcript" />
           </div>
           <div id="doc-transcript">
-            <TranscriptView student={s} kind="transcript" />
+            <TranscriptView transcript={t} kind="transcript" />
           </div>
         </TabsContent>
         <TabsContent value="card" className="grid gap-4">
@@ -46,7 +38,7 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
             <PrintButton targetId="doc-card" label="Print result card" />
           </div>
           <div id="doc-card">
-            <TranscriptView student={s} kind="result-card" />
+            <TranscriptView transcript={t} kind="result-card" />
           </div>
         </TabsContent>
       </Tabs>

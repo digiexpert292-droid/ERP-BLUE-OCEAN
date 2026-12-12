@@ -1,13 +1,33 @@
 import type { NextConfig } from "next"
 
-const nextConfig: NextConfig = {
-  cacheComponents: true,
-  // The site root has no page of its own; signed-out users land on sign-in
-  // and proxy.ts sends signed-in users on to their portal.
-  async redirects() {
-    return [{ source: "/", destination: "/login", permanent: false }]
+// Sent with every page: no framing by other sites, no type guessing, no full
+// URLs to other sites, and no camera, microphone or location access.
+const securityHeaders = [
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  {
+    key: "Permissions-Policy",
+    value: "camera=(), microphone=(), geolocation=()",
   },
+  {
+    key: "Strict-Transport-Security",
+    value: "max-age=63072000; includeSubDomains",
+  },
+]
+
+const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }]
+  },
+  cacheComponents: true,
   partialPrefetching: true,
+  experimental: {
+    // Lesson files, materials and submissions are uploaded through server
+    // actions; files may be up to 4 MB (src/server/storage/rules.ts).
+    serverActions: { bodySizeLimit: "5mb" },
+  },
   turbopack: {
     rules: {
       "*.css": {

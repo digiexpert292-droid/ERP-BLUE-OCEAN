@@ -1,3 +1,5 @@
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import type { Metadata } from "next"
 import { PageHeader } from "@/components/shared/page-header"
 import { BrandingForm } from "@/components/settings/branding-form"
@@ -5,7 +7,7 @@ import { getTenant } from "@/lib/tenant-server"
 
 export const metadata: Metadata = { title: "Branding" }
 
-export default async function BrandingPage({
+async function BrandingPageContent({
   params,
 }: PageProps<"/[tenant]/admin/settings/branding">) {
   const { branding, settings } = await getTenant(params)
@@ -28,5 +30,15 @@ export default async function BrandingPage({
         }}
       />
     </>
+  )
+}
+
+export default function BrandingPage(
+  props: PageProps<"/[tenant]/admin/settings/branding">,
+) {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <BrandingPageContent {...props} />
+    </Suspense>
   )
 }

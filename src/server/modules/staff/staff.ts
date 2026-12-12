@@ -1,0 +1,274 @@
+import "server-only"
+import { format } from "date-fns"
+import { addDays, campusToday } from "@/lib/time"
+import { roles } from "@/lib/rbac"
+import {
+  staffSchema,
+  staffUpdateSchema,
+  type staffDepartments,
+} from "@/lib/validators/people"
+import {
+  ActionError,
+  runAction,
+  type ActionResult,
+} from "@/server/actions/define-action"
+import type { Context } from "@/server/context/context"
+import { requirePermission } from "@/server/guards/guards"
+import {
+  assertLoginFree,
+  inviteLogin,
+  recordOnlyMember,
+  syncLogin,
+} from "@/server/people/logins"
+
+// Staff: office, academic, accounts, front desk and HR members. A staff member
+// may get a login with a role; giving one needs "users" (Users & roles) too, so
+// HR cannot hand out admin access. Permission row: "staff" (Staff & HR).
+
+type Department = (typeof staffDepartments)[number]
+export type StaffStatusLabel = "Active" | "On leave" | "Inactive" | "Invited"
+
+const statusLabel = {
+  ACTIVE: "Active",
+  ON_LEAVE: "On leave",
+  INACTIVE: "Inactive",
+} as const
+const fromStatus = {
+  Active: "ACTIVE",
+  "On leave": "ON_LEAVE",
+  Inactive: "INACTIVE",
+} as const
+
+const isoDay = (d: Date) => d.toISOString().slice(0, 10)
+const dayLabel = (d: Date) =>
+  format(
+    new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+    "dd MMM yyyy",
+  )
+const roleLabel = (key: string) =>
+  roles.find((r) => r.key === key)?.label ?? key
+
+/** An invited member who has not set a password yet shows as "Invited". */
+function staffStatus(
+  status: keyof typeof statusLabel,
+  user: { status: string } | null,
+): StaffStatusLabel {
+  if (status === "ACTIVE" && user?.status === "INVITED") return "Invited"
+  return statusLabel[status]
+}
+
+export type StaffRow = {
+  id: string
+  name: string
+  designation: string
+  department: Department
+  email: string
+  phone: string
+  status: StaffStatusLabel
+  joined: string
+  salary: number
+  /** "" for a permanent contract. */
+  contractEnd: string
+  /** True when the contract ends within 30 days. */
+  endingSoon: boolean
+  login: string
+}
+
+const include = {
+  user: { select: { status: true, role: { select: { key: true } } } },
+}
+
+function toRow(
+  s: {
+    id: string
+    name: string
+    designation: string
+    department: string
+    email: string
+    phone: string
+    status: keyof typeof statusLabel
+    joinedOn: Date
+    contractEnd: Date | null
+    salary: unknown
+    user: { status: string; role: { key: string } } | null
+  },
+  today: string,
+): StaffRow {
+  const end = s.contractEnd ? isoDay(s.contractEnd) : ""
+  return {
+    id: s.id,
+    name: s.name,
+    designation: s.designation,
+    department: s.department as Department,
+    email: s.email,
+    phone: s.phone,
+    status: staffStatus(s.status, s.user),
+    joined: dayLabel(s.joinedOn),
+    salary: Number(s.salary),
+    contractEnd: s.contractEnd ? dayLabel(s.contractEnd) : "",
+    endingSoon: !!end && end >= today && end <= addDays(today, 30),
+    login:
+      !s.user || s.user.status === "NO_LOGIN"
+        ? "No login"
+        : s.user.status === "DEACTIVATED"
+          ? "Login off"
+          : roleLabel(s.user.role.key),
+  }
+}
+
+export async function listStaff(ctx: Context): Promise<StaffRow[]> {
+  await requirePermission(ctx, "staff", "view")
+  const rows = await ctx.db.staffMember.findMany({
+    orderBy: { name: "asc" },
+    include,
+  })
+  const today = campusToday()
+  return rows.map((s) => toRow(s, today))
+}
+
+export type StaffProfile = StaffRow & {
+  /** ISO dates and plain values for the edit form. */
+  form: {
+    joined: string
+    contractEnd: string
+    salary: string
+    employment: "Active" | "On leave" | "Inactive"
+  }
+}
+
+export async function getStaffMember(
+  ctx: Context,
+  id: string,
+): Promise<StaffProfile | null> {
+  await requirePermission(ctx, "staff", "view")
+  const s = await ctx.db.staffMember.findFirst({ where: { id }, include })
+  if (!s) return null
+  return {
+    ...toRow(s, campusToday()),
+    form: {
+      joined: isoDay(s.joinedOn),
+      contractEnd: s.contractEnd ? isoDay(s.contractEnd) : "",
+      salary: String(Number(s.salary)),
+      employment: statusLabel[s.status],
+    },
+  }
+}
+
+const write = {
+  module: "core" as const,
+  permission: { module: "staff" as const, level: "full" as const },
+}
+
+export function createStaffFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string; inviteUserId: string | null }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: staffSchema,
+      audit: (input, s) => ({
+        action: "create",
+        module: "staff",
+        recordType: "staff",
+        recordId: s.id,
+        summary: input.loginRole
+          ? `Staff member added and invited (${roleLabel(input.loginRole)}): ${input.name}`
+          : `Staff member added: ${input.name}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const email = input.email.toLowerCase()
+      const person = { name: input.name, email, phone: input.phone }
+      let invited = false
+      let userId: string
+      if (input.loginRole) {
+        await requirePermission(ctx, "users", "full")
+        userId = (
+          await inviteLogin(tx, ctx.tenantId, {
+            ...person,
+            roleKey: input.loginRole,
+          })
+        ).id
+        invited = true
+      } else {
+        // No login, but still on HR and payroll.
+        userId = (await recordOnlyMember(tx, ctx.tenantId, person)).id
+      }
+      const member = await tx.staffMember.create({
+        data: {
+          tenantId: ctx.tenantId,
+          userId,
+          name: input.name,
+          designation: input.designation,
+          department: input.department,
+          email,
+          phone: input.phone,
+          joinedOn: new Date(input.joined),
+          contractEnd: input.contractEnd ? new Date(input.contractEnd) : null,
+          salary: Number(input.salary),
+        },
+        select: { id: true },
+      })
+      // The membership to invite, when a login was asked for.
+      return { id: member.id, inviteUserId: invited ? userId : null }
+    },
+    raw,
+  )
+}
+
+export function updateStaffFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: staffUpdateSchema,
+      audit: (input) => ({
+        action: "update",
+        module: "staff",
+        recordType: "staff",
+        recordId: input.id,
+        summary: `Staff member updated: ${input.name}`,
+        changes: input,
+      }),
+    },
+    async ({ tx }, input) => {
+      const member = await tx.staffMember.findFirst({
+        where: { id: input.id },
+        select: { id: true, userId: true },
+      })
+      if (!member) throw new ActionError("This staff member no longer exists.")
+      const email = input.email.toLowerCase()
+      if (member.userId)
+        await assertLoginFree(tx, email, input.phone, member.userId)
+
+      await tx.staffMember.update({
+        where: { id: member.id },
+        data: {
+          name: input.name,
+          designation: input.designation,
+          department: input.department,
+          email,
+          phone: input.phone,
+          joinedOn: new Date(input.joined),
+          contractEnd: input.contractEnd ? new Date(input.contractEnd) : null,
+          salary: Number(input.salary),
+          status: fromStatus[input.status],
+        },
+      })
+      if (member.userId)
+        await syncLogin(tx, member.userId, {
+          name: input.name,
+          email,
+          phone: input.phone,
+          inactive: input.status === "Inactive",
+        })
+      return { id: member.id }
+    },
+    raw,
+  )
+}

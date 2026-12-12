@@ -8,18 +8,17 @@ import {
   CreditCard,
   FileCheck2,
   FileClock,
+  FileText,
   FileX2,
   GraduationCap,
   Mail,
   MapPin,
-  MessageSquare,
-  Pencil,
+  KeyRound,
   Phone,
   UserPlus,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Progress } from "@/components/ui/progress"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Table,
@@ -29,67 +28,50 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { EmptyState } from "@/components/shared/empty-state"
 import { InfoList, SectionTitle } from "@/components/shared/info-list"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatCard } from "@/components/shared/stat-card"
-import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
+import { StatusBadge } from "@/components/shared/status-badge"
 import { IdCardDialog } from "@/components/people/id-card-dialog"
-import { NotesPanel } from "@/components/people/notes-panel"
 import {
-  batchById,
-  courseById,
-  intakeById,
-  programmeOf,
-  roomById,
-} from "@/lib/mock/academics"
-import {
-  enrolments,
-  guardianById,
-  studentById,
-  students,
-  trainerById,
-} from "@/lib/mock/people"
-import {
-  feeSummaryFor,
-  invoicesForStudent,
-  paymentsForStudent,
-} from "@/lib/mock/finance"
-import { resultsFor } from "@/lib/mock/exams"
-import {
-  attendanceFor,
-  timelineFor,
-  type TimelineEvent,
-} from "@/lib/mock/student-records"
+  EditStudentButton,
+  StudentLoginButton,
+  StudentNotes,
+} from "@/components/people/student-profile-actions"
+import { StudentGuardians } from "@/components/people/student-guardians"
+import { MissingInvoices } from "@/components/finance/missing-invoices"
+import { StudentFeesView } from "@/components/finance/student-fees-view"
 import { formatMoney } from "@/lib/format"
-import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import { canReadFees } from "@/server/modules/fees/access"
+import { studentFees } from "@/server/modules/fees/stats"
+import { uninvoicedEnrolments } from "@/server/modules/enrolments/enrolments"
+import { linkChoices } from "@/server/modules/guardians/guardians"
+import { studentAttendance } from "@/server/modules/schedule/attendance-stats"
+import { studentResults } from "@/server/modules/exams/transcripts"
+import { StudentResultsTable } from "@/components/exams/student-results-table"
+import {
+  getStudent,
+  type TimelineEvent,
+} from "@/server/modules/students/profile"
 
-export function generateStaticParams() {
-  return students.map((s) => ({ id: s.id }))
-}
-
-export async function generateMetadata({
-  params,
-}: PageProps<"/[tenant]/admin/students/[id]">): Promise<Metadata> {
-  const { id } = await params
-  return { title: studentById(id)?.name ?? "Student" }
-}
-
-const gradeTone: Record<string, StatusTone> = {
-  Distinction: "success",
-  Merit: "info",
-  Pass: "neutral",
-  Refer: "danger",
-}
+export const metadata: Metadata = { title: "Student" }
 
 const timelineStyle: Record<TimelineEvent["type"], string> = {
   enrolment: "bg-navy-700 text-white",
-  payment: "bg-success text-white",
-  attendance: "bg-warning text-white",
-  result: "bg-ocean-500 text-white",
+  joined: "bg-ocean-500 text-white",
   note: "bg-muted-foreground text-white",
   document: "bg-wave-400 text-navy-950",
+}
+
+const documentIcon = {
+  Verified: FileCheck2,
+  Pending: FileClock,
+  Rejected: FileX2,
 }
 
 async function StudentProfilePageContent({
@@ -98,38 +80,29 @@ async function StudentProfilePageContent({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const s = studentById(id)
+  const ctx = await getContext()
+  const [s, { guardians: guardianChoices }] = await Promise.all([
+    getStudent(ctx, id),
+    linkChoices(ctx),
+  ])
   if (!s) notFound()
+  const attendance = (await canDo(ctx, "attendance", "view"))
+    ? await studentAttendance(ctx, s.id)
+    : null
+  const rate = attendance?.rate ?? null
+  const results = (await canDo(ctx, "exams", "view"))
+    ? await studentResults(ctx, s.id)
+    : []
+  // Fees only for viewers who may read every student's fees.
+  const fees = (await canReadFees(ctx)) ? await studentFees(ctx, s.id) : null
+  const missingInvoices =
+    fees && (await canDo(ctx, "fees", "full"))
+      ? await uninvoicedEnrolments(ctx, s.id)
+      : []
+  const canEdit = await canDo(ctx, "students", "full")
 
-  const batch = batchById(s.batchId)
-  const course = courseById(batch.courseId)
-  const programme = programmeOf(batch.courseId)
-  const guardian = guardianById(s.guardianId)
-  const attendance = attendanceFor(s)
-  const results = resultsFor(s)
-  const fee = feeSummaryFor(s)
-  const studentInvoices = invoicesForStudent(s.id)
-  const receipts = paymentsForStudent(s.id)
-  const money = (n: number) => formatMoney(n, fee.currency)
-  const fees = studentInvoices
-    .filter((i) => i.status !== "Cancelled")
-    .flatMap((inv) =>
-      inv.instalments.map((i) => ({
-        ...i,
-        invoiceId: inv.id,
-        receipt: receipts.find(
-          (p) => p.invoiceId === inv.id && p.allocations[0]?.label === i.label,
-        ),
-      })),
-    )
-  const timeline = timelineFor(s)
-  const studentEnrolments = enrolments.filter((e) => e.studentId === s.id)
-  const counts = {
-    Present: attendance.filter((a) => a.mark === "Present").length,
-    Late: attendance.filter((a) => a.mark === "Late").length,
-    Absent: attendance.filter((a) => a.mark === "Absent").length,
-    Excused: attendance.filter((a) => a.mark === "Excused").length,
-  }
+  const current = s.current
+  const guardian = s.guardians[0]
 
   return (
     <>
@@ -138,49 +111,58 @@ async function StudentProfilePageContent({
         backLabel="Students"
         avatar
         title={s.name}
-        subtitle={`${s.id} · ${course.name}`}
-        badges={
-          <>
-            <StatusBadge status={s.status} />
-            <StatusBadge
-              status={`Fees ${fee.status.toLowerCase()}`}
-              tone={
-                fee.status === "Paid"
-                  ? "success"
-                  : fee.status === "Partial"
-                    ? "warning"
-                    : "danger"
-              }
-            />
-          </>
-        }
+        subtitle={`${s.studentNo} · ${current?.course.name ?? "Not enrolled"}`}
+        badges={<StatusBadge status={s.status} />}
         meta={[
           {
             icon: GraduationCap,
-            label: `${batch.code} · ${intakeById(batch.intakeId).name}`,
+            label: current
+              ? `${current.batch.code} · ${current.batch.intake}`
+              : "No batch yet",
           },
           { icon: Phone, label: s.phone },
           { icon: Mail, label: s.email },
-          { icon: MapPin, label: `${s.city}, ${s.country}` },
+          { icon: MapPin, label: s.city },
+          {
+            icon: KeyRound,
+            label: `Portal login: ${s.login ? s.login.status.toLowerCase() : "none"}`,
+          },
         ]}
         actions={
           <>
             <IdCardDialog
               data={{
-                id: s.id,
+                id: s.studentNo,
                 name: s.name,
-                programme: course.name,
-                batch: batch.code,
-                validTill: batch.end.split(" ").slice(1).join(" "),
+                programme: current?.course.name ?? "—",
+                batch: current?.batch.code ?? "—",
+                validTill:
+                  current?.batch.end.split(" ").slice(1).join(" ") ?? "—",
                 emergencyPhone: guardian?.phone ?? s.phone,
               }}
             />
-            <Button variant="outline">
-              <MessageSquare /> Message
-            </Button>
-            <Button>
-              <Pencil /> Edit
-            </Button>
+            {canEdit && (
+              <StudentLoginButton
+                studentId={s.id}
+                status={s.login?.status ?? null}
+              />
+            )}
+            <EditStudentButton
+              student={{
+                id: s.id,
+                name: s.name,
+                fatherName: s.fatherName,
+                gender: s.gender,
+                dob: s.dob,
+                cnic: s.cnic,
+                phone: s.phone,
+                email: s.email,
+                address: s.address,
+                city: s.city,
+                country: s.country,
+                status: s.status,
+              }}
+            />
           </>
         }
       />
@@ -188,32 +170,49 @@ async function StudentProfilePageContent({
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Attendance"
-          value={s.attendance ? `${s.attendance}%` : "—"}
+          value={rate === null ? "—" : `${rate}%`}
           icon={CalendarCheck}
-          tone={s.attendance && s.attendance < 75 ? "danger" : "success"}
+          tone={rate !== null && rate < 75 ? "danger" : "success"}
           hint={
-            s.attendance && s.attendance < 75
-              ? "below 75% limit"
-              : "last 30 days"
+            rate === null
+              ? "Shown once attendance is recorded"
+              : rate < 75
+                ? "below 75% limit"
+                : "since enrolment"
           }
         />
         <StatCard
           label="Units passed"
-          value={`${results.filter((r) => r.grade !== "Refer" && r.published).length} / ${course.units.length}`}
+          value={`0 / ${current?.course.units ?? 0}`}
           icon={Award}
           tone="ocean"
         />
         <StatCard
           label="Fees paid"
-          value={money(fee.paid)}
+          value={
+            fees?.invoices.length ? formatMoney(fees.paid, fees.currency) : "—"
+          }
           icon={CreditCard}
-          hint={`of ${money(fee.total)}`}
+          hint={
+            !fees
+              ? "No fee access"
+              : fees.invoices.length
+                ? `of ${formatMoney(fees.total, fees.currency)}`
+                : "No invoice yet"
+          }
         />
         <StatCard
           label="Balance"
-          value={money(fee.balance)}
+          value={
+            fees?.invoices.length
+              ? formatMoney(fees.balance, fees.currency)
+              : "—"
+          }
           icon={CreditCard}
-          tone={fee.balance ? "warning" : "success"}
+          tone={fees?.status === "Overdue" ? "danger" : undefined}
+          hint={
+            fees?.status === "Overdue" ? "an instalment is overdue" : undefined
+          }
         />
       </div>
 
@@ -248,7 +247,7 @@ async function StudentProfilePageContent({
                     { label: "Full name", value: s.name },
                     { label: "Father's name", value: s.fatherName },
                     { label: "Gender", value: s.gender },
-                    { label: "Date of birth", value: s.dob },
+                    { label: "Date of birth", value: s.dobLabel },
                     {
                       label: "CNIC / B-Form",
                       value: <span className="font-mono">{s.cnic}</span>,
@@ -259,6 +258,7 @@ async function StudentProfilePageContent({
                       label: "Address",
                       value: `${s.address}, ${s.city}, ${s.country}`,
                     },
+                    { label: "Added on", value: s.joined },
                   ]}
                 />
               </CardContent>
@@ -266,37 +266,46 @@ async function StudentProfilePageContent({
             <Card>
               <CardContent>
                 <SectionTitle title="Programme" />
-                <InfoList
-                  columns={1}
-                  items={[
-                    {
-                      label: "Qualification",
-                      value: `${programme.name} (Level ${programme.level})`,
-                    },
-                    { label: "Equivalent to", value: programme.equivalent },
-                    {
-                      label: "Batch",
-                      value: (
-                        <Link
-                          className="text-ocean-500 hover:underline dark:text-wave-400"
-                          href={`/admin/batches/${batch.id}`}
-                        >
-                          {batch.code}
-                        </Link>
-                      ),
-                    },
-                    { label: "Study mode", value: batch.mode },
-                    { label: "Room", value: roomById(batch.roomId).name },
-                    {
-                      label: "Trainer",
-                      value:
-                        batch.trainerIds
-                          .map((t) => trainerById(t)?.name)
-                          .join(", ") || "Not assigned",
-                    },
-                    { label: "Dates", value: `${batch.start} – ${batch.end}` },
-                  ]}
-                />
+                {current ? (
+                  <InfoList
+                    columns={1}
+                    items={[
+                      {
+                        label: "Qualification",
+                        value: `${current.course.programme.name} (Level ${current.course.programme.level})`,
+                      },
+                      {
+                        label: "Equivalent to",
+                        value: current.course.programme.equivalent || "—",
+                      },
+                      {
+                        label: "Batch",
+                        value: (
+                          <Link
+                            className="text-ocean-500 hover:underline dark:text-wave-400"
+                            href={`/admin/batches/${current.batch.id}`}
+                          >
+                            {current.batch.code}
+                          </Link>
+                        ),
+                      },
+                      { label: "Study mode", value: current.batch.mode },
+                      { label: "Room", value: current.batch.room },
+                      {
+                        label: "Trainer",
+                        value: current.batch.trainers || "Not assigned",
+                      },
+                      {
+                        label: "Dates",
+                        value: `${current.batch.start} – ${current.batch.end}`,
+                      },
+                    ]}
+                  />
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Not enrolled in a batch yet.
+                  </p>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -307,10 +316,10 @@ async function StudentProfilePageContent({
             <CardContent>
               <SectionTitle
                 title="Timeline"
-                description="Every enrolment, payment, attendance alert, result and note."
+                description="Enrolments, documents and notes, newest first."
               />
               <ol className="relative ml-3 border-l">
-                {timeline.map((e, i) => (
+                {s.timeline.map((e, i) => (
                   <li key={i} className="mb-6 ml-6 last:mb-0">
                     <span
                       className={cn(
@@ -335,148 +344,36 @@ async function StudentProfilePageContent({
             <Table>
               <TableHeader className="bg-muted/50">
                 <TableRow>
-                  <TableHead>Enrolment</TableHead>
                   <TableHead>Course</TableHead>
                   <TableHead>Batch</TableHead>
+                  <TableHead>Intake</TableHead>
                   <TableHead>Date</TableHead>
-                  <TableHead className="text-right">Fee</TableHead>
                   <TableHead>Status</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {studentEnrolments.map((e) => (
-                  <TableRow key={e.id}>
-                    <TableCell className="font-mono text-xs">{e.id}</TableCell>
-                    <TableCell>{course.name}</TableCell>
-                    <TableCell>{batch.code}</TableCell>
-                    <TableCell>{e.date}</TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {formatMoney(e.invoiceTotal - e.discount)}
-                      {e.discount > 0 && (
-                        <p className="text-xs text-success">
-                          −{formatMoney(e.discount)} scholarship
-                        </p>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge
-                        status={e.status}
-                        tone={
-                          e.status === "Pending payment" ? "warning" : undefined
-                        }
-                      />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-            <div className="border-t p-3">
-              <Button
-                variant="ghost"
-                size="sm"
-                nativeButton={false}
-                render={<Link href="/admin/enrolments/new" />}
-              >
-                <UserPlus /> Enrol in another course
-              </Button>
-            </div>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="attendance">
-          <div className="grid gap-4 lg:grid-cols-3">
-            <Card>
-              <CardContent>
-                <SectionTitle title="Summary" description="Last 12 sessions" />
-                <p className="text-3xl font-semibold tabular-nums">
-                  {s.attendance ? `${s.attendance}%` : "—"}
-                </p>
-                <Progress value={s.attendance} className="mt-3" />
-                <dl className="mt-5 grid grid-cols-2 gap-3 text-sm">
-                  {Object.entries(counts).map(([k, v]) => (
-                    <div key={k} className="rounded-lg bg-muted/50 p-3">
-                      <dt className="text-xs text-muted-foreground">{k}</dt>
-                      <dd className="text-lg font-semibold tabular-nums">
-                        {v}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </CardContent>
-            </Card>
-            <Card className="gap-0 py-0 lg:col-span-2">
-              <Table>
-                <TableHeader className="bg-muted/50">
-                  <TableRow>
-                    <TableHead>Date</TableHead>
-                    <TableHead>Topic</TableHead>
-                    <TableHead>Mark</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {attendance.length ? (
-                    attendance.map((a) => (
-                      <TableRow key={a.date}>
-                        <TableCell className="text-muted-foreground">
-                          {a.date}
-                        </TableCell>
-                        <TableCell>{a.topic}</TableCell>
-                        <TableCell>
-                          <StatusBadge status={a.mark} />
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  ) : (
-                    <TableRow>
-                      <TableCell
-                        colSpan={3}
-                        className="h-24 text-center text-muted-foreground"
-                      >
-                        No classes attended yet.
+                {s.enrolments.length ? (
+                  s.enrolments.map((e) => (
+                    <TableRow key={e.id}>
+                      <TableCell>{e.course.name}</TableCell>
+                      <TableCell>
+                        <Link
+                          href={`/admin/batches/${e.batch.id}`}
+                          className="font-medium hover:text-ocean-500 dark:hover:text-wave-400"
+                        >
+                          {e.batch.code}
+                        </Link>
                       </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </Card>
-          </div>
-        </TabsContent>
-
-        <TabsContent value="results">
-          <Card className="gap-0 py-0">
-            <Table>
-              <TableHeader className="bg-muted/50">
-                <TableRow>
-                  <TableHead>Unit</TableHead>
-                  <TableHead>Assessment</TableHead>
-                  <TableHead className="text-right">Score</TableHead>
-                  <TableHead>Grade</TableHead>
-                  <TableHead>Visibility</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {results.length ? (
-                  results.map((r) => (
-                    <TableRow key={r.unit}>
-                      <TableCell className="font-medium">{r.unit}</TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {r.assessment}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {r.score}%
-                      </TableCell>
+                      <TableCell>{e.batch.intake}</TableCell>
+                      <TableCell>{e.date}</TableCell>
                       <TableCell>
                         <StatusBadge
-                          status={r.grade}
-                          tone={gradeTone[r.grade]}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge
-                          status={
-                            r.published ? "Published" : "Awaiting approval"
+                          status={e.status}
+                          tone={
+                            e.status === "Pending payment"
+                              ? "warning"
+                              : undefined
                           }
-                          tone={r.published ? "success" : "warning"}
                         />
                       </TableCell>
                     </TableRow>
@@ -487,210 +384,175 @@ async function StudentProfilePageContent({
                       colSpan={5}
                       className="h-24 text-center text-muted-foreground"
                     >
-                      No results yet.
+                      Not enrolled yet.
                     </TableCell>
                   </TableRow>
                 )}
               </TableBody>
             </Table>
+            <div className="border-t p-3">
+              <Button
+                variant="ghost"
+                size="sm"
+                nativeButton={false}
+                render={<Link href="/admin/enrolments/new" />}
+              >
+                <UserPlus /> Enrol in a course
+              </Button>
+            </div>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="attendance">
+          {attendance && attendance.rows.length ? (
+            <div className="grid gap-4 lg:grid-cols-3">
+              <Card>
+                <CardContent>
+                  <SectionTitle title="Summary" description="Since enrolment" />
+                  <p className="text-3xl font-semibold tabular-nums">
+                    {rate === null ? "—" : `${rate}%`}
+                  </p>
+                  <dl className="mt-5 grid grid-cols-2 gap-3 text-sm">
+                    {Object.entries(attendance.counts).map(([k, v]) => (
+                      <div key={k} className="rounded-lg bg-muted/50 p-3">
+                        <dt className="text-xs text-muted-foreground">{k}</dt>
+                        <dd className="text-lg font-semibold tabular-nums">
+                          {v}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </CardContent>
+              </Card>
+              <Card className="gap-0 py-0 lg:col-span-2">
+                <Table>
+                  <TableHeader className="bg-muted/50">
+                    <TableRow>
+                      <TableHead>Date</TableHead>
+                      <TableHead>Class</TableHead>
+                      <TableHead>Mark</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {attendance.rows.map((a) => (
+                      <TableRow key={`${a.date}-${a.time}`}>
+                        <TableCell className="text-muted-foreground">
+                          {a.date} {a.time}
+                        </TableCell>
+                        <TableCell>{a.topic || "Class"}</TableCell>
+                        <TableCell>
+                          <StatusBadge status={a.mark} />
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </Card>
+            </div>
+          ) : (
+            <EmptyState
+              icon={CalendarCheck}
+              title="No attendance yet"
+              description="Marks appear here once trainers take attendance in class."
+            />
+          )}
+        </TabsContent>
+
+        <TabsContent value="results">
+          {results.length ? (
+            <StudentResultsTable results={results} />
+          ) : (
+            <EmptyState
+              icon={Award}
+              title="No results yet"
+              description="Unit results appear here once they are published."
+            />
+          )}
         </TabsContent>
 
         <TabsContent value="fees">
-          <Card className="gap-0 py-0">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b p-4 text-sm">
-              <span>
-                Total{" "}
-                <span className="ml-1 font-semibold tabular-nums">
-                  {money(fee.total)}
-                </span>
-              </span>
-              <span>
-                Paid{" "}
-                <span className="ml-1 font-semibold text-success tabular-nums">
-                  {money(fee.paid)}
-                </span>
-              </span>
-              <span>
-                Balance{" "}
-                <span
-                  className={cn(
-                    "ml-1 font-semibold tabular-nums",
-                    fee.balance && "text-destructive",
-                  )}
-                >
-                  {money(fee.balance)}
-                </span>
-              </span>
-              {studentInvoices[0] && (
-                <Button
-                  size="sm"
-                  className="ml-auto"
-                  nativeButton={false}
-                  render={
-                    <Link
-                      href={`/admin/finance/invoices/${studentInvoices[0].id}`}
-                    />
-                  }
-                >
-                  <CreditCard /> Open invoice
-                </Button>
-              )}
+          {fees ? (
+            <div className="grid gap-4">
+              <MissingInvoices enrolments={missingInvoices} />
+              <StudentFeesView fees={fees} linkInvoices />
             </div>
-            <Table>
-              <TableHeader className="bg-muted/50">
-                <TableRow>
-                  <TableHead>Instalment</TableHead>
-                  <TableHead>Due</TableHead>
-                  <TableHead className="text-right">Amount</TableHead>
-                  <TableHead className="text-right">Paid</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Receipt</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {fees.map((f) => (
-                  <TableRow key={`${f.invoiceId}-${f.seq}`}>
-                    <TableCell className="font-medium">{f.label}</TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {formatDate(f.due)}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {money(f.amount + f.lateFee)}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {money(f.paid)}
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge status={f.status} />
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {f.receipt ? (
-                        <Link
-                          href={`/admin/finance/payments/${f.receipt.id}`}
-                          className="hover:text-ocean-500 dark:hover:text-wave-400"
-                        >
-                          {f.receipt.receipt}
-                        </Link>
-                      ) : (
-                        "—"
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
+          ) : (
+            <EmptyState
+              icon={CreditCard}
+              title="Fees are hidden"
+              description="Your role does not include fee access."
+            />
+          )}
         </TabsContent>
 
         <TabsContent value="documents">
-          <Card>
-            <CardContent>
-              <SectionTitle
-                title="Documents"
-                description="Checked by the front desk during admission."
-              />
-              <ul className="grid gap-3 sm:grid-cols-2">
-                {s.documents.map((d) => {
-                  const Icon =
-                    d.status === "Verified"
-                      ? FileCheck2
-                      : d.status === "Pending"
-                        ? FileClock
-                        : FileX2
-                  return (
-                    <li
-                      key={d.name}
-                      className="flex items-center gap-3 rounded-lg border p-3"
-                    >
-                      <Icon
-                        className={cn(
-                          "size-5",
-                          d.status === "Verified"
-                            ? "text-success"
-                            : d.status === "Pending"
-                              ? "text-warning"
-                              : "text-destructive",
-                        )}
-                      />
-                      <span className="flex-1 text-sm font-medium">
-                        {d.name}
-                      </span>
-                      <StatusBadge
-                        status={d.status}
-                        tone={
-                          d.status === "Verified"
-                            ? "success"
-                            : d.status === "Pending"
-                              ? "warning"
-                              : "danger"
-                        }
-                      />
-                      <Button variant="ghost" size="sm">
-                        {d.status === "Missing" ? "Upload" : "View"}
-                      </Button>
-                    </li>
-                  )
-                })}
-              </ul>
-            </CardContent>
-          </Card>
+          {s.documents.length ? (
+            <Card>
+              <CardContent>
+                <SectionTitle
+                  title="Documents"
+                  description="Checked by the front desk during admission."
+                />
+                <ul className="grid gap-3 sm:grid-cols-2">
+                  {s.documents.map((d) => {
+                    const Icon =
+                      documentIcon[d.status as keyof typeof documentIcon] ??
+                      FileText
+                    return (
+                      <li
+                        key={d.id}
+                        className="flex items-center gap-3 rounded-lg border p-3"
+                      >
+                        <Icon
+                          className={cn(
+                            "size-5",
+                            d.status === "Verified"
+                              ? "text-success"
+                              : d.status === "Pending"
+                                ? "text-warning"
+                                : "text-destructive",
+                          )}
+                        />
+                        <span className="flex-1 text-sm font-medium">
+                          {d.title}
+                        </span>
+                        <StatusBadge
+                          status={d.status}
+                          tone={
+                            d.status === "Verified"
+                              ? "success"
+                              : d.status === "Pending"
+                                ? "warning"
+                                : "danger"
+                          }
+                        />
+                      </li>
+                    )
+                  })}
+                </ul>
+              </CardContent>
+            </Card>
+          ) : (
+            <EmptyState
+              icon={FileText}
+              title="No documents yet"
+              description="CNIC, certificates and photos appear here once uploaded."
+            />
+          )}
         </TabsContent>
 
         <TabsContent value="guardians">
-          <Card>
-            <CardContent>
-              <SectionTitle
-                title="Guardian"
-                description="Receives attendance and fee alerts."
-              />
-              {guardian && (
-                <InfoList
-                  columns={3}
-                  items={[
-                    { label: "Name", value: guardian.name },
-                    { label: "Relation", value: guardian.relation },
-                    { label: "Phone", value: guardian.phone },
-                    { label: "Email", value: guardian.email },
-                    {
-                      label: "Parent portal",
-                      value: (
-                        <StatusBadge
-                          status={
-                            guardian.portalAccess ? "Active" : "No access"
-                          }
-                          tone={guardian.portalAccess ? "success" : "neutral"}
-                        />
-                      ),
-                    },
-                  ]}
-                />
-              )}
-            </CardContent>
-          </Card>
+          <StudentGuardians
+            studentId={s.id}
+            guardians={s.guardians}
+            choices={guardianChoices}
+          />
         </TabsContent>
 
         <TabsContent value="notes">
           <Card>
             <CardContent>
-              <NotesPanel
-                initial={[
-                  {
-                    author: "Mehwish Akram",
-                    date: batch.start,
-                    text: "Documents received at admission; equivalence letter to follow.",
-                  },
-                  ...(fee.status === "Overdue"
-                    ? [
-                        {
-                          author: "Imran Butt",
-                          date: "20 Oct 2026",
-                          text: "Called guardian about overdue instalment; promised payment by month end.",
-                        },
-                      ]
-                    : []),
-                ]}
-              />
+              <StudentNotes studentId={s.id} initial={s.notes} />
             </CardContent>
           </Card>
         </TabsContent>

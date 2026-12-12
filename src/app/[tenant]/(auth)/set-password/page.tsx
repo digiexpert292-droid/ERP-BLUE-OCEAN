@@ -1,12 +1,41 @@
 import type { Metadata } from "next"
-import { MailOpen } from "lucide-react"
+import { Suspense } from "react"
+import Link from "next/link"
+import { MailOpen, MailX } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { AuthHeader } from "@/components/auth/auth-header"
-import { NewPasswordForm } from "@/components/auth/new-password-form"
+import { SetPasswordForm } from "@/components/auth/token-password-forms"
+import { readInvite } from "@/server/auth/invites"
 
 export const metadata: Metadata = { title: "Activate your account" }
 
-// Invite link sent when an admin adds a trainer, staff member or student (mock invite shown).
-export default function SetPasswordPage() {
+// Opened from the invite link the office sends when it gives someone a login.
+async function Invite({
+  searchParams,
+}: {
+  searchParams: Promise<{ token?: string | string[] }>
+}) {
+  const raw = (await searchParams).token
+  const token = typeof raw === "string" ? raw : ""
+  const invite = await readInvite(token)
+  if (!invite)
+    return (
+      <>
+        <AuthHeader
+          icon={MailX}
+          title="This link has expired"
+          description="Invite links work once and expire after 7 days. Ask the office to send you a new one."
+        />
+        <Button
+          className="w-full"
+          nativeButton={false}
+          render={<Link href="/login" />}
+        >
+          Go to sign-in
+        </Button>
+      </>
+    )
   return (
     <>
       <AuthHeader
@@ -15,18 +44,24 @@ export default function SetPasswordPage() {
         description={
           <>
             Welcome,{" "}
-            <span className="font-medium text-foreground">Nadia Hussain</span>.
-            You have been invited as a{" "}
-            <span className="font-medium text-foreground">Trainer</span> for L7
-            Strategic Mgmt M1. Set a password to get started.
+            <span className="font-medium text-foreground">{invite.name}</span>.
+            You have been invited as{" "}
+            <span className="font-medium text-foreground">{invite.role}</span> (
+            {invite.email}). Set a password to get started.
           </>
         }
       />
-      <NewPasswordForm
-        submitLabel="Activate account"
-        successTitle="Your account is ready"
-        successText="Sign in with your email and the password you just set."
-      />
+      <SetPasswordForm token={token} />
     </>
+  )
+}
+
+export default function SetPasswordPage({
+  searchParams,
+}: PageProps<"/[tenant]/set-password">) {
+  return (
+    <Suspense fallback={<Skeleton className="h-80 w-full" />}>
+      <Invite searchParams={searchParams} />
+    </Suspense>
   )
 }

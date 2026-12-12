@@ -21,6 +21,9 @@
 /build
 
 # misc
+# uploaded files in development (local storage driver)
+/.uploads/
+/backups/
 .DS_Store
 *.pem
 

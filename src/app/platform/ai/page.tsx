@@ -1,5 +1,7 @@
 import type { Metadata } from "next"
-import { Building2, Gauge, Sparkles } from "lucide-react"
+import { Suspense } from "react"
+import Link from "next/link"
+import { Building2, Sparkles } from "lucide-react"
 import {
   Card,
   CardContent,
@@ -7,150 +9,97 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
-import { AiSwitches } from "@/components/platform/ai-switches"
+import { StatusBadge } from "@/components/shared/status-badge"
 import { AiCreditsChart } from "@/components/platform/platform-charts"
-import { aiUsage, statsFor } from "@/lib/mock/platform"
-import { tenants } from "@/lib/mock/tenants"
-import { plans } from "@/lib/modules"
 import { formatNumber } from "@/lib/format"
+import { campusToday, formatDate } from "@/lib/time"
+import { listAiUsage } from "@/server/platform/platform"
 
 export const metadata: Metadata = { title: "AI usage" }
 
-const THIS_MONTH = "2026-10"
-
-const planCredits = [
-  { plan: "Starter", credits: "Add-on packs only" },
-  { plan: "Growth", credits: "Add-on packs only" },
-  { plan: "Pro", credits: "10,000 / month included" },
-  { plan: "Enterprise", credits: "50,000 / month included" },
-]
-
-export default function AiUsagePage() {
-  const month = aiUsage.filter((u) => u.month === THIS_MONTH)
-  const total = month.reduce((n, u) => n + u.credits, 0)
-  const byInstitute = tenants.map((t) => ({
-    name: t.branding.displayName,
-    credits: month
-      .filter((u) => u.slug === t.slug)
-      .reduce((n, u) => n + u.credits, 0),
-  }))
-  const features = [...new Set(month.map((u) => u.feature))].map((f) => ({
-    feature: f,
-    credits: month
-      .filter((u) => u.feature === f)
-      .reduce((n, u) => n + u.credits, 0),
-  }))
-  const enabled = tenants.filter((t) => t.modules.includes("ai"))
-
+async function AiUsage() {
+  const rows = await listAiUsage()
+  const total = rows.reduce((n, r) => n + r.aiUsed, 0)
+  const month = formatDate(`${campusToday().slice(0, 7)}-01`, {
+    month: "long",
+    year: "numeric",
+  })
   return (
     <>
-      <PageHeader
-        title="AI usage"
-        description="AI credits used by each institute and feature, and who has AI switched on."
-      />
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+      <div className="mb-6 grid gap-4 sm:grid-cols-2">
         <StatCard
           label="Credits used this month"
           value={formatNumber(total)}
           icon={Sparkles}
+          hint={month}
         />
         <StatCard
-          label="Institutes with AI"
-          value={`${enabled.length} of ${tenants.length}`}
+          label="Institutes with AI on"
+          value={`${rows.filter((r) => r.aiOn).length} of ${rows.length}`}
           icon={Building2}
           tone="ocean"
         />
-        <StatCard
-          label="Top feature"
-          value={
-            features.toSorted((a, b) => b.credits - a.credits)[0]?.feature ??
-            "—"
-          }
-          icon={Gauge}
-          tone="success"
-        />
       </div>
-
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle>Credits by institute</CardTitle>
-            <CardDescription>October 2026</CardDescription>
+            <CardDescription>{month}</CardDescription>
           </CardHeader>
           <CardContent>
-            <AiCreditsChart data={byInstitute} />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>By feature</CardTitle>
-            <CardDescription>October 2026</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ul className="grid gap-4">
-              {features.map((f) => (
-                <li key={f.feature} className="grid gap-1.5 text-sm">
-                  <div className="flex justify-between gap-3">
-                    <span className="font-medium">{f.feature}</span>
-                    <span className="text-muted-foreground tabular-nums">
-                      {formatNumber(f.credits)}
-                    </span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-muted">
-                    <div
-                      className="h-full rounded-full bg-ocean-500"
-                      style={{
-                        width: `${total ? Math.round((f.credits / total) * 100) : 0}%`,
-                      }}
-                    />
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle>AI per institute</CardTitle>
-            <CardDescription>
-              Switching AI on also turns on the modules it needs.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <AiSwitches
-              institutes={tenants.map((t) => ({
-                slug: t.slug,
-                name: t.branding.displayName,
-                plan: plans.find((p) => p.id === t.planId)!.name,
-                enabled: t.modules.includes("ai"),
-                used: statsFor(t.slug)?.aiCredits ?? 0,
-                limit: t.limits.aiCredits,
-              }))}
+            <AiCreditsChart
+              data={rows.map((r) => ({ name: r.name, credits: r.aiUsed }))}
             />
           </CardContent>
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle>Credits per plan</CardTitle>
-            <CardDescription>Extra packs: PKR 5,000 / 10,000</CardDescription>
+            <CardTitle>AI per institute</CardTitle>
+            <CardDescription>
+              Switch AI on or off from the institute&apos;s Modules tab.
+            </CardDescription>
           </CardHeader>
           <CardContent>
-            <ul className="divide-y text-sm">
-              {planCredits.map((p) => (
-                <li key={p.plan} className="flex justify-between gap-3 py-2">
-                  <span className="font-medium">{p.plan}</span>
-                  <span className="text-muted-foreground">{p.credits}</span>
+            <ul className="divide-y">
+              {rows.map((r) => (
+                <li key={r.slug} className="flex items-center gap-3 py-3">
+                  <Link
+                    href={`/platform/institutes/${r.slug}`}
+                    className="min-w-0 flex-1 text-sm hover:underline"
+                  >
+                    <span className="block font-medium">{r.name}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {formatNumber(r.aiUsed)} of{" "}
+                      {formatNumber(r.limits.aiCredits)} credits
+                    </span>
+                  </Link>
+                  <StatusBadge
+                    status={r.aiOn ? "On" : "Off"}
+                    tone={r.aiOn ? "success" : "neutral"}
+                  />
                 </li>
               ))}
             </ul>
           </CardContent>
         </Card>
       </div>
+    </>
+  )
+}
+
+export default function AiUsagePage() {
+  return (
+    <>
+      <PageHeader
+        title="AI usage"
+        description="AI credits each institute used this month, and who has AI switched on."
+      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <AiUsage />
+      </Suspense>
     </>
   )
 }

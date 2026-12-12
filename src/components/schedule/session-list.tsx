@@ -3,12 +3,11 @@ import { ClipboardCheck, Video } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { ZonedRange } from "@/components/schedule/zoned-time"
-import { batchById, roomById } from "@/lib/mock/academics"
-import type { ClassSession } from "@/lib/mock/sessions"
 import { formatDate } from "@/lib/time"
+import type { SessionView } from "@/server/modules/schedule/sessions"
 
 type SessionListProps = {
-  sessions: ClassSession[]
+  sessions: SessionView[]
   /** Base path for the class page, e.g. "/trainer/classes"; omit for no link. */
   hrefBase?: string
   showDate?: boolean
@@ -33,7 +32,6 @@ export function SessionList({
   return (
     <ul className="divide-y">
       {sessions.map((s) => {
-        const batch = batchById(s.batchId)
         const open = s.status === "Live" || s.status === "Scheduled"
         return (
           <li
@@ -50,7 +48,7 @@ export function SessionList({
                   })}
                 </p>
               )}
-              <ZonedRange date={s.date} start={s.start} showZone={false} />
+              <ZonedRange date={s.date} start={s.start} />
             </div>
             <div className="min-w-0 flex-1">
               {hrefBase ? (
@@ -64,7 +62,7 @@ export function SessionList({
                 <p className="truncate text-sm font-medium">{s.topic}</p>
               )}
               <p className="truncate text-xs text-muted-foreground">
-                {batch.code} · {roomById(s.roomId).name}
+                {s.batch} · {s.room}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">

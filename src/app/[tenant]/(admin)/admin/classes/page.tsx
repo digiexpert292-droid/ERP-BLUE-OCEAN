@@ -1,47 +1,62 @@
 import type { Metadata } from "next"
-import { CalendarClock, CheckCircle2, Radio, XCircle } from "lucide-react"
+import { Suspense } from "react"
+import {
+  CalendarClock,
+  CheckCircle2,
+  Presentation,
+  Radio,
+  XCircle,
+} from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
+import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import {
   ClassesTable,
   type ClassRow,
 } from "@/components/schedule/classes-table"
-import { batchById, batches, roomById } from "@/lib/mock/academics"
-import { sessions, trainerName } from "@/lib/mock/sessions"
-import { TODAY, addDays, startOfWeek } from "@/lib/time"
+import { addDays, campusToday, startOfWeek } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { listSessions } from "@/server/modules/schedule/sessions"
 
 export const metadata: Metadata = { title: "Classes" }
 
-export default function ClassesPage() {
+/** How far back and ahead the list reaches. */
+const WINDOW_DAYS = 28
+
+async function Classes() {
+  const ctx = await getContext()
+  const today = campusToday()
+  const sessions = await listSessions(ctx, {
+    from: addDays(today, -WINDOW_DAYS),
+    to: addDays(today, WINDOW_DAYS),
+  })
   const rows: ClassRow[] = sessions.map((s) => ({
     id: s.id,
     date: s.date,
     start: s.start,
     end: s.end,
-    when: s.date === TODAY ? "Today" : s.date > TODAY ? "Upcoming" : "Past",
-    batch: batchById(s.batchId).code,
+    when: s.date === today ? "Today" : s.date > today ? "Upcoming" : "Past",
+    batch: s.batch,
     topic: s.topic,
-    trainer: trainerName(s),
-    room: roomById(s.roomId).name,
+    trainer: s.trainers.join(", "),
+    room: s.room,
     status: s.status,
     joinUrl: s.joinUrl,
   }))
-  const weekStart = startOfWeek(TODAY)
+  const weekStart = startOfWeek(today)
   const thisWeek = sessions.filter(
     (s) => s.date >= weekStart && s.date <= addDays(weekStart, 6),
   )
+  const past = sessions.filter((s) => s.date <= today)
 
   return (
     <>
-      <PageHeader
-        title="Classes"
-        description="Every class session with its join link, attendance, recording and notes."
-      />
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Today"
-          value={String(sessions.filter((s) => s.date === TODAY).length)}
+          value={String(sessions.filter((s) => s.date === today).length)}
           icon={CalendarClock}
         />
         <StatCard
@@ -61,18 +76,41 @@ export default function ClassesPage() {
         />
         <StatCard
           label="Cancelled (4 weeks)"
-          value={String(
-            sessions.filter((s) => s.status === "Cancelled").length,
-          )}
+          value={String(past.filter((s) => s.status === "Cancelled").length)}
           icon={XCircle}
           tone="danger"
         />
       </div>
-      <Card className="gap-0 py-0">
-        <CardContent className="p-4">
-          <ClassesTable data={rows} batches={batches.map((b) => b.code)} />
-        </CardContent>
-      </Card>
+      {rows.length ? (
+        <Card className="gap-0 py-0">
+          <CardContent className="p-4">
+            <ClassesTable
+              data={rows}
+              batches={[...new Set(rows.map((r) => r.batch))].sort()}
+            />
+          </CardContent>
+        </Card>
+      ) : (
+        <EmptyState
+          icon={Presentation}
+          title="No classes yet"
+          description="Add class slots in the timetable; their classes appear here."
+        />
+      )}
+    </>
+  )
+}
+
+export default function ClassesPage() {
+  return (
+    <>
+      <PageHeader
+        title="Classes"
+        description="Every class session with its join link, attendance, recording and notes."
+      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Classes />
+      </Suspense>
     </>
   )
 }

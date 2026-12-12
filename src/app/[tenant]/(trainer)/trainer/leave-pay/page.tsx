@@ -1,38 +1,57 @@
 import type { Metadata } from "next"
-import { CalendarCheck, Clock, Wallet } from "lucide-react"
+import { Suspense } from "react"
+import { CalendarCheck, Clock, UserRoundX, Wallet } from "lucide-react"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
+import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { LeaveManager } from "@/components/hr/leave-manager"
 import { PayslipsList } from "@/components/hr/payslips-list"
 import { HoursTaughtTab } from "@/components/hr/profile-tabs"
-import {
-  employeeById,
-  hoursTaught,
-  leaveBalance,
-  leaveFor,
-  leavePeople,
-  leaveRows,
-  payslipsFor,
-  trainersOnPayroll,
-} from "@/lib/mock/hr"
-import { CURRENT_TRAINER_ID } from "@/lib/mock/people"
+import { monthStart } from "@/lib/hr-rules"
 import { formatMoney } from "@/lib/format"
-import { holidays } from "@/lib/mock/calendar"
-import { TODAY } from "@/lib/time"
+import { addDays, campusToday } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { myHoursTaught } from "@/server/modules/hr/attendance"
+import {
+  coverChoices,
+  leaveBalances,
+  leaveHolidays,
+  leaveRows,
+} from "@/server/modules/hr/leave"
+import { myPayslips } from "@/server/modules/hr/payroll"
+import { hrSelf } from "@/server/modules/hr/people"
 
 export const metadata: Metadata = { title: "Leave & pay" }
 
-export default function TrainerLeavePayPage() {
-  const me = employeeById(CURRENT_TRAINER_ID)!
-  const annual = leaveBalance(me.id).find((b) => b.type === "Annual")!
-  const last = payslipsFor(me.id).find((p) => p.status === "Paid")
+async function LeavePay() {
+  const ctx = await getContext()
+  const today = campusToday()
+  const me = await hrSelf(ctx)
+  if (!me)
+    return (
+      <EmptyState
+        icon={UserRoundX}
+        title="You are not on the HR records yet"
+        description="Ask the office to add you as a trainer with a login."
+      />
+    )
+  const months = [today.slice(0, 7)]
+  for (let i = 0; i < 5; i++)
+    months.push(addDays(monthStart(months.at(-1)!), -1).slice(0, 7))
+  const [rows, balances, covers, holidays, hours, slips] = await Promise.all([
+    leaveRows(ctx),
+    leaveBalances(ctx),
+    coverChoices(ctx),
+    leaveHolidays(ctx),
+    myHoursTaught(ctx, months),
+    myPayslips(ctx),
+  ])
+  const annual = balances.find((b) => b.type === "Annual")!
+  const last = slips.find((p) => p.status === "Paid")
   return (
     <>
-      <PageHeader
-        title="Leave & pay"
-        description="Request leave, see your hours taught and download payslips."
-      />
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
         <StatCard
           label="Annual leave left"
@@ -43,7 +62,7 @@ export default function TrainerLeavePayPage() {
         />
         <StatCard
           label="Hours this month"
-          value={`${hoursTaught(me.id, TODAY.slice(0, 7))} h`}
+          value={`${hours[0]?.hours ?? 0} h`}
           icon={Clock}
           tone="success"
         />
@@ -61,20 +80,37 @@ export default function TrainerLeavePayPage() {
         </TabsList>
         <TabsContent value="leave">
           <LeaveManager
-            self={me.id}
-            initial={leaveRows(leaveFor(me.id))}
-            people={leavePeople([me])}
-            trainers={trainersOnPayroll.map((t) => t.name)}
-            holidays={holidays.map((h) => h.date)}
+            self
+            rows={rows}
+            balances={balances}
+            covers={covers}
+            holidays={holidays}
+            today={today}
+            isTrainer={me.kind === "Trainer"}
+            canDecide={false}
           />
         </TabsContent>
         <TabsContent value="hours">
-          <HoursTaughtTab trainerId={me.id} />
+          <HoursTaughtTab employee={me} months={hours} />
         </TabsContent>
         <TabsContent value="payslips">
-          <PayslipsList employee={me} slips={payslipsFor(me.id)} />
+          <PayslipsList employee={me} slips={slips} />
         </TabsContent>
       </Tabs>
+    </>
+  )
+}
+
+export default function TrainerLeavePayPage() {
+  return (
+    <>
+      <PageHeader
+        title="Leave & pay"
+        description="Request leave, see your hours taught and download payslips."
+      />
+      <Suspense fallback={<DetailSkeleton />}>
+        <LeavePay />
+      </Suspense>
     </>
   )
 }

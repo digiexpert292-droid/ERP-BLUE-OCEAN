@@ -4,7 +4,7 @@ import { PRODUCT } from "@/lib/product"
 import { termsFor, type Terms } from "@/lib/terms"
 
 // Institutes (tenants) and their campuses. Data-free: types and pure helpers only;
-// the sample institutes live in `lib/mock/tenants.ts`.
+// the seeded institute lives in `lib/institutes.ts`.
 
 export type InstituteType =
   "academy" | "school" | "college" | "coaching" | "corporate"
@@ -42,6 +42,10 @@ export type TenantSettings = {
   address: string
   phone: string
   bank?: { title: string; bank: string; iban: string }
+  /** Who counts as a fee defaulter; defaults to 30 days and any amount. */
+  defaulterRule?: { minDaysOverdue: number; minAmount: number }
+  /** AI features switched off in Settings › AI. */
+  aiOff?: ("assistant" | "quiz" | "feedback" | "summary" | "at-risk")[]
 }
 
 export type Tenant = {
@@ -83,6 +87,14 @@ export function resolveTenantSlug(host: string | null): string | null {
   return null
 }
 
+/** The product's own host for a request host: `greenvalley.localhost:3000` → `localhost:3000`. */
+export function rootHostFor(host: string): string {
+  const [name, port] = host.toLowerCase().split(":")
+  const root =
+    ROOT_DOMAINS.find((r) => name === r || name!.endsWith(`.${r}`)) ?? name!
+  return port ? `${root}:${port}` : root
+}
+
 const passThrough = ["/_next", "/api", "/platform"]
 
 /** Internal path to rewrite a request to, or null to serve it as is. */
@@ -101,7 +113,7 @@ export function tenantRewrite(
 export type ClientTenant = Pick<
   Tenant,
   "slug" | "type" | "branding" | "settings" | "campuses"
-> & { modules: ModuleId[]; terms: Terms }
+> & { modules: ModuleId[]; terms: Terms; aiCredits: number }
 
 export function toClientTenant(t: Tenant): ClientTenant {
   return {
@@ -112,6 +124,7 @@ export function toClientTenant(t: Tenant): ClientTenant {
     campuses: t.campuses,
     modules: [...enabledModules(t.modules)],
     terms: termsFor(t.type),
+    aiCredits: t.limits.aiCredits,
   }
 }
 

@@ -158,3 +158,12 @@ export const brandAccents: { id: TenantBranding["accent"]; swatch: string }[] =
     { id: "emerald", swatch: "bg-emerald-500" },
     { id: "violet", swatch: "bg-violet-500" },
   ]
+
+/** Why a role name cannot be used, or null. Names are compared as keys. */
+export function roleNameError(name: string, taken: string[]): string | null {
+  if (name.trim().length < 3) return "Give the role a name"
+  const key = fieldKey(name)
+  if (taken.some((t) => fieldKey(t) === key))
+    return `A role called ${name.trim()} already exists`
+  return null
+}

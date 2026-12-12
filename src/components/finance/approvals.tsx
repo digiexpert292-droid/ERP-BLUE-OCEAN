@@ -1,7 +1,8 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { Banknote, Check, X } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -23,40 +24,107 @@ import { StatusBadge } from "@/components/shared/status-badge"
 import {
   RequestDiscountDialog,
   RequestRefundDialog,
+  RequestWaiverDialog,
 } from "@/components/finance/finance-actions"
-import type { PayableInvoice } from "@/components/finance/record-payment-dialog"
 import { approvalTone, refundTone } from "@/components/finance/shared"
-import type {
-  ApprovalStatus,
-  Discount,
-  Refund,
-  RefundStatus,
-} from "@/lib/mock/finance"
 import { formatMoney } from "@/lib/format"
-import { TODAY, formatDate } from "@/lib/time"
+import { formatDate } from "@/lib/time"
+import { decide, markRefundPaid } from "@/server/modules/fees/actions"
+import type {
+  AdjustableInvoice,
+  ApprovalLabel,
+  DiscountRow,
+  RefundLabel,
+  RefundRow,
+  WaiverRow,
+} from "@/server/modules/fees/adjustments"
 
-const ME = "Ayesha Khan"
+type Kind = "discount" | "waiver" | "refund"
 
-type Named = { student: string }
-
-function InvoiceLink({ id }: { id: string }) {
+function InvoiceLink({ id, number }: { id: string; number: string }) {
   return (
     <Link
       href={`/admin/finance/invoices/${id}`}
       className="font-mono text-xs text-muted-foreground hover:text-ocean-500 dark:hover:text-wave-400"
     >
-      {id}
+      {number}
     </Link>
   )
 }
 
-/** Approve / reject with an optional note (required when rejecting). */
+function Who({
+  row,
+}: {
+  row: {
+    student: string
+    studentNo: string
+    studentId: string
+    invoiceId: string
+    invoiceNumber: string
+  }
+}) {
+  return (
+    <div>
+      <PersonCell
+        name={row.student}
+        sub={row.studentNo}
+        href={`/admin/students/${row.studentId}`}
+      />
+      <div className="mt-1 pl-11">
+        <InvoiceLink id={row.invoiceId} number={row.invoiceNumber} />
+      </div>
+    </div>
+  )
+}
+
+/** Approve / reject with a note (required when rejecting); saves through the server. */
+function useDecision(kind: Kind) {
+  const router = useRouter()
+  const [target, setTarget] = useState<{
+    id: string
+    title: string
+    approve: boolean
+  } | null>(null)
+  const [saving, start] = useTransition()
+  const submit = (note: string) =>
+    start(async () => {
+      if (!target) return
+      const result = await decide({
+        kind,
+        id: target.id,
+        approve: target.approve,
+        note,
+      })
+      if (!result.ok) {
+        const fieldError = Object.values(result.fieldErrors ?? {})[0]?.[0]
+        toast.error(fieldError ?? result.error)
+        return
+      }
+      toast.success(
+        `${kind[0]!.toUpperCase()}${kind.slice(1)} ${result.data.status.toLowerCase()}`,
+      )
+      setTarget(null)
+      router.refresh()
+    })
+  const dialog = (
+    <DecisionDialog
+      target={target}
+      saving={saving}
+      onClose={() => setTarget(null)}
+      onDecide={submit}
+    />
+  )
+  return { ask: setTarget, dialog }
+}
+
 function DecisionDialog({
   target,
+  saving,
   onClose,
   onDecide,
 }: {
   target: { title: string; approve: boolean } | null
+  saving: boolean
   onClose: () => void
   onDecide: (note: string) => void
 }) {
@@ -78,7 +146,7 @@ function DecisionDialog({
             {target?.approve ? "Approve" : "Reject"} {target?.title}
           </DialogTitle>
           <DialogDescription>
-            The requester is notified and the decision is kept in the audit log.
+            The decision and its note are kept in the audit log.
           </DialogDescription>
         </DialogHeader>
         <Field>
@@ -98,7 +166,7 @@ function DecisionDialog({
           </Button>
           <Button
             variant={target?.approve ? "default" : "destructive"}
-            disabled={!valid}
+            disabled={!valid || saving}
             onClick={() => {
               onDecide(note.trim())
               setNote("")
@@ -112,79 +180,86 @@ function DecisionDialog({
   )
 }
 
-export function DiscountsManager({
-  initial,
-  invoices,
+/** Approve / reject buttons, or why the viewer cannot decide. */
+function DecideButtons({
+  mine,
+  canDecide,
+  onDecide,
 }: {
-  initial: (Discount & Named)[]
-  invoices: PayableInvoice[]
+  mine: boolean
+  canDecide: boolean
+  onDecide: (approve: boolean) => void
 }) {
-  const [rows, setRows] = useState(initial)
-  const [view, setView] = useState<ApprovalStatus | "All">("Pending")
-  const [target, setTarget] = useState<{ id: string; approve: boolean } | null>(
-    null,
-  )
-  const shown = rows.filter((r) => view === "All" || r.status === view)
-  const picked = rows.find((r) => r.id === target?.id)
-
-  function decide(note: string) {
-    if (!target || !picked) return
-    const status: ApprovalStatus = target.approve ? "Approved" : "Rejected"
-    setRows((list) =>
-      list.map((r) =>
-        r.id === target.id
-          ? { ...r, status, decidedBy: ME, decisionNote: note || undefined }
-          : r,
-      ),
+  if (!canDecide) return null
+  if (mine)
+    return (
+      <p className="text-xs text-muted-foreground">
+        Asked by you — another approver decides.
+      </p>
     )
-    toast.success(`Discount ${status.toLowerCase()}`, {
-      description: target.approve
-        ? `${picked.invoiceId} reduced by ${formatMoney(picked.amount, picked.currency)}; instalments recalculated. (Demo)`
-        : `${picked.requestedBy} has been told why. (Demo)`,
-    })
-    setTarget(null)
-  }
+  return (
+    <div className="flex gap-2">
+      <Button size="sm" variant="outline" onClick={() => onDecide(false)}>
+        <X /> Reject
+      </Button>
+      <Button size="sm" onClick={() => onDecide(true)}>
+        <Check /> Approve
+      </Button>
+    </div>
+  )
+}
+
+function StatusTabs<T extends string>({
+  views,
+  value,
+  onChange,
+  count,
+}: {
+  views: readonly (T | "All")[]
+  value: T | "All"
+  onChange: (v: T | "All") => void
+  count: (v: T | "All") => number
+}) {
+  return (
+    <Tabs value={value} onValueChange={(v) => onChange(v as T | "All")}>
+      <TabsList>
+        {views.map((v) => (
+          <TabsTrigger key={v} value={v}>
+            {v} ({count(v)})
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
+  )
+}
+
+export function DiscountsManager({
+  rows,
+  invoices,
+  canDecide,
+}: {
+  rows: DiscountRow[]
+  invoices: AdjustableInvoice[]
+  canDecide: boolean
+}) {
+  const [view, setView] = useState<ApprovalLabel | "All">("Pending")
+  const { ask, dialog } = useDecision("discount")
+  const shown = rows.filter((r) => view === "All" || r.status === view)
 
   return (
     <Card className="gap-0 py-0">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
-        <Tabs value={view} onValueChange={(v) => setView(v as typeof view)}>
-          <TabsList>
-            {(["Pending", "Approved", "Rejected", "All"] as const).map((v) => (
-              <TabsTrigger key={v} value={v}>
-                {v} (
-                {v === "All"
-                  ? rows.length
-                  : rows.filter((r) => r.status === v).length}
-                )
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        <RequestDiscountDialog
-          options={invoices}
-          onRequested={(r) => {
-            const inv = invoices.find((o) => o.invoice.id === r.invoiceId)!
-            setRows((list) => [
-              {
-                id: `DSC-${301 + list.length}`,
-                invoiceId: r.invoiceId,
-                studentId: inv.invoice.studentId,
-                student: inv.student,
-                kind: r.kind,
-                percent: r.percent,
-                amount: r.amount,
-                currency: inv.invoice.currency,
-                reason: r.reason,
-                requestedBy: ME,
-                requested: TODAY,
-                status: "Pending",
-              },
-              ...list,
-            ])
-            setView("Pending")
-          }}
+        <StatusTabs
+          views={["Pending", "Approved", "Rejected", "All"] as const}
+          value={view}
+          onChange={setView}
+          count={(v) =>
+            v === "All"
+              ? rows.length
+              : rows.filter((r) => r.status === v).length
+          }
         />
+        <RequestDiscountDialog options={invoices} />
       </div>
       {shown.length ? (
         <ul className="divide-y">
@@ -194,20 +269,12 @@ export function DiscountsManager({
               className="grid gap-3 p-4 sm:grid-cols-[1fr_auto] sm:items-center"
             >
               <div className="grid gap-2 sm:grid-cols-[220px_1fr] sm:items-start">
-                <div>
-                  <PersonCell
-                    name={d.student}
-                    sub={d.studentId}
-                    href={`/admin/students/${d.studentId}`}
-                  />
-                  <div className="mt-1 pl-11">
-                    <InvoiceLink id={d.invoiceId} />
-                  </div>
-                </div>
+                <Who row={d} />
                 <div className="min-w-0 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">
-                      {d.kind} · {d.percent}% ·{" "}
+                      {d.kind}
+                      {d.percent !== null && ` · ${d.percent}%`} ·{" "}
                       {formatMoney(d.amount, d.currency)}
                     </span>
                     <StatusBadge
@@ -217,8 +284,7 @@ export function DiscountsManager({
                   </div>
                   <p className="mt-0.5 text-muted-foreground">{d.reason}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {d.id} · asked by {d.requestedBy} on{" "}
-                    {formatDate(d.requested)}
+                    Asked by {d.requestedBy} on {formatDate(d.requested)}
                     {d.decidedBy &&
                       ` · ${d.status.toLowerCase()} by ${d.decidedBy}`}
                     {d.decisionNote && ` — “${d.decisionNote}”`}
@@ -226,21 +292,17 @@ export function DiscountsManager({
                 </div>
               </div>
               {d.status === "Pending" && (
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setTarget({ id: d.id, approve: false })}
-                  >
-                    <X /> Reject
-                  </Button>
-                  <Button
-                    size="sm"
-                    onClick={() => setTarget({ id: d.id, approve: true })}
-                  >
-                    <Check /> Approve
-                  </Button>
-                </div>
+                <DecideButtons
+                  mine={d.mine}
+                  canDecide={canDecide}
+                  onDecide={(approve) =>
+                    ask({
+                      id: d.id,
+                      approve,
+                      title: `${d.kind.toLowerCase()} for ${d.student}`,
+                    })
+                  }
+                />
               )}
             </li>
           ))}
@@ -249,109 +311,148 @@ export function DiscountsManager({
         <div className="p-4">
           <EmptyState
             title="No requests here"
-            description="New discount requests from Accounts or the front desk show up under Pending."
+            description="New discount requests show up under Pending."
           />
         </div>
       )}
-      <DecisionDialog
-        target={
-          target && picked
-            ? {
-                title: `${picked.kind.toLowerCase()} for ${picked.student}`,
-                approve: target.approve,
-              }
-            : null
-        }
-        onClose={() => setTarget(null)}
-        onDecide={decide}
-      />
+      {dialog}
+    </Card>
+  )
+}
+
+export function WaiversManager({
+  rows,
+  invoices,
+  canDecide,
+}: {
+  rows: WaiverRow[]
+  invoices: AdjustableInvoice[]
+  canDecide: boolean
+}) {
+  const [view, setView] = useState<ApprovalLabel | "All">("Pending")
+  const { ask, dialog } = useDecision("waiver")
+  const shown = rows.filter((r) => view === "All" || r.status === view)
+
+  return (
+    <Card className="gap-0 py-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
+        <StatusTabs
+          views={["Pending", "Approved", "Rejected", "All"] as const}
+          value={view}
+          onChange={setView}
+          count={(v) =>
+            v === "All"
+              ? rows.length
+              : rows.filter((r) => r.status === v).length
+          }
+        />
+        <RequestWaiverDialog options={invoices} />
+      </div>
+      {shown.length ? (
+        <ul className="divide-y">
+          {shown.map((w) => (
+            <li
+              key={w.id}
+              className="grid gap-3 p-4 sm:grid-cols-[1fr_auto] sm:items-center"
+            >
+              <div className="grid gap-2 sm:grid-cols-[220px_1fr] sm:items-start">
+                <Who row={w} />
+                <div className="min-w-0 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium tabular-nums">
+                      {formatMoney(w.amount, w.currency)}
+                    </span>
+                    <StatusBadge
+                      status={w.status}
+                      tone={approvalTone[w.status]}
+                    />
+                  </div>
+                  <p className="mt-0.5 text-muted-foreground">{w.reason}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Asked by {w.requestedBy}
+                    {w.decidedBy && ` · decided by ${w.decidedBy}`} · now owed{" "}
+                    {formatMoney(w.outstanding, w.currency)}
+                  </p>
+                </div>
+              </div>
+              {w.status === "Pending" && (
+                <DecideButtons
+                  mine={w.mine}
+                  canDecide={canDecide}
+                  onDecide={(approve) =>
+                    ask({
+                      id: w.id,
+                      approve,
+                      title: `waiver of ${formatMoney(w.amount, w.currency)}`,
+                    })
+                  }
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="p-4">
+          <EmptyState
+            title="No waivers here"
+            description="Waiver requests waiting for a decision show up under Pending."
+          />
+        </div>
+      )}
+      {dialog}
     </Card>
   )
 }
 
 export function RefundsManager({
-  initial,
+  rows,
   invoices,
+  canDecide,
+  today,
 }: {
-  initial: (Refund & Named)[]
-  invoices: PayableInvoice[]
+  rows: RefundRow[]
+  invoices: AdjustableInvoice[]
+  canDecide: boolean
+  /** Campus date, used as the paid-out date. */
+  today: string
 }) {
-  const [rows, setRows] = useState(initial)
-  const [view, setView] = useState<RefundStatus | "All">("Pending")
-  const [target, setTarget] = useState<{ id: string; approve: boolean } | null>(
-    null,
-  )
+  const router = useRouter()
+  const [view, setView] = useState<RefundLabel | "All">("Pending")
+  const { ask, dialog } = useDecision("refund")
+  const [paying, startPaying] = useTransition()
   const shown = rows.filter((r) => view === "All" || r.status === view)
-  const picked = rows.find((r) => r.id === target?.id)
 
-  function decide() {
-    if (!target || !picked) return
-    const status: RefundStatus = target.approve ? "Approved" : "Rejected"
-    setRows((list) =>
-      list.map((r) =>
-        r.id === target.id ? { ...r, status, decidedBy: ME } : r,
-      ),
-    )
-    toast.success(`Refund ${status.toLowerCase()}`, {
-      description: target.approve
-        ? "Accounts can now pay it out and mark it paid. (Demo)"
-        : `${picked.requestedBy} has been told why. (Demo)`,
+  const markPaid = (r: RefundRow) =>
+    startPaying(async () => {
+      const result = await markRefundPaid({
+        refundId: r.id,
+        method: r.method ?? "Bank transfer",
+        paidOn: today,
+      })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(`${r.number} marked paid`, {
+        description: `${formatMoney(r.amount, r.currency)} to ${r.student}.`,
+      })
+      router.refresh()
     })
-    setTarget(null)
-  }
-
-  function markPaid(r: Refund & Named) {
-    setRows((list) =>
-      list.map((x) =>
-        x.id === r.id ? { ...x, status: "Paid", paidOn: TODAY } : x,
-      ),
-    )
-    toast.success(`${r.id} marked paid`, {
-      description: `${formatMoney(r.amount, r.currency)} to ${r.student} by ${(r.method ?? "Bank transfer").toLowerCase()}. Shown as an outflow in finance reports. (Demo)`,
-    })
-  }
 
   return (
     <Card className="gap-0 py-0">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
-        <Tabs value={view} onValueChange={(v) => setView(v as typeof view)}>
-          <TabsList>
-            {(["Pending", "Approved", "Paid", "Rejected", "All"] as const).map(
-              (v) => (
-                <TabsTrigger key={v} value={v}>
-                  {v} (
-                  {v === "All"
-                    ? rows.length
-                    : rows.filter((r) => r.status === v).length}
-                  )
-                </TabsTrigger>
-              ),
-            )}
-          </TabsList>
-        </Tabs>
-        <RequestRefundDialog
-          options={invoices}
-          onRequested={(r) => {
-            const inv = invoices.find((o) => o.invoice.id === r.invoiceId)!
-            setRows((list) => [
-              {
-                id: `RFD-${51 + list.length}`,
-                invoiceId: r.invoiceId,
-                studentId: inv.invoice.studentId,
-                student: inv.student,
-                amount: r.amount,
-                currency: inv.invoice.currency,
-                reason: r.reason,
-                method: r.method,
-                requestedBy: ME,
-                requested: TODAY,
-                status: "Pending",
-              },
-              ...list,
-            ])
-            setView("Pending")
-          }}
+        <StatusTabs
+          views={["Pending", "Approved", "Paid", "Rejected", "All"] as const}
+          value={view}
+          onChange={setView}
+          count={(v) =>
+            v === "All"
+              ? rows.length
+              : rows.filter((r) => r.status === v).length
+          }
         />
+        <RequestRefundDialog options={invoices} />
       </div>
       {shown.length ? (
         <ul className="divide-y">
@@ -361,16 +462,7 @@ export function RefundsManager({
               className="grid gap-3 p-4 sm:grid-cols-[1fr_auto] sm:items-center"
             >
               <div className="grid gap-2 sm:grid-cols-[220px_1fr] sm:items-start">
-                <div>
-                  <PersonCell
-                    name={r.student}
-                    sub={r.studentId}
-                    href={`/admin/students/${r.studentId}`}
-                  />
-                  <div className="mt-1 pl-11">
-                    <InvoiceLink id={r.invoiceId} />
-                  </div>
-                </div>
+                <Who row={r} />
                 <div className="min-w-0 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium tabular-nums">
@@ -383,7 +475,7 @@ export function RefundsManager({
                   </div>
                   <p className="mt-0.5 text-muted-foreground">{r.reason}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {r.id} · asked by {r.requestedBy} on{" "}
+                    {r.number} · asked by {r.requestedBy} on{" "}
                     {formatDate(r.requested)}
                     {r.decidedBy && ` · decided by ${r.decidedBy}`}
                     {r.paidOn &&
@@ -392,24 +484,20 @@ export function RefundsManager({
                 </div>
               </div>
               {r.status === "Pending" && (
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setTarget({ id: r.id, approve: false })}
-                  >
-                    <X /> Reject
-                  </Button>
-                  <Button
-                    size="sm"
-                    onClick={() => setTarget({ id: r.id, approve: true })}
-                  >
-                    <Check /> Approve
-                  </Button>
-                </div>
+                <DecideButtons
+                  mine={r.mine}
+                  canDecide={canDecide}
+                  onDecide={(approve) =>
+                    ask({
+                      id: r.id,
+                      approve,
+                      title: `refund of ${formatMoney(r.amount, r.currency)}`,
+                    })
+                  }
+                />
               )}
-              {r.status === "Approved" && (
-                <Button size="sm" onClick={() => markPaid(r)}>
+              {r.status === "Approved" && canDecide && (
+                <Button size="sm" disabled={paying} onClick={() => markPaid(r)}>
                   <Banknote /> Mark paid
                 </Button>
               )}
@@ -424,18 +512,7 @@ export function RefundsManager({
           />
         </div>
       )}
-      <DecisionDialog
-        target={
-          target && picked
-            ? {
-                title: `refund of ${formatMoney(picked.amount, picked.currency)}`,
-                approve: target.approve,
-              }
-            : null
-        }
-        onClose={() => setTarget(null)}
-        onDecide={decide}
-      />
+      {dialog}
     </Card>
   )
 }

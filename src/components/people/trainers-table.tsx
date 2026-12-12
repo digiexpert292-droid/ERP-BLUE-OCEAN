@@ -4,19 +4,9 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { DataTable, SortableHeader } from "@/components/shared/data-table"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
+import type { TrainerListRow } from "@/server/modules/trainers/trainers"
 
-export type TrainerRow = {
-  id: string
-  name: string
-  email: string
-  type: string
-  subjects: string
-  batches: string
-  batchCount: number
-  hours: number
-  city: string
-  status: string
-}
+export type TrainerRow = TrainerListRow
 
 const columns: ColumnDef<TrainerRow>[] = [
   {

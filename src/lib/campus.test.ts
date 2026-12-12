@@ -1,13 +1,23 @@
 import { describe, expect, it } from "vitest"
 import { campusLabel, showCampusSwitcher } from "@/lib/campus"
-import { tenantBySlug } from "@/lib/mock/tenants"
+import { tenantBySlug } from "@/lib/institutes"
 
-const blueOcean = tenantBySlug("blue-ocean")!.campuses
-const apex = tenantBySlug("apex-college")!.campuses
+const singleCampus = tenantBySlug("blue-ocean")!.campuses
+// A second branch the owner might add later.
+const blueOcean = [
+  ...singleCampus,
+  {
+    id: "c-lahore",
+    tenantId: singleCampus[0]!.tenantId,
+    name: "Lahore",
+    code: "LHR",
+    city: "Lahore",
+  },
+]
 
 describe("showCampusSwitcher", () => {
   it("hides the switcher for a single-campus institute", () => {
-    expect(showCampusSwitcher(apex, true)).toBe(false)
+    expect(showCampusSwitcher(singleCampus, true)).toBe(false)
   })
 
   it("shows it for staff who can see every campus", () => {

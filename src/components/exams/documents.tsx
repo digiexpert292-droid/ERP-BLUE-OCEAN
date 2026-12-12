@@ -1,54 +1,29 @@
-import { batchById, courseById, programmeOf } from "@/lib/mock/academics"
-import { gradeRules, overallAward, resultsFor } from "@/lib/mock/exams"
-import type { Student } from "@/lib/mock/people"
-import { TODAY, formatDate } from "@/lib/time"
+import { formatDate } from "@/lib/time"
+import type { Transcript } from "@/server/modules/exams/transcripts"
 import { cn } from "@/lib/utils"
-import { TenantLogo, TenantText } from "@/components/layout/tenant-provider"
+import { Letterhead } from "@/components/exams/letterhead"
 
 // Transcript and result card (server-rendered); tones and the certificate live in exam-ui.
 
 export * from "@/components/exams/exam-ui"
-
-function Letterhead({ title, sub }: { title: string; sub: string }) {
-  return (
-    <div className="flex items-center gap-3 bg-gradient-to-r from-navy-900 to-navy-700 px-5 py-4 text-white">
-      <TenantLogo size={40} className="size-10 rounded-lg bg-white p-1" />
-      <div className="min-w-0 leading-tight">
-        <p className="font-display text-base font-bold tracking-wide">
-          <TenantText field="wordmark" />
-        </p>
-        <p className="text-[10px] tracking-[0.18em] text-wave-400 uppercase">
-          <TenantText field="subline" />
-        </p>
-      </div>
-      <div className="ml-auto text-right">
-        <p className="text-xs tracking-wider text-white/70 uppercase">
-          {title}
-        </p>
-        <p className="font-mono text-sm font-semibold">{sub}</p>
-      </div>
-    </div>
-  )
-}
 
 /**
  * Transcript (every unit with credits) or result card (published results of the
  * current term with attendance). Print with `.print-area`.
  */
 export function TranscriptView({
-  student: s,
+  transcript: t,
   kind,
 }: {
-  student: Student
+  transcript: Transcript
   kind: "transcript" | "result-card"
 }) {
-  const batch = batchById(s.batchId)
-  const course = courseById(batch.courseId)
-  const results = resultsFor(s).filter((r) => r.published)
-  const award = overallAward(s)
+  const s = t.student
+  const results = t.results
+  const award = t.award
   const rows =
     kind === "transcript"
-      ? course.units.map((unit, k) => ({
+      ? t.units.map((unit, k) => ({
           unit,
           unitNo: k + 1,
           r: results.find((x) => x.unit === unit),
@@ -59,16 +34,16 @@ export function TranscriptView({
     <div className="transcript mx-auto w-full max-w-3xl overflow-hidden rounded-xl bg-white text-sm text-navy-900 shadow-sm ring-1 ring-black/10">
       <Letterhead
         title={kind === "transcript" ? "Academic transcript" : "Result card"}
-        sub={s.id}
+        sub={s.studentNo}
       />
       <div className="grid gap-x-6 gap-y-3 p-5 sm:grid-cols-3">
         {[
           ["Student", s.name],
           ["Father's name", s.fatherName],
-          ["Student ID", s.id],
-          ["Programme", programmeOf(course.id).name],
-          ["Course", course.name],
-          ["Batch", batch.code],
+          ["Student ID", s.studentNo],
+          ["Programme", t.programme],
+          ["Course", t.course],
+          ["Batch", t.batch],
         ].map(([label, value]) => (
           <div key={label} className="min-w-0">
             <p className="text-xs text-gray-500">{label}</p>
@@ -122,7 +97,7 @@ export function TranscriptView({
           <div>
             <dt className="text-gray-500">Credits earned</dt>
             <dd className="font-semibold">
-              {award.creditsEarned} / {award.totalCredits}
+              {award.creditsEarned} / {t.totalCredits}
             </dd>
           </div>
           <div>
@@ -138,14 +113,14 @@ export function TranscriptView({
             <dd className="font-semibold">
               {kind === "transcript"
                 ? (award.award ?? "Not yet complete")
-                : s.attendance
-                  ? `${s.attendance}%`
+                : t.attendance !== null
+                  ? `${t.attendance}%`
                   : "—"}
             </dd>
           </div>
           <div>
             <dt className="text-gray-500">Issued</dt>
-            <dd className="font-semibold">{formatDate(TODAY)}</dd>
+            <dd className="font-semibold">{formatDate(t.issued)}</dd>
           </div>
         </dl>
         <div className="text-center text-xs">
@@ -155,7 +130,7 @@ export function TranscriptView({
       </div>
       <p className="border-t px-5 py-2 text-[10px] text-gray-400">
         Grades:{" "}
-        {[...gradeRules]
+        {[...t.rules]
           .sort((a, b) => b.min - a.min)
           .map((g) => `${g.grade} ${g.min}+`)
           .join(", ")}

@@ -1,25 +1,37 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { MessagesInbox } from "@/components/communication/messages-inbox"
-import { threads } from "@/lib/mock/communication"
-import { staff, trainers } from "@/lib/mock/people"
+import { campusClock } from "@/lib/time"
+import { getContext } from "@/server/context/context"
+import { contacts, myThreads } from "@/server/modules/comms/messages"
 
 export const metadata: Metadata = { title: "Messages" }
 
+async function Content() {
+  const ctx = await getContext()
+  const clock = campusClock(new Date())
+  const [threads, people] = await Promise.all([myThreads(ctx), contacts(ctx)])
+  return (
+    <MessagesInbox
+      initial={threads}
+      contacts={people}
+      now={`${clock.date} ${clock.time}`}
+    />
+  )
+}
+
 export default function MessagesPage() {
-  const contacts = [
-    ...staff
-      .filter((s) => s.name !== "Ayesha Khan")
-      .map((s) => ({ name: s.name, role: s.designation })),
-    ...trainers.map((t) => ({ name: t.name, role: "Trainer" })),
-  ]
   return (
     <>
       <PageHeader
         title="Messages"
         description="Direct messages with staff, trainers, students and parents."
       />
-      <MessagesInbox initial={threads} contacts={contacts} />
+      <Suspense fallback={<DetailSkeleton />}>
+        <Content />
+      </Suspense>
     </>
   )
 }

@@ -7,17 +7,29 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useTimeZone } from "@/components/layout/time-zone-select"
-import type { CalendarItem, CalendarType } from "@/lib/mock/calendar"
 import {
-  TODAY,
   addDays,
   formatDate,
   startOfWeek,
   weekdayIndex,
-  zoneShort,
   zonedTime,
 } from "@/lib/time"
 import { cn } from "@/lib/utils"
+
+export type CalendarType = "class" | "exam" | "event" | "holiday" | "deadline"
+
+/** One entry on the shared calendar. */
+export type CalendarItem = {
+  id: string
+  date: string
+  start?: string
+  end?: string
+  title: string
+  sub?: string
+  type: CalendarType
+  href?: string
+  cancelled?: boolean
+}
 
 type View = "month" | "week" | "day"
 
@@ -64,7 +76,14 @@ function addMonths(date: string, n: number) {
   return d.toISOString().slice(0, 10)
 }
 
-export function CampusCalendar({ items }: { items: CalendarItem[] }) {
+export function CampusCalendar({
+  items,
+  today: TODAY,
+}: {
+  items: CalendarItem[]
+  /** Campus date today ("YYYY-MM-DD"), from the server. */
+  today: string
+}) {
   const zone = useTimeZone()
   const [view, setView] = useState<View>("month")
   const [cursor, setCursor] = useState(TODAY)
@@ -162,6 +181,7 @@ export function CampusCalendar({ items }: { items: CalendarItem[] }) {
       {view === "month" && (
         <MonthView
           cursor={cursor}
+          today={TODAY}
           on={on}
           onPick={(d) => {
             setCursor(d)
@@ -260,9 +280,6 @@ export function CampusCalendar({ items }: { items: CalendarItem[] }) {
               Nothing scheduled on this day.
             </p>
           )}
-          <p className="border-t px-4 py-2 text-xs text-muted-foreground">
-            Times in {zoneShort(zone)}
-          </p>
         </Card>
       )}
     </div>
@@ -305,10 +322,12 @@ function ItemChip({ item, time }: { item: CalendarItem; time?: string }) {
 
 function MonthView({
   cursor,
+  today: TODAY,
   on,
   onPick,
 }: {
   cursor: string
+  today: string
   on: (date: string) => CalendarItem[]
   onPick: (date: string) => void
 }) {

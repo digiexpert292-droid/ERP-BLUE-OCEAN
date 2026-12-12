@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import { MessageSquarePlus } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -8,20 +8,33 @@ import { Textarea } from "@/components/ui/textarea"
 
 export type Note = { author: string; date: string; text: string }
 
-/** Internal notes on a record; new notes stay in the page until the API exists. */
-export function NotesPanel({ initial }: { initial: Note[] }) {
+/** Internal staff notes on a record; `save` stores a note on the server. */
+export function NotesPanel({
+  initial,
+  save,
+}: {
+  initial: Note[]
+  save: (
+    text: string,
+  ) => Promise<{ ok: true; data: Note } | { ok: false; error: string }>
+}) {
   const [notes, setNotes] = useState(initial)
   const [text, setText] = useState("")
+  const [saving, startSaving] = useTransition()
 
-  function add() {
-    if (!text.trim()) return
-    setNotes((n) => [
-      { author: "You", date: "Just now", text: text.trim() },
-      ...n,
-    ])
-    setText("")
-    toast.success("Note added")
-  }
+  const add = () =>
+    startSaving(async () => {
+      const body = text.trim()
+      if (!body) return
+      const result = await save(body)
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      setNotes((n) => [result.data, ...n])
+      setText("")
+      toast.success("Note added")
+    })
 
   return (
     <div className="grid gap-4">
@@ -35,11 +48,14 @@ export function NotesPanel({ initial }: { initial: Note[] }) {
         <Button
           className="justify-self-end"
           onClick={add}
-          disabled={!text.trim()}
+          disabled={!text.trim() || saving}
         >
           <MessageSquarePlus /> Add note
         </Button>
       </div>
+      {notes.length === 0 && (
+        <p className="text-sm text-muted-foreground">No notes yet.</p>
+      )}
       <ul className="grid gap-3">
         {notes.map((n, i) => (
           <li key={i} className="rounded-lg border bg-muted/30 p-3">

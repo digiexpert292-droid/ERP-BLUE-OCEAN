@@ -4,29 +4,11 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { DataTable, SortableHeader } from "@/components/shared/data-table"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
-import { formatMoney } from "@/lib/format"
+import type { EnrolmentRow } from "@/server/modules/enrolments/enrolments"
 
-export type EnrolmentRow = {
-  id: string
-  studentId: string
-  student: string
-  course: string
-  batch: string
-  intake: string
-  date: string
-  net: number
-  discount: number
-  status: string
-}
+export type { EnrolmentRow }
 
 const columns: ColumnDef<EnrolmentRow>[] = [
-  {
-    accessorKey: "id",
-    header: "Enrolment",
-    cell: ({ getValue }) => (
-      <span className="font-mono text-xs">{getValue<string>()}</span>
-    ),
-  },
   {
     accessorKey: "student",
     header: ({ column }) => <SortableHeader column={column} title="Student" />,
@@ -34,7 +16,7 @@ const columns: ColumnDef<EnrolmentRow>[] = [
     cell: ({ row }) => (
       <PersonCell
         name={row.original.student}
-        sub={row.original.studentId}
+        sub={row.original.studentNo}
         href={`/admin/students/${row.original.studentId}`}
       />
     ),
@@ -50,27 +32,13 @@ const columns: ColumnDef<EnrolmentRow>[] = [
     ),
   },
   { accessorKey: "course", header: "Course" },
+  { accessorKey: "studentNo", header: "Student ID" },
   { accessorKey: "intake", header: "Intake", filterFn: "equalsString" },
   {
     accessorKey: "date",
     header: "Date",
     cell: ({ getValue }) => (
       <span className="text-muted-foreground">{getValue<string>()}</span>
-    ),
-  },
-  {
-    accessorKey: "net",
-    header: ({ column }) => <SortableHeader column={column} title="Fee" />,
-    meta: { label: "Net fee (PKR)" },
-    cell: ({ row }) => (
-      <div className="leading-tight tabular-nums">
-        <p>{formatMoney(row.original.net)}</p>
-        {row.original.discount > 0 && (
-          <p className="text-xs text-success">
-            −{formatMoney(row.original.discount)}
-          </p>
-        )}
-      </div>
     ),
   },
   {
@@ -97,8 +65,8 @@ export function EnrolmentsTable({
     <DataTable
       columns={columns}
       data={data}
-      columnVisibility={{ course: false }}
-      searchPlaceholder="Search student, batch, enrolment…"
+      columnVisibility={{ course: false, studentNo: false }}
+      searchPlaceholder="Search student, batch…"
       filters={[
         { columnId: "intake", title: "Intakes", options: intakes },
         {

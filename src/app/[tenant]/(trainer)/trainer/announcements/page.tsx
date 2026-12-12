@@ -1,55 +1,56 @@
 import type { Metadata } from "next"
-import { Lock } from "lucide-react"
-import { EmptyState } from "@/components/shared/empty-state"
+import { Suspense } from "react"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { AnnouncementsManager } from "@/components/communication/announcements-manager"
-import { announcements, readReceipts } from "@/lib/mock/communication"
+import { campusClock } from "@/lib/time"
+import { getContext } from "@/server/context/context"
 import {
-  CURRENT_TRAINER_ID,
-  batchesForTrainer,
-  trainerById,
-} from "@/lib/mock/people"
-import { users } from "@/lib/mock/users"
+  audienceOptions,
+  listAnnouncements,
+  mayPostAnnouncements,
+} from "@/server/modules/comms/announcements"
 
 export const metadata: Metadata = { title: "Announcements" }
 
-export default function TrainerAnnouncementsPage() {
-  const me = trainerById(CURRENT_TRAINER_ID)!
-  const myBatches = batchesForTrainer(CURRENT_TRAINER_ID).map((b) => b.code)
-  const canPost =
-    users.find((u) => u.id === me.userId)?.switches?.["announcements.post"] ??
-    true
-  const mine = announcements.filter(
-    (a) =>
-      a.author === me.name ||
-      (a.audience.kind === "Batch" && myBatches.includes(a.audience.value)) ||
-      (a.audience.kind === "Role" && a.audience.value === "Trainers") ||
-      a.audience.kind === "Everyone",
+async function Content() {
+  const ctx = await getContext()
+  const clock = campusClock(new Date())
+  const [list, audiences, canPost] = await Promise.all([
+    listAnnouncements(ctx),
+    audienceOptions(ctx),
+    mayPostAnnouncements(ctx),
+  ])
+  return (
+    <>
+      {!canPost && (
+        <p className="mb-4 rounded-lg border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+          Posting is switched off. Ask the coordinator to turn on “Post
+          announcements to their batches”.
+        </p>
+      )}
+      <AnnouncementsManager
+        initial={list}
+        audiences={audiences}
+        me={ctx.viewer?.membershipId ?? ""}
+        canPost={canPost}
+        batchOnly
+        now={`${clock.date}T${clock.time}`}
+      />
+    </>
   )
+}
 
+export default function TrainerAnnouncementsPage() {
   return (
     <>
       <PageHeader
         title="Announcements"
         description="Post to your batches and read campus-wide notices."
       />
-      {canPost ? (
-        <AnnouncementsManager
-          initial={mine}
-          receipts={Object.fromEntries(
-            mine.map((a) => [a.id, readReceipts(a)]),
-          )}
-          audiences={{ roles: [], courses: [], batches: myBatches }}
-          author={me.name}
-          batchOnly
-        />
-      ) : (
-        <EmptyState
-          icon={Lock}
-          title="Posting is switched off"
-          description="Ask the coordinator to turn on “Post announcements to their batches”."
-        />
-      )}
+      <Suspense fallback={<DetailSkeleton />}>
+        <Content />
+      </Suspense>
     </>
   )
 }

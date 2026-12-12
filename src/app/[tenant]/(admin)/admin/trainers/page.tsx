@@ -1,34 +1,22 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import Link from "next/link"
-import { Clock, Globe2, Plus, Presentation, UserCheck } from "lucide-react"
+import { Clock, MailCheck, Plus, Presentation, UserCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { DetailSkeleton } from "@/components/shared/detail-skeleton"
+import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
-import {
-  TrainersTable,
-  type TrainerRow,
-} from "@/components/people/trainers-table"
-import { batchesForTrainer, trainers } from "@/lib/mock/people"
+import { TrainersTable } from "@/components/people/trainers-table"
+import { getContext } from "@/server/context/context"
+import { listTrainers } from "@/server/modules/trainers/trainers"
 
 export const metadata: Metadata = { title: "Trainers" }
 
-export default function TrainersPage() {
-  const rows: TrainerRow[] = trainers.map((t) => {
-    const own = batchesForTrainer(t.id)
-    return {
-      id: t.id,
-      name: t.name,
-      email: t.email,
-      type: t.type,
-      subjects: t.subjects.join(", "),
-      batches: own.map((b) => b.code).join(", "),
-      batchCount: own.length,
-      hours: t.hoursThisMonth,
-      city: t.city,
-      status: t.status,
-    }
-  })
+async function Trainers() {
+  const rows = await listTrainers(await getContext())
+  const invited = rows.filter((t) => t.status === "Invited").length
 
   return (
     <>
@@ -47,37 +35,49 @@ export default function TrainersPage() {
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Trainers"
-          value={String(trainers.length)}
+          value={String(rows.length)}
           icon={Presentation}
         />
         <StatCard
           label="Active"
-          value={String(trainers.filter((t) => t.status === "Active").length)}
+          value={String(rows.filter((t) => t.status === "Active").length)}
           icon={UserCheck}
           tone="success"
         />
         <StatCard
-          label="Hours taught (Oct)"
-          value={String(trainers.reduce((a, t) => a + t.hoursThisMonth, 0))}
+          label="Hours taught (this month)"
+          value={String(rows.reduce((a, t) => a + t.hours, 0))}
           icon={Clock}
           tone="ocean"
         />
         <StatCard
-          label="Teaching from abroad"
-          value={String(
-            trainers.filter((t) => !["Gujranwala", "Lahore"].includes(t.city))
-              .length,
-          )}
-          icon={Globe2}
+          label="Invited, not signed in yet"
+          value={String(invited)}
+          icon={MailCheck}
           tone="navy"
-          hint="Spain & Portugal"
         />
       </div>
-      <Card className="gap-0 py-0">
-        <CardContent className="p-4">
-          <TrainersTable data={rows} />
-        </CardContent>
-      </Card>
+      {rows.length === 0 ? (
+        <EmptyState
+          icon={Presentation}
+          title="No trainers yet"
+          description="Add a trainer to invite them and assign their batches."
+        />
+      ) : (
+        <Card className="gap-0 py-0">
+          <CardContent className="p-4">
+            <TrainersTable data={rows} />
+          </CardContent>
+        </Card>
+      )}
     </>
+  )
+}
+
+export default function TrainersPage() {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <Trainers />
+    </Suspense>
   )
 }

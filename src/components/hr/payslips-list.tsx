@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/table"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { PayslipView, monthName, payrollTone } from "@/components/hr/payslip"
-import type { Employee, PayrollStatus, Payslip } from "@/lib/mock/hr"
+import type { Employee, PayrollStatus, Payslip } from "@/lib/hr-rules"
 import { formatMoney } from "@/lib/format"
 
 /** One person's payslips with a printable view (admin profiles and trainer portal). */

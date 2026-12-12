@@ -9,42 +9,141 @@ const phone = z
   )
 const optionalEmail = z.union([z.literal(""), z.email("Enter a valid email")])
 
-export const studentSchema = z.object({
-  name: z.string().trim().min(3, "Enter the full name"),
-  fatherName: z.string().trim().min(3, "Enter the father's name"),
+/** How a guardian is related to a student. */
+export const guardianRelations = ["Father", "Mother", "Guardian"] as const
+
+/** Personal and contact details, shared by Add student and Edit student. */
+const studentDetails = {
+  name: z.string().trim().min(3, "Enter the full name").max(120),
+  fatherName: z.string().trim().min(3, "Enter the father's name").max(120),
   gender: z.enum(["Male", "Female"], "Select gender"),
-  dob: z.string().min(1, "Enter date of birth"),
+  dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Enter date of birth"),
   cnic: z
     .string()
     .trim()
+    .toUpperCase()
     .regex(
       /^(\d{5}-\d{7}-\d|[A-Z]{2}\d{7})$/,
       "Use 12345-1234567-1 (CNIC/B-Form) or a passport number",
     ),
   phone,
-  email: z.email("Enter a valid email"),
-  address: z.string().trim().min(5, "Enter the address"),
-  city: z.string().trim().min(2, "Enter the city"),
-  country: z.string().min(1, "Select the country"),
-  guardianName: z.string().trim().min(3, "Enter the guardian's name"),
-  guardianRelation: z.string().min(1, "Select the relation"),
-  guardianPhone: phone,
-  guardianEmail: optionalEmail,
-  parentPortal: z.boolean(),
-  courseId: z.string().min(1, "Select a course"),
-  batchId: z.string().min(1, "Select a batch"),
-  notes: z.string().optional(),
-})
+  email: z.email("Enter a valid email").max(191),
+  address: z.string().trim().min(5, "Enter the address").max(255),
+  city: z.string().trim().min(2, "Enter the city").max(80),
+  country: z.string().min(1, "Select the country").max(80),
+}
+
+/** Add student. The guardian and the batch are optional (added later if not known). */
+export const studentSchema = z
+  .object({
+    ...studentDetails,
+    guardianName: z.string().trim().max(120),
+    guardianRelation: z.string().max(20),
+    guardianPhone: z.union([z.literal(""), phone]),
+    guardianEmail: optionalEmail,
+    parentPortal: z.boolean(),
+    courseId: z.string(),
+    batchId: z.string(),
+    /** Empty when the course has no active fee plan, or only one (also when left out). */
+    feePlanId: z.string().catch(""),
+    notes: z.string().max(2000).optional(),
+  })
+  .refine((v) => !v.guardianName || v.guardianPhone, {
+    message: "Enter the guardian's phone",
+    path: ["guardianPhone"],
+  })
+  .refine((v) => !v.guardianPhone || v.guardianName.length >= 3, {
+    message: "Enter the guardian's name",
+    path: ["guardianName"],
+  })
+  .refine((v) => !v.guardianName || !v.parentPortal || v.guardianEmail, {
+    message: "Add the guardian's email; the parent login invite goes there",
+    path: ["guardianEmail"],
+  })
 export type StudentFormValues = z.infer<typeof studentSchema>
 
 export const trainerSchema = z.object({
-  name: z.string().trim().min(3, "Enter the full name"),
-  email: z.email("Enter a valid email"),
+  name: z.string().trim().min(3, "Enter the full name").max(120),
+  email: z.email("Enter a valid email").max(191),
   phone,
   type: z.enum(["Full-time", "Visiting"], "Select the contract type"),
-  qualification: z.string().trim().min(2, "Enter the highest qualification"),
-  subjects: z.string().trim().min(2, "Enter at least one subject"),
-  ratePerHour: z.string().regex(/^\d+$/, "Enter the rate in whole PKR"),
-  city: z.string().trim().min(2, "Enter the city"),
+  qualification: z
+    .string()
+    .trim()
+    .min(2, "Enter the highest qualification")
+    .max(120),
+  subjects: z.string().trim().min(2, "Enter at least one subject").max(255),
+  ratePerHour: z.string().regex(/^\d{1,7}$/, "Enter the rate in whole PKR"),
+  city: z.string().trim().min(2, "Enter the city").max(80),
 })
 export type TrainerFormValues = z.infer<typeof trainerSchema>
+
+/** Edit student details (guardians and enrolments are managed on their own tabs). */
+export const studentUpdateSchema = z.object({
+  id: z.string().min(1),
+  ...studentDetails,
+  status: z.enum(["Enrolled", "Active", "On hold", "Completed", "Withdrawn"]),
+})
+export type StudentUpdateValues = z.infer<typeof studentUpdateSchema>
+
+export const staffDepartments = [
+  "Management",
+  "Academics",
+  "Accounts",
+  "Front desk",
+  "HR",
+  "Support",
+] as const
+
+/** Roles a staff member's login may have (super admin is not given from here). */
+export const staffLoginRoles = [
+  "admin",
+  "coordinator",
+  "accounts",
+  "front_desk",
+  "hr",
+] as const
+
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the date")
+
+const staffDetails = {
+  name: z.string().trim().min(3, "Enter the full name").max(120),
+  designation: z.string().trim().min(2, "Enter the designation").max(80),
+  department: z.enum(staffDepartments, "Select the department"),
+  email: z.email("Enter a valid email").max(191),
+  phone,
+  joined: isoDate,
+  /** Empty for a permanent contract. */
+  contractEnd: z.union([z.literal(""), isoDate]),
+  salary: z
+    .string()
+    .regex(/^\d{1,9}$/, "Enter the monthly salary in whole PKR"),
+}
+
+const contractAfterJoining = <
+  T extends { joined: string; contractEnd: string },
+>(
+  v: T,
+) => !v.contractEnd || v.contractEnd >= v.joined
+const contractMessage = {
+  message: "The contract must end after the joining date",
+  path: ["contractEnd"],
+}
+
+/** Add staff member; `loginRole` empty means no login. */
+export const staffSchema = z
+  .object({
+    ...staffDetails,
+    loginRole: z.union([z.literal(""), z.enum(staffLoginRoles)]),
+  })
+  .refine(contractAfterJoining, contractMessage)
+export type StaffFormValues = z.infer<typeof staffSchema>
+
+export const staffUpdateSchema = z
+  .object({
+    id: z.string().min(1),
+    ...staffDetails,
+    status: z.enum(["Active", "On leave", "Inactive"]),
+  })
+  .refine(contractAfterJoining, contractMessage)
+export type StaffUpdateValues = z.infer<typeof staffUpdateSchema>

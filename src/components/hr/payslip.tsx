@@ -1,15 +1,10 @@
-import type { StatusTone } from "@/components/shared/status-badge"
 import { amountInWords } from "@/components/finance/shared"
-import type { Employee, PayrollStatus, Payslip } from "@/lib/mock/hr"
+import type { Employee, PayrollStatus, Payslip } from "@/lib/hr-rules"
 import { formatMoney } from "@/lib/format"
 import { formatDate } from "@/lib/time"
 import { TenantLogo, TenantText } from "@/components/layout/tenant-provider"
 
-export const payrollTone: Record<PayrollStatus, StatusTone> = {
-  Draft: "warning",
-  Approved: "info",
-  Paid: "success",
-}
+export { payrollTone } from "@/components/hr/hr-tones"
 
 export const monthName = (month: string) =>
   formatDate(`${month}-01`, { month: "long", year: "numeric" })
@@ -47,13 +42,13 @@ export function PayslipView({
       <div className="grid gap-x-6 gap-y-3 p-5 sm:grid-cols-3">
         {[
           ["Name", e.name],
-          ["Employee ID", e.id],
+          ["Department", e.department],
           ["Designation", e.designation],
           [
             "Pay basis",
             e.payBasis === "Hourly" ? "Hourly (visiting)" : "Monthly salary",
           ],
-          ["Bank", e.bank],
+          ["Bank", e.bank || "Not on file"],
           [
             slip.hours !== undefined ? "Hours taught" : "Days worked",
             slip.hours !== undefined
@@ -126,8 +121,8 @@ export function PayslipView({
         </p>
       </div>
       <p className="border-t px-5 py-2 text-[10px] text-gray-400">
-        Computer-generated payslip. Tax shown with demo slabs until confirmed by
-        the institute&apos;s tax adviser.
+        Computer-generated payslip. Tax uses the built-in slabs until confirmed
+        by the institute&apos;s tax adviser.
       </p>
     </div>
   )
