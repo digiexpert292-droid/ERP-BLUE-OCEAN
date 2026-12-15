@@ -1,4 +1,5 @@
 import "server-only"
+import { studentStage } from "@/lib/student-stage"
 import { format } from "date-fns"
 import { z } from "zod"
 import {
@@ -38,13 +39,6 @@ const fromBatchStatus = {
   Running: "RUNNING",
   Completed: "COMPLETED",
 } as const
-const studentStatus = {
-  ENROLLED: "Enrolled",
-  ACTIVE: "Active",
-  ON_HOLD: "On hold",
-  COMPLETED: "Completed",
-  WITHDRAWN: "Withdrawn",
-} as const
 const weekday = {
   MON: "Mon",
   TUE: "Tue",
@@ -72,6 +66,8 @@ export type IntakeView = {
   status: IntakeStatusLabel
   batches: number
   students: number
+  /** Raw values for the edit form. */
+  form: { start: string; end: string; isOpen: boolean }
 }
 
 export type BatchListRow = {
@@ -108,6 +104,14 @@ export type BatchDetail = {
     status: string
   }[]
   slots: { id: string; day: string; start: string; end: string; room: string }[]
+  /** Raw values for the edit form. */
+  form: {
+    courseId: string
+    intakeId: string
+    roomId: string
+    start: string
+    end: string
+  }
 }
 
 /** Enrolments that hold a seat (a cancelled one frees it). */
@@ -137,6 +141,11 @@ export async function listIntakes(ctx: Context): Promise<IntakeView[]> {
     ),
     batches: i.batches.length,
     students: i.batches.reduce((n, b) => n + b._count.enrolments, 0),
+    form: {
+      start: isoDay(i.startDate),
+      end: isoDay(i.endDate),
+      isOpen: i.isOpen,
+    },
   }))
 }
 
@@ -193,6 +202,7 @@ export async function getBatch(
         where: seated,
         orderBy: { student: { name: "asc" } },
         select: {
+          status: true,
           student: {
             select: {
               id: true,
@@ -212,6 +222,13 @@ export async function getBatch(
   })
   if (!b) return null
   return {
+    form: {
+      courseId: b.courseId,
+      intakeId: b.intakeId,
+      roomId: b.roomId ?? "",
+      start: isoDay(b.startDate),
+      end: isoDay(b.endDate),
+    },
     id: b.id,
     code: b.code,
     course: b.course,
@@ -232,12 +249,13 @@ export async function getBatch(
         }
       : null,
     trainers: b.trainers.map((t) => ({ ...t.trainer, isMain: t.isMain })),
-    roster: b.enrolments.map(({ student: s }) => ({
+    roster: b.enrolments.map(({ status, student: s }) => ({
       id: s.id,
       studentNo: s.studentNo,
       name: s.name,
       phone: s.phone,
-      status: studentStatus[s.status],
+      // Their place in this batch, e.g. "Awaiting payment" until the first fee.
+      status: studentStage(s.status, [status]),
     })),
     slots: b.slots.map((s) => ({
       id: s.id,
@@ -350,49 +368,262 @@ export function createBatchFor(
       }),
     },
     async ({ tx }, input) => {
-      const [course, intake, room, taken] = await Promise.all([
-        tx.course.findFirst({
-          where: { id: input.courseId },
-          select: { id: true },
-        }),
-        tx.intake.findFirst({
-          where: { id: input.intakeId },
-          select: { id: true },
-        }),
-        input.roomId
-          ? tx.room.findFirst({
-              where: { id: input.roomId },
-              select: { id: true },
-            })
-          : null,
-        tx.batch.findFirst({
-          where: { code: { equals: input.code, mode: "insensitive" } },
-          select: { id: true },
-        }),
-      ])
-      if (!course) throw fieldError("courseId", "Choose a course.")
-      if (!intake) throw fieldError("intakeId", "Choose an intake.")
-      if (input.roomId && !room) throw fieldError("roomId", "Choose a room.")
-      if (taken) throw fieldError("code", "This batch code is already used.")
-
+      await assertBatchInput(tx, input)
       return tx.batch.create({
-        data: {
-          tenantId: ctx.tenantId,
-          code: input.code,
-          courseId: input.courseId,
-          intakeId: input.intakeId,
-          roomId: input.roomId || null,
-          mode: fromMode[input.mode],
-          capacity: input.capacity,
-          startDate: new Date(input.start),
-          endDate: new Date(input.end),
-          status:
-            fromBatchStatus[
-              batchStatusOn(input.start, input.end, campusToday())
-            ],
+        data: { tenantId: ctx.tenantId, ...batchData(input) },
+        select: { id: true },
+      })
+    },
+    raw,
+  )
+}
+
+type Tx = Parameters<Parameters<typeof runAction>[2]>[0]["tx"]
+
+const withId = { id: z.string().min(1) }
+export const intakeUpdateSchema = intakeSchema.safeExtend(withId)
+export const batchUpdateSchema = batchSchema.safeExtend(withId)
+const deleteSchema = z.object(withId)
+
+function batchData(input: z.infer<typeof batchSchema>) {
+  return {
+    code: input.code,
+    courseId: input.courseId,
+    intakeId: input.intakeId,
+    roomId: input.roomId || null,
+    mode: fromMode[input.mode],
+    capacity: input.capacity,
+    startDate: new Date(input.start),
+    endDate: new Date(input.end),
+    status:
+      fromBatchStatus[batchStatusOn(input.start, input.end, campusToday())],
+  }
+}
+
+async function assertBatchInput(
+  tx: Tx,
+  input: z.infer<typeof batchSchema>,
+  id?: string,
+) {
+  const [course, intake, room, taken] = await Promise.all([
+    tx.course.findFirst({
+      where: { id: input.courseId },
+      select: { status: true },
+    }),
+    tx.intake.findFirst({
+      where: { id: input.intakeId },
+      select: { id: true },
+    }),
+    input.roomId
+      ? tx.room.findFirst({ where: { id: input.roomId }, select: { id: true } })
+      : null,
+    tx.batch.findFirst({
+      where: {
+        code: { equals: input.code, mode: "insensitive" },
+        ...(id && { id: { not: id } }),
+      },
+      select: { id: true },
+    }),
+  ])
+  if (!course) throw fieldError("courseId", "Choose a course.")
+  if (!id && course.status === "ARCHIVED")
+    throw fieldError("courseId", "This course is archived. Choose another.")
+  if (!intake) throw fieldError("intakeId", "Choose an intake.")
+  if (input.roomId && !room) throw fieldError("roomId", "Choose a room.")
+  if (taken) throw fieldError("code", "This batch code is already used.")
+}
+
+export function updateIntakeFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: intakeUpdateSchema,
+      audit: (input) => ({
+        action: "update",
+        module: "courses",
+        recordType: "intake",
+        recordId: input.id,
+        summary: `Intake updated: ${input.name}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const found = await tx.intake.findFirst({
+        where: { id: input.id },
+        select: { id: true },
+      })
+      if (!found) throw new ActionError("This intake no longer exists.")
+      const taken = await tx.intake.findFirst({
+        where: {
+          name: { equals: input.name, mode: "insensitive" },
+          id: { not: input.id },
         },
         select: { id: true },
       })
+      if (taken) throw fieldError("name", "This intake already exists.")
+      return tx.intake.update({
+        where: { id: input.id },
+        data: {
+          name: input.name,
+          startDate: new Date(input.start),
+          endDate: new Date(input.end),
+          isOpen: input.isOpen,
+        },
+        select: { id: true },
+      })
+    },
+    raw,
+  )
+}
+
+/** Deletes an intake with no batches; one with batches stays (close it instead). */
+export function deleteIntakeFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: deleteSchema,
+      audit: (input, r: { id: string; name: string }) => ({
+        action: "delete",
+        module: "courses",
+        recordType: "intake",
+        recordId: input.id,
+        summary: `Intake deleted: ${r.name}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const i = await tx.intake.findFirst({
+        where: { id: input.id },
+        select: { id: true, name: true, _count: { select: { batches: true } } },
+      })
+      if (!i) throw new ActionError("This intake no longer exists.")
+      if (i._count.batches)
+        throw new ActionError(
+          "This intake has batches. Close admissions for it instead of deleting it.",
+        )
+      await tx.intake.delete({ where: { id: i.id } })
+      return { id: i.id, name: i.name }
+    },
+    raw,
+  )
+}
+
+export function updateBatchFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: batchUpdateSchema,
+      audit: (input) => ({
+        action: "update",
+        module: "courses",
+        recordType: "batch",
+        recordId: input.id,
+        summary: `Batch updated: ${input.code}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const b = await tx.batch.findFirst({
+        where: { id: input.id },
+        select: {
+          courseId: true,
+          _count: { select: { enrolments: { where: seated } } },
+        },
+      })
+      if (!b) throw new ActionError("This batch no longer exists.")
+      await assertBatchInput(tx, input, input.id)
+      if (b.courseId !== input.courseId && b._count.enrolments)
+        throw fieldError(
+          "courseId",
+          "Students are enrolled, so the course can't change.",
+        )
+      if (input.capacity < b._count.enrolments)
+        throw fieldError(
+          "capacity",
+          `${b._count.enrolments} students are enrolled; capacity can't be lower.`,
+        )
+      return tx.batch.update({
+        where: { id: input.id },
+        data: batchData(input),
+        select: { id: true },
+      })
+    },
+    raw,
+  )
+}
+
+/**
+ * Deletes a batch nothing has happened in yet (no students, classes, work or
+ * exams). Its timetable and trainer links go with it.
+ */
+export function deleteBatchFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: deleteSchema,
+      audit: (input, r: { id: string; code: string }) => ({
+        action: "delete",
+        module: "courses",
+        recordType: "batch",
+        recordId: input.id,
+        summary: `Batch deleted: ${r.code}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const b = await tx.batch.findFirst({
+        where: { id: input.id },
+        select: {
+          id: true,
+          code: true,
+          _count: {
+            select: {
+              enrolments: true,
+              sessions: true,
+              assignments: true,
+              quizzes: true,
+              markSheets: true,
+              exams: true,
+              resultSheets: true,
+              certificates: true,
+            },
+          },
+        },
+      })
+      if (!b) throw new ActionError("This batch no longer exists.")
+      const n = b._count
+      if (n.enrolments)
+        throw new ActionError(
+          "This batch has enrolments, so it stays on record.",
+        )
+      const work =
+        n.sessions +
+        n.assignments +
+        n.quizzes +
+        n.markSheets +
+        n.exams +
+        n.resultSheets +
+        n.certificates
+      if (work)
+        throw new ActionError(
+          "This batch already has classes, work or exams, so it stays on record.",
+        )
+      await tx.timetableSlot.deleteMany({ where: { batchId: b.id } })
+      await tx.batchTrainer.deleteMany({ where: { batchId: b.id } })
+      await tx.batch.delete({ where: { id: b.id } })
+      return { id: b.id, code: b.code }
     },
     raw,
   )

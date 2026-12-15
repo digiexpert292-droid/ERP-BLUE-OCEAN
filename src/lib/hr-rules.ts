@@ -2,7 +2,15 @@ import { addDays, weekdayIndex } from "@/lib/time"
 
 // Pure HR rules and types, safe to import in client components (no data).
 
-export const OFFICE = { start: "09:00", end: "17:00", graceMinutes: 15 }
+/** The working day staff attendance is measured against (Settings › Institute). */
+export type OfficeHours = { start: string; end: string; graceMinutes: number }
+
+/** Used until the institute sets its own office hours. */
+export const DEFAULT_OFFICE: OfficeHours = {
+  start: "09:00",
+  end: "17:00",
+  graceMinutes: 15,
+}
 
 /** Monthly teaching load counted in full-time salaries; extra hours are paid on top. */
 export const TEACHING_LOAD = 60
@@ -76,11 +84,15 @@ export type StaffMark =
 const minutesOf = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3))
 
 /** Minutes after the office start. */
-export const lateBy = (checkIn: string) =>
-  Math.max(0, minutesOf(checkIn) - minutesOf(OFFICE.start))
+export const lateBy = (checkIn: string, office: OfficeHours) =>
+  Math.max(0, minutesOf(checkIn) - minutesOf(office.start))
 
 /** A check-in counts as late after the grace period. */
-export const isLate = (checkIn: string) => lateBy(checkIn) > OFFICE.graceMinutes
+export const isLate = (checkIn: string, office: OfficeHours) =>
+  lateBy(checkIn, office) > office.graceMinutes
+
+/** Marks that mean the person was not at work: no times are kept for them. */
+export const NO_TIME_MARKS: StaffMark[] = ["Absent", "On leave", "Holiday"]
 
 /** Hours between check-in and check-out, to one decimal. */
 export const hoursBetween = (checkIn: string, checkOut: string) =>

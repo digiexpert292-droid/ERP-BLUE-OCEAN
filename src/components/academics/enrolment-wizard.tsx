@@ -71,11 +71,19 @@ function Choice({
   )
 }
 
-export function EnrolmentWizard({ choices }: { choices: EnrolmentChoices }) {
+export function EnrolmentWizard({
+  choices,
+  studentId: chosen,
+}: {
+  choices: EnrolmentChoices
+  /** A student picked already (e.g. from the students list): starts at Course. */
+  studentId?: string
+}) {
   const router = useRouter()
-  const [step, setStep] = useState(0)
+  const preset = choices.students.some((s) => s.id === chosen) ? chosen! : null
+  const [step, setStep] = useState(preset ? 1 : 0)
   const [query, setQuery] = useState("")
-  const [studentId, setStudentId] = useState<string | null>(null)
+  const [studentId, setStudentId] = useState<string | null>(preset)
   const [courseId, setCourseId] = useState<string | null>(null)
   const [batchId, setBatchId] = useState<string | null>(null)
   const [feePlanId, setFeePlanId] = useState<string | null>(null)
@@ -188,6 +196,15 @@ export function EnrolmentWizard({ choices }: { choices: EnrolmentChoices }) {
         ? `Invoice ${result.data.invoice} created.`
         : undefined,
     })
+    // Pages are kept alive between visits: start the next enrolment blank.
+    setStep(0)
+    setQuery("")
+    setStudentId(null)
+    setCourseId(null)
+    setBatchId(null)
+    setFeePlanId(null)
+    setScheduleId("4")
+    setPolicy([])
     router.push("/admin/enrolments")
     router.refresh()
   }
@@ -432,7 +449,7 @@ export function EnrolmentWizard({ choices }: { choices: EnrolmentChoices }) {
                     </ul>
                     <p className="mt-3 text-xs text-muted-foreground">
                       The invoice is created with the enrolment, which shows as
-                      &ldquo;Pending payment&rdquo; until the first payment.
+                      &ldquo;Awaiting payment&rdquo; until the first payment.
                     </p>
                   </div>
                 ) : (

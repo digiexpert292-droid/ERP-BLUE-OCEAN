@@ -26,7 +26,7 @@ import {
 // Permission rows: "students" (Students & enrolment), "fees" for late invoices.
 
 const statusLabel = {
-  PENDING_PAYMENT: "Pending payment",
+  PENDING_PAYMENT: "Awaiting payment",
   ACTIVE: "Active",
   COMPLETED: "Completed",
   CANCELLED: "Cancelled",

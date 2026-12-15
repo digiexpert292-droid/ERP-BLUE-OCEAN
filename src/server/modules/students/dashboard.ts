@@ -47,7 +47,9 @@ export async function studentNumbers(ctx: Context): Promise<StudentNumbers> {
   ])
   return {
     active: students.filter((s) => s.status === "Active").length,
-    waiting: students.filter((s) => s.status === "Enrolled").length,
+    waiting: students.filter(
+      (s) => s.status === "Not enrolled" || s.status === "Awaiting payment",
+    ).length,
     pendingPayment,
     docsToCheck: docs.map((s) => ({
       id: s.id,

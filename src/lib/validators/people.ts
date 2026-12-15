@@ -1,12 +1,26 @@
 import { z } from "zod"
+import { campusToday } from "@/lib/time"
 
-const phone = z
+/**
+ * Pakistani phone number: +92 and 10 digits. Accepts the common ways people
+ * type it (0300…, 92300…, +92 300-…) and stores one form: "+92 300 1234567".
+ */
+export const phone = z
   .string()
   .trim()
-  .regex(
-    /^\+?[\d\s-]{10,16}$/,
-    "Enter a valid phone number, e.g. +92 300 1234567",
+  .transform((v) => v.replace(/[\s-]/g, ""))
+  .pipe(
+    z
+      .string()
+      .regex(
+        /^(?:\+92|0092|92|0)?\d{10}$/,
+        "Enter a Pakistani number: +92 and 10 digits, e.g. +92 300 1234567",
+      ),
   )
+  .transform((v) => {
+    const digits = v.slice(-10)
+    return `+92 ${digits.slice(0, 3)} ${digits.slice(3)}`
+  })
 const optionalEmail = z.union([z.literal(""), z.email("Enter a valid email")])
 
 /** How a guardian is related to a student. */
@@ -17,7 +31,11 @@ const studentDetails = {
   name: z.string().trim().min(3, "Enter the full name").max(120),
   fatherName: z.string().trim().min(3, "Enter the father's name").max(120),
   gender: z.enum(["Male", "Female"], "Select gender"),
-  dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Enter date of birth"),
+  dob: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter date of birth")
+    .refine((d) => d >= "1900-01-01", "Enter a real date of birth")
+    .refine((d) => d < campusToday(), "Date of birth can't be today or later"),
   cnic: z
     .string()
     .trim()
@@ -73,7 +91,10 @@ export const trainerSchema = z.object({
     .min(2, "Enter the highest qualification")
     .max(120),
   subjects: z.string().trim().min(2, "Enter at least one subject").max(255),
-  ratePerHour: z.string().regex(/^\d{1,7}$/, "Enter the rate in whole PKR"),
+  ratePerHour: z
+    .string()
+    .regex(/^\d{1,7}$/, "Enter the rate in whole PKR")
+    .refine((v) => Number(v) > 0, "The hourly rate must be more than 0"),
   city: z.string().trim().min(2, "Enter the city").max(80),
 })
 export type TrainerFormValues = z.infer<typeof trainerSchema>
@@ -117,7 +138,8 @@ const staffDetails = {
   contractEnd: z.union([z.literal(""), isoDate]),
   salary: z
     .string()
-    .regex(/^\d{1,9}$/, "Enter the monthly salary in whole PKR"),
+    .regex(/^\d{1,9}$/, "Enter the monthly salary in whole PKR")
+    .refine((v) => Number(v) > 0, "The monthly salary must be more than 0"),
 }
 
 const contractAfterJoining = <

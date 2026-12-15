@@ -11,6 +11,7 @@ import {
   listGuardians,
   setParentPortalFor,
   unlinkGuardianFor,
+  updateGuardianFor,
 } from "./guardians"
 
 const student = (n: number) => ({
@@ -192,6 +193,47 @@ describe("guardians and parents", () => {
       error:
         "This email already has a login here. Use another email for the parent.",
     })
+  })
+
+  it("edits a parent, keeping their children and their login in step", async () => {
+    const guardianId = await addParent({ studentId: first })
+    const other = await addParent({
+      name: "Asma Bibi",
+      phone: "+92 333 0000000",
+      email: "",
+    })
+    expect(
+      await updateGuardianFor(admin, {
+        id: other,
+        name: "Asma Bibi",
+        phone: "0301-7654321",
+        email: "",
+      }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: { phone: ["A parent with this phone already exists."] },
+    })
+
+    await setParentPortalFor(admin, { guardianId, on: true })
+    expect(
+      await updateGuardianFor(admin, {
+        id: guardianId,
+        name: "Imran Ahmed Khan",
+        phone: "0302 1111111",
+        email: "imran.khan@example.com",
+      }),
+    ).toMatchObject({ ok: true })
+    const g = await prisma.guardian.findUniqueOrThrow({
+      where: { id: guardianId },
+      include: { user: true, students: true },
+    })
+    expect(g).toMatchObject({
+      name: "Imran Ahmed Khan",
+      phone: "+92 302 1111111",
+      email: "imran.khan@example.com",
+      user: { name: "Imran Ahmed Khan", email: "imran.khan@example.com" },
+    })
+    expect(g.students).toHaveLength(1)
   })
 
   it("refuses a trainer", async () => {

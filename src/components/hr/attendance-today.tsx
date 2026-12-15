@@ -29,7 +29,7 @@ import { ChoiceField } from "@/components/shared/choice-field"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
-import { OFFICE } from "@/lib/hr-rules"
+import { NO_TIME_MARKS, type OfficeHours, type StaffMark } from "@/lib/hr-rules"
 import { formatDate } from "@/lib/time"
 import {
   checkIn,
@@ -56,11 +56,13 @@ export function AttendanceToday({
   today,
   now,
   canEdit,
+  office,
 }: {
   rows: TodayRow[]
   today: string
   now: string
   canEdit: boolean
+  office: OfficeHours
 }) {
   const router = useRouter()
   const [busy, start] = useTransition()
@@ -88,6 +90,10 @@ export function AttendanceToday({
     })
   }
 
+  // Away all day: no times. Late: the arrival time is required.
+  const away = NO_TIME_MARKS.includes(form.status as StaffMark)
+  const needsArrival = form.status === "Late" && !form.in
+
   function save() {
     if (!editing) return
     start(async () => {
@@ -95,8 +101,8 @@ export function AttendanceToday({
         userId: editing.userId,
         date: today,
         status: form.status,
-        checkIn: form.in,
-        checkOut: form.out,
+        checkIn: away ? "" : form.in,
+        checkOut: away ? "" : form.out,
         note: form.note,
       })
       if (!r.ok) {
@@ -121,8 +127,8 @@ export function AttendanceToday({
           })}
         </h2>
         <p className="text-sm text-muted-foreground">
-          Office hours {OFFICE.start}–{OFFICE.end} · late after{" "}
-          {OFFICE.graceMinutes} minutes · now {now}
+          Office hours {office.start}–{office.end} · late after{" "}
+          {office.graceMinutes} minutes · now {now}
         </p>
       </div>
       {rows.length ? (
@@ -144,7 +150,7 @@ export function AttendanceToday({
                 </TableCell>
                 <TableCell className="tabular-nums">
                   {r.checkIn ?? "—"}
-                  {r.lateBy > OFFICE.graceMinutes && (
+                  {r.lateBy > office.graceMinutes && (
                     <span className="block text-xs text-warning">
                       {r.lateBy} min late
                     </span>
@@ -233,24 +239,40 @@ export function AttendanceToday({
                 onChange={(v) => setForm({ ...form, status: v })}
               />
             </div>
-            <Field>
-              <FieldLabel htmlFor="att-in">Check-in</FieldLabel>
-              <Input
-                id="att-in"
-                type="time"
-                value={form.in}
-                onChange={(e) => setForm({ ...form, in: e.target.value })}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="att-out">Check-out</FieldLabel>
-              <Input
-                id="att-out"
-                type="time"
-                value={form.out}
-                onChange={(e) => setForm({ ...form, out: e.target.value })}
-              />
-            </Field>
+            {away ? (
+              <p className="col-span-2 text-sm text-muted-foreground">
+                No check-in or check-out for {form.status.toLowerCase()}.
+              </p>
+            ) : (
+              <>
+                <Field>
+                  <FieldLabel htmlFor="att-in">
+                    {form.status === "Late" ? "Arrived at" : "Check-in"}
+                  </FieldLabel>
+                  <Input
+                    id="att-in"
+                    type="time"
+                    value={form.in}
+                    aria-invalid={needsArrival || undefined}
+                    onChange={(e) => setForm({ ...form, in: e.target.value })}
+                  />
+                  {needsArrival && (
+                    <p className="text-xs text-destructive">
+                      Enter the arrival time.
+                    </p>
+                  )}
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="att-out">Check-out</FieldLabel>
+                  <Input
+                    id="att-out"
+                    type="time"
+                    value={form.out}
+                    onChange={(e) => setForm({ ...form, out: e.target.value })}
+                  />
+                </Field>
+              </>
+            )}
             <Field className="col-span-2">
               <FieldLabel htmlFor="att-note">Reason (required)</FieldLabel>
               <Textarea
@@ -270,7 +292,8 @@ export function AttendanceToday({
               disabled={
                 busy ||
                 form.note.trim().length < 5 ||
-                (!!form.in && !!form.out && form.out <= form.in)
+                needsArrival ||
+                (!away && !!form.in && !!form.out && form.out <= form.in)
               }
               onClick={save}
             >

@@ -10,6 +10,7 @@ export default function setup() {
     throw new Error("DATABASE_URL_TEST must point at a different database.")
   execSync("npx prisma migrate deploy", {
     stdio: "inherit",
-    env: { ...process.env, DATABASE_URL: url },
+    // prisma.config prefers DIRECT_URL, so both must name the test database.
+    env: { ...process.env, DATABASE_URL: url, DIRECT_URL: url },
   })
 }

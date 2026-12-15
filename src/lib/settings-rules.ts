@@ -1,14 +1,8 @@
-import type {
-  AccessLevel,
-  ModuleKey,
-  PermissionMatrix,
-  RoleKey,
-} from "@/lib/rbac"
 import type { InstituteType, TenantBranding } from "@/lib/tenancy"
 import type { TermKey, Terms } from "@/lib/terms"
 
 // Rules behind the institute settings pages: renamed terms, academic levels,
-// custom fields, ID formats and custom roles. Data-free.
+// custom fields, and ID formats. Data-free.
 
 /** The institute's own words over the product defaults; blank keeps the default. */
 export function withTermOverrides(
@@ -128,27 +122,6 @@ export function formatId(
     .replaceAll("{SEQ}", String(v.seq).padStart(v.pad ?? 1, "0"))
 }
 
-export type CustomRole = {
-  key: string
-  label: string
-  base: RoleKey
-  permissions: Record<ModuleKey, AccessLevel>
-}
-
-/** A new role that starts with a built-in role's permissions. */
-export function customRoleFrom(
-  base: RoleKey,
-  name: string,
-  matrix: PermissionMatrix,
-): CustomRole {
-  return {
-    key: `custom_${fieldKey(name)}`,
-    label: name.trim(),
-    base,
-    permissions: { ...matrix[base] },
-  }
-}
-
 /** The fixed accent palette institutes pick from (the design itself stays). */
 export const brandAccents: { id: TenantBranding["accent"]; swatch: string }[] =
   [
@@ -158,12 +131,3 @@ export const brandAccents: { id: TenantBranding["accent"]; swatch: string }[] =
     { id: "emerald", swatch: "bg-emerald-500" },
     { id: "violet", swatch: "bg-violet-500" },
   ]
-
-/** Why a role name cannot be used, or null. Names are compared as keys. */
-export function roleNameError(name: string, taken: string[]): string | null {
-  if (name.trim().length < 3) return "Give the role a name"
-  const key = fieldKey(name)
-  if (taken.some((t) => fieldKey(t) === key))
-    return `A role called ${name.trim()} already exists`
-  return null
-}

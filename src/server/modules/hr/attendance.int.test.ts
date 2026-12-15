@@ -57,6 +57,71 @@ describe("staff attendance", () => {
     })
   })
 
+  it("counts lateness from the office hours in Settings, not 09:00", async () => {
+    const t = await prisma.tenant.findUniqueOrThrow({
+      where: { id: admin.tenantId },
+      select: { settings: true },
+    })
+    await prisma.tenant.update({
+      where: { id: admin.tenantId },
+      data: {
+        settings: {
+          ...(t.settings as object),
+          officeHours: { start: "12:00", end: "20:00", graceMinutes: 0 },
+        },
+      },
+    })
+    expect(await checkInFor(sara.ctx, at("11:55"))).toMatchObject({
+      ok: true,
+      data: { late: false },
+    })
+    await prisma.staffAttendance.deleteMany()
+    expect(await checkInFor(sara.ctx, at("13:00"))).toMatchObject({
+      ok: true,
+      data: { late: true },
+    })
+    // Today's register measures from 12:00: 13:00 is 60 minutes late.
+    await correctAttendanceFor(admin, {
+      userId: sara.userId,
+      date: campusToday(),
+      status: "Late",
+      checkIn: "13:00",
+      note: "Arrived at one",
+    })
+    const today = await attendanceToday(admin)
+    expect(today.find((r) => r.userId === sara.userId)).toMatchObject({
+      status: "Late",
+      lateBy: 60,
+    })
+  })
+
+  it("needs the arrival time for Late and keeps no times for Absent", async () => {
+    const base = {
+      userId: sara.userId,
+      date: campusToday(),
+      note: "Corrected by HR",
+    }
+    expect(
+      await correctAttendanceFor(admin, { ...base, status: "Late" }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: { checkIn: ["Enter the arrival time."] },
+    })
+    expect(
+      await correctAttendanceFor(admin, {
+        ...base,
+        status: "Absent",
+        checkIn: "09:00",
+        checkOut: "17:00",
+      }),
+    ).toMatchObject({ ok: true })
+    expect(await admin.db.staffAttendance.findFirstOrThrow()).toMatchObject({
+      status: "ABSENT",
+      checkIn: null,
+      checkOut: null,
+    })
+  })
+
   it("refuses a correction without a note, and records who corrected", async () => {
     const base = {
       userId: sara.userId,

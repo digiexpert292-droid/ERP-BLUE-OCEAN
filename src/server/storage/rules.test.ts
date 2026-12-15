@@ -9,6 +9,13 @@ import {
   safeName,
 } from "./rules"
 
+const full = {
+  R2_ACCOUNT_ID: "acc",
+  R2_ACCESS_KEY_ID: "id",
+  R2_SECRET_ACCESS_KEY: "secret",
+  R2_BUCKET: "files",
+}
+
 describe("storage rules", () => {
   it("accepts documents and images up to 4 MB", () => {
     expect(fileError({ name: "Notes.PDF", size: 1000 })).toBeNull()
@@ -68,19 +75,20 @@ describe("storage rules", () => {
   })
 
   it("uses R2 only when all four keys are set", () => {
-    const full = {
-      R2_ACCOUNT_ID: "acc",
-      R2_ACCESS_KEY_ID: "id",
-      R2_SECRET_ACCESS_KEY: "secret",
-      R2_BUCKET: "files",
-    }
     expect(r2Config(full)).toEqual({
       accountId: "acc",
       accessKeyId: "id",
       secretAccessKey: "secret",
       bucket: "files",
     })
-    expect(r2Config({ ...full, R2_BUCKET: " " })).toBeNull()
     expect(r2Config({})).toBeNull()
+  })
+
+  it("refuses half an R2 setup and local disk on Vercel", () => {
+    expect(() => r2Config({ ...full, R2_BUCKET: " " })).toThrow(
+      "File storage: set R2_BUCKET too, or none.",
+    )
+    expect(() => r2Config({ VERCEL: "1" })).toThrow(/set the R2_\* keys/)
+    expect(r2Config({ ...full, VERCEL: "1" })).not.toBeNull()
   })
 })

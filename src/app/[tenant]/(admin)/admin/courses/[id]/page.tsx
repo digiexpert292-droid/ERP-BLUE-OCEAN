@@ -19,8 +19,10 @@ import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { StatusBadge } from "@/components/shared/status-badge"
+import { CourseActions } from "@/components/academics/course-forms"
 import { getContext } from "@/server/context/context"
-import { getCourse } from "@/server/modules/academics/courses"
+import { canDo } from "@/server/guards/guards"
+import { getCourse, listProgrammes } from "@/server/modules/academics/courses"
 
 export const metadata: Metadata = { title: "Course" }
 
@@ -30,8 +32,13 @@ async function CoursePageContent({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const c = await getCourse(await getContext(), id)
+  const ctx = await getContext()
+  const [c, canEdit] = await Promise.all([
+    getCourse(ctx, id),
+    canDo(ctx, "courses", "full"),
+  ])
   if (!c) notFound()
+  const programmes = canEdit ? await listProgrammes(ctx) : []
   const programme = c.programme
   const enrolled = c.batches.reduce((n, b) => n + b.students, 0)
 
@@ -44,6 +51,9 @@ async function CoursePageContent({
         title={c.name}
         subtitle={`${c.code} · ${programme.name}`}
         badges={<StatusBadge status={c.status} />}
+        actions={
+          canEdit && <CourseActions course={c} programmes={programmes} />
+        }
         meta={[
           {
             icon: Layers,

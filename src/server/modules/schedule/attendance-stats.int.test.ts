@@ -70,7 +70,7 @@ describe("attendance numbers", () => {
       name: "HNC",
       short: "HNC",
       equivalent: "",
-      duration: "",
+      durationMonths: 12,
       progression: "",
     })
     if (!p.ok) throw new Error(p.error)

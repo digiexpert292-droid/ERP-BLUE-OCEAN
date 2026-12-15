@@ -73,6 +73,7 @@ export function TrainerWizard({ batches }: { batches: AssignableBatch[] }) {
     toast.success(`${values.name} added`, {
       description: "They will see only their batches.",
     })
+
     const page = `/admin/trainers/${result.data.id}`
     // The login invite: shown here so the office can share it while email is off.
     const sent = await sendInvite({ userId: result.data.userId })
@@ -88,6 +89,13 @@ export function TrainerWizard({ batches }: { batches: AssignableBatch[] }) {
   }
 
   function openPage(page: string) {
+    // Pages are kept alive between visits: start the next trainer blank.
+    form.reset()
+    setStep(0)
+    setSwitches(defaultTrainerSwitches)
+    setBatchIds([])
+    setCreated(null)
+    setLink(null)
     router.push(page)
     router.refresh()
   }

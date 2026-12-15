@@ -39,9 +39,9 @@ async function Enrolments() {
           icon={ClipboardList}
         />
         <StatCard
-          label="Pending first payment"
+          label="Awaiting first payment"
           value={String(
-            rows.filter((e) => e.status === "Pending payment").length,
+            rows.filter((e) => e.status === "Awaiting payment").length,
           )}
           icon={Clock}
           tone="warning"

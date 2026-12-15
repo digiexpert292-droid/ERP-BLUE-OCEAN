@@ -16,6 +16,7 @@ import {
   KeyRound,
   Phone,
   UserPlus,
+  ArrowRight,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -44,6 +45,7 @@ import { StudentGuardians } from "@/components/people/student-guardians"
 import { MissingInvoices } from "@/components/finance/missing-invoices"
 import { StudentFeesView } from "@/components/finance/student-fees-view"
 import { formatMoney } from "@/lib/format"
+import { nextStep } from "@/lib/student-stage"
 import { cn } from "@/lib/utils"
 import { getContext } from "@/server/context/context"
 import { canDo } from "@/server/guards/guards"
@@ -74,12 +76,27 @@ const documentIcon = {
   Rejected: FileX2,
 }
 
+const profileTabs = [
+  "overview",
+  "timeline",
+  "enrolments",
+  "attendance",
+  "results",
+  "fees",
+  "documents",
+  "guardians",
+  "notes",
+] as const
+
 async function StudentProfilePageContent({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>
+  searchParams: Promise<{ tab?: string | string[] }>
 }) {
-  const { id } = await params
+  const [{ id }, { tab }] = await Promise.all([params, searchParams])
+  const openTab = profileTabs.find((t) => t === tab) ?? "overview"
   const ctx = await getContext()
   const [s, { guardians: guardianChoices }] = await Promise.all([
     getStudent(ctx, id),
@@ -111,15 +128,19 @@ async function StudentProfilePageContent({
         backLabel="Students"
         avatar
         title={s.name}
-        subtitle={`${s.studentNo} · ${current?.course.name ?? "Not enrolled"}`}
-        badges={<StatusBadge status={s.status} />}
+        subtitle={
+          current ? `${s.studentNo} · ${current.course.name}` : s.studentNo
+        }
+        badges={<StatusBadge status={s.stage} />}
         meta={[
-          {
-            icon: GraduationCap,
-            label: current
-              ? `${current.batch.code} · ${current.batch.intake}`
-              : "No batch yet",
-          },
+          ...(current
+            ? [
+                {
+                  icon: GraduationCap,
+                  label: `${current.batch.code} · ${current.batch.intake}`,
+                },
+              ]
+            : []),
           { icon: Phone, label: s.phone },
           { icon: Mail, label: s.email },
           { icon: MapPin, label: s.city },
@@ -167,6 +188,32 @@ async function StudentProfilePageContent({
         }
       />
 
+      {nextStep[s.stage] && (
+        <div className="mb-6 flex flex-col gap-3 rounded-xl border border-ocean-500/25 bg-ocean-500/5 px-4 py-3 sm:flex-row sm:items-center">
+          <div className="flex-1">
+            <p className="text-sm font-semibold">Next step</p>
+            <p className="text-sm text-muted-foreground">{nextStep[s.stage]}</p>
+          </div>
+          {s.stage === "Not enrolled" && canEdit && (
+            <Button
+              nativeButton={false}
+              render={<Link href={`/admin/enrolments/new?student=${s.id}`} />}
+            >
+              <UserPlus /> Enrol in a batch
+            </Button>
+          )}
+          {s.stage === "Awaiting payment" && fees && (
+            <Button
+              variant="outline"
+              nativeButton={false}
+              render={<Link href={`/admin/students/${s.id}?tab=fees`} />}
+            >
+              Go to fees <ArrowRight />
+            </Button>
+          )}
+        </div>
+      )}
+
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Attendance"
@@ -183,7 +230,11 @@ async function StudentProfilePageContent({
         />
         <StatCard
           label="Units passed"
-          value={`0 / ${current?.course.units ?? 0}`}
+          value={
+            current?.course.units
+              ? `${results.filter((r) => r.published && r.passing).length} / ${current.course.units}`
+              : "—"
+          }
           icon={Award}
           tone="ocean"
         />
@@ -216,20 +267,10 @@ async function StudentProfilePageContent({
         />
       </div>
 
-      <Tabs defaultValue="overview">
+      <Tabs defaultValue={openTab}>
         <div className="mb-4 overflow-x-auto overflow-y-hidden p-0.5">
           <TabsList>
-            {[
-              "overview",
-              "timeline",
-              "enrolments",
-              "attendance",
-              "results",
-              "fees",
-              "documents",
-              "guardians",
-              "notes",
-            ].map((t) => (
+            {profileTabs.map((t) => (
               <TabsTrigger key={t} value={t} className="px-3 capitalize">
                 {t}
               </TabsTrigger>
@@ -370,7 +411,7 @@ async function StudentProfilePageContent({
                         <StatusBadge
                           status={e.status}
                           tone={
-                            e.status === "Pending payment"
+                            e.status === "Awaiting payment"
                               ? "warning"
                               : undefined
                           }
@@ -565,10 +606,11 @@ async function StudentProfilePageContent({
 // client navigation to this page stays instant.
 export default function StudentProfilePage({
   params,
+  searchParams,
 }: PageProps<"/[tenant]/admin/students/[id]">) {
   return (
     <Suspense fallback={<DetailSkeleton />}>
-      <StudentProfilePageContent params={params} />
+      <StudentProfilePageContent params={params} searchParams={searchParams} />
     </Suspense>
   )
 }

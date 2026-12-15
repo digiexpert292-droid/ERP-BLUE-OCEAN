@@ -9,17 +9,20 @@ import { CoursesTable } from "@/components/academics/academic-tables"
 import {
   AddCourseButton,
   AddProgrammeButton,
+  ProgrammeActions,
 } from "@/components/academics/course-forms"
 import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
 import { listCourses, listProgrammes } from "@/server/modules/academics/courses"
 
 export const metadata: Metadata = { title: "Programmes & courses" }
 
 async function Courses() {
   const ctx = await getContext()
-  const [programmes, courses] = await Promise.all([
+  const [programmes, courses, canEdit] = await Promise.all([
     listProgrammes(ctx),
     listCourses(ctx),
+    canDo(ctx, "courses", "full"),
   ])
   const pathways = [...new Set(courses.map((c) => c.pathway))].sort()
 
@@ -29,10 +32,12 @@ async function Courses() {
         title="Programmes & courses"
         description="Qualification levels and the courses offered under each."
         actions={
-          <>
-            <AddProgrammeButton />
-            <AddCourseButton programmes={programmes} />
-          </>
+          canEdit && (
+            <>
+              <AddProgrammeButton />
+              <AddCourseButton programmes={programmes} />
+            </>
+          )
         }
       />
 
@@ -62,6 +67,7 @@ async function Courses() {
                   {p.courses} course{p.courses === 1 ? "" : "s"}
                   {p.progression && ` · next: ${p.progression}`}
                 </p>
+                {canEdit && <ProgrammeActions programme={p} />}
               </Card>
             ))}
           </div>

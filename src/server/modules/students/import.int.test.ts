@@ -45,7 +45,7 @@ describe("students CSV import", () => {
       name: "HNC",
       short: "HNC",
       equivalent: "",
-      duration: "",
+      durationMonths: 12,
       progression: "",
     })
     if (!p.ok) throw new Error(p.error)
@@ -127,7 +127,7 @@ describe("students CSV import", () => {
       [],
       [],
       ["Batch is full"],
-      ["Enter a valid phone number, e.g. +92 300 1234567"],
+      ["Enter a Pakistani number: +92 and 10 digits, e.g. +92 300 1234567"],
     ])
   })
 

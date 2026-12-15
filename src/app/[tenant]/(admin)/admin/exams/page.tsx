@@ -39,7 +39,7 @@ async function ExamsPageContent() {
           <Button
             variant="outline"
             nativeButton={false}
-            render={<Link href="/admin/exams/grade-rules" />}
+            render={<Link href="/admin/settings/grading" />}
           >
             <Scale /> Grade rules
           </Button>

@@ -2,6 +2,7 @@ import "server-only"
 import { z } from "zod"
 import type { ModuleId } from "@/lib/modules"
 import type { ModuleKey } from "@/lib/rbac"
+import { runInAction } from "@/server/actions/action-scope"
 import { writeAudit, type AuditEntry } from "@/server/audit/audit"
 import { getContext, type Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
@@ -68,14 +69,19 @@ export async function runAction<S extends z.ZodType, T>(
   const input = parsed.data as z.infer<S>
 
   try {
-    requireViewer(ctx)
-    requireModule(ctx, opts.module)
-    await requirePermission(ctx, opts.permission.module, opts.permission.level)
-
-    const data = await ctx.db.$transaction(async (tx) => {
-      const result = await handler({ ...ctx, tx }, input)
-      if (opts.audit) await writeAudit(tx, ctx, opts.audit(input, result))
-      return result
+    const data = await runInAction(async () => {
+      requireViewer(ctx)
+      requireModule(ctx, opts.module)
+      await requirePermission(
+        ctx,
+        opts.permission.module,
+        opts.permission.level,
+      )
+      return ctx.db.$transaction(async (tx) => {
+        const result = await handler({ ...ctx, tx }, input)
+        if (opts.audit) await writeAudit(tx, ctx, opts.audit(input, result))
+        return result
+      })
     })
     return { ok: true, data }
   } catch (error) {

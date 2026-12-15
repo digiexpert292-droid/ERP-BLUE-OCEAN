@@ -24,6 +24,8 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
+    // forbidden(): a page the person may not open shows the 403 page.
+    authInterrupts: true,
     // Lesson files, materials and submissions are uploaded through server
     // actions; files may be up to 4 MB (src/server/storage/rules.ts).
     serverActions: { bodySizeLimit: "5mb" },

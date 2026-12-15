@@ -3,7 +3,7 @@ import { cache } from "react"
 import { redirect } from "next/navigation"
 import { portalAllows } from "@/lib/guard"
 import type { Portal } from "@/lib/navigation"
-import { roles, type PlatformRole, type RoleKey } from "@/lib/rbac"
+import { actingRole, roles, type PlatformRole, type RoleKey } from "@/lib/rbac"
 import { homeForRole } from "@/lib/session"
 import { tenants } from "@/lib/institutes"
 import { prisma } from "@/server/db/prisma"
@@ -20,7 +20,14 @@ export type SignedIn = {
   name: string
   email: string
 } & (
-  | { kind: "institute"; membershipId: string; role: RoleKey }
+  | {
+      kind: "institute"
+      membershipId: string
+      /** The built-in role they work as (a custom role's base). */
+      role: RoleKey
+      /** Their role's name, e.g. a custom "Librarian". */
+      roleLabel: string
+    }
   | { kind: "platform"; role: PlatformRole }
 )
 
@@ -29,9 +36,6 @@ const platformRole = {
   PLATFORM_SUPPORT: "platform_support",
   PLATFORM_BILLING: "platform_billing",
 } as const satisfies Record<string, PlatformRole>
-
-const isRoleKey = (key: string): key is RoleKey =>
-  roles.some((r) => r.key === key)
 
 /** The signed-in person for an account id, or null if they have no access. */
 export async function findSignedIn(
@@ -49,17 +53,21 @@ export async function findSignedIn(
           id: true,
           name: true,
           email: true,
-          role: { select: { key: true } },
+          role: { select: { key: true, base: true, label: true } },
         },
       })
-  if (member && isRoleKey(member.role.key)) {
+  const role = member && actingRole(member.role)
+  if (member && role) {
     return {
       kind: "institute",
       authUserId,
       membershipId: member.id,
       name: member.name,
       email: member.email,
-      role: member.role.key,
+      role,
+      roleLabel:
+        roles.find((r) => r.key === member.role.key)?.label ??
+        member.role.label,
     }
   }
   const staff = await prisma.platformStaff.findFirst({

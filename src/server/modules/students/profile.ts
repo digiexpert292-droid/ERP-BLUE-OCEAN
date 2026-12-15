@@ -1,4 +1,5 @@
 import "server-only"
+import { studentStage, type StudentStage } from "@/lib/student-stage"
 import { format } from "date-fns"
 import { z } from "zod"
 import { batchStatusOn } from "@/lib/academic-rules"
@@ -29,7 +30,7 @@ const fromStatus = {
   Withdrawn: "WITHDRAWN",
 } as const
 const enrolmentStatus = {
-  PENDING_PAYMENT: "Pending payment",
+  PENDING_PAYMENT: "Awaiting payment",
   ACTIVE: "Active",
   COMPLETED: "Completed",
   CANCELLED: "Cancelled",
@@ -98,7 +99,10 @@ export type StudentProfile = {
   address: string
   city: string
   country: string
+  /** The status the office can set (Edit details). */
   status: StudentStatusLabel
+  /** Where they are in the workflow, e.g. "Awaiting payment". */
+  stage: StudentStage
   joined: string
   /** Newest first; the first one still holding a seat is the current one. */
   enrolments: StudentEnrolment[]
@@ -243,6 +247,10 @@ export async function getStudent(
     city: s.city,
     country: s.country,
     status: studentStatusLabel[s.status],
+    stage: studentStage(
+      s.status,
+      s.enrolments.map((e) => e.status),
+    ),
     joined: dateLabel(s.createdAt),
     enrolments,
     current: enrolments.find((e) => e.status !== "Cancelled") ?? null,

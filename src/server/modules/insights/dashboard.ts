@@ -76,7 +76,11 @@ export async function financeApprovals(
       count: discounts,
       href: "/admin/finance/discounts",
     },
-    { label: "Fee waivers", count: waivers, href: "/admin/finance/waivers" },
+    {
+      label: "Fee waivers",
+      count: waivers,
+      href: "/admin/finance/discounts?tab=waivers",
+    },
     {
       label: "Refund requests",
       count: refunds,

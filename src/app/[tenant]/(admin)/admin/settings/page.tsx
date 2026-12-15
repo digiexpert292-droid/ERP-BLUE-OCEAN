@@ -3,6 +3,7 @@ import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import type { Metadata } from "next"
 import { PageHeader } from "@/components/shared/page-header"
 import { InstituteForm } from "@/components/settings/settings-forms"
+import { DEFAULT_OFFICE } from "@/lib/hr-rules"
 import { getTenant } from "@/lib/tenant-server"
 
 export const metadata: Metadata = { title: "Institute settings" }
@@ -11,11 +12,12 @@ async function InstituteSettingsPageContent({
   params,
 }: PageProps<"/[tenant]/admin/settings">) {
   const { branding, settings } = await getTenant(params)
+  const office = settings.officeHours ?? DEFAULT_OFFICE
   return (
     <>
       <PageHeader
         title="Institute"
-        description="Name, contact details and student ID prefix."
+        description="Name, contact details, student ID prefix and office hours."
       />
       <InstituteForm
         initial={{
@@ -30,6 +32,9 @@ async function InstituteSettingsPageContent({
           bankTitle: settings.bank?.title ?? "",
           bankName: settings.bank?.bank ?? "",
           iban: settings.bank?.iban ?? "",
+          officeStart: office.start,
+          officeEnd: office.end,
+          graceMinutes: String(office.graceMinutes),
         }}
       />
     </>

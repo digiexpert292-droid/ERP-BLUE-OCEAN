@@ -53,7 +53,7 @@ describe("enrolments", () => {
       name: "HNC",
       short: "HNC",
       equivalent: "",
-      duration: "",
+      durationMonths: 12,
       progression: "",
     })
     if (!p.ok) throw new Error(p.error)
@@ -112,7 +112,7 @@ describe("enrolments", () => {
         course: "HNC Computing",
         batch: "C1",
         intake: "Fall 2090",
-        status: "Pending payment",
+        status: "Awaiting payment",
       }),
     ])
     expect((await getStudent(admin, students[0]!))?.current?.batch.code).toBe(

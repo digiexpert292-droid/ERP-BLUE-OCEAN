@@ -31,6 +31,8 @@ export type ProgrammeView = {
   short: string
   equivalent: string
   duration: string
+  /** The duration in months, for the edit form; null for an older free-text value. */
+  durationMonths: number | null
   progression: string
   courses: number
 }
@@ -54,6 +56,7 @@ export type CourseDetail = {
   credits: number
   units: string[]
   status: CourseStatus
+  programmeId: string
   programme: Omit<ProgrammeView, "courses">
   batches: {
     id: string
@@ -93,8 +96,15 @@ function programmeView(p: {
     short: p.shortName,
     equivalent: p.equivalent,
     duration: p.duration,
+    durationMonths: monthsOf(p.duration),
     progression: p.progression,
   }
+}
+
+/** "18 months" → 18; anything else (older free text) → null. */
+function monthsOf(duration: string): number | null {
+  const m = /^(\d{1,3}) months?$/.exec(duration.trim())
+  return m ? Number(m[1]) : null
 }
 
 export async function listProgrammes(ctx: Context): Promise<ProgrammeView[]> {
@@ -154,6 +164,7 @@ export async function getCourse(
     credits: c.credits,
     units: c.units as string[],
     status: toStatus[c.status],
+    programmeId: c.programmeId,
     programme: programmeView(c.programme),
     batches: c.batches.map((b) => ({
       id: b.id,
@@ -179,7 +190,11 @@ export const programmeSchema = z.object({
   name: text("name", 120),
   short: text("short name", 30),
   equivalent: z.string().trim().max(120),
-  duration: z.string().trim().max(40),
+  durationMonths: z.coerce
+    .number("Enter the duration in months.")
+    .int("Enter whole months.")
+    .min(1, "Enter the duration in months.")
+    .max(120, "Up to 120 months."),
   progression: z.string().trim().max(160),
 })
 
@@ -188,7 +203,11 @@ export const courseSchema = z.object({
   name: text("course name", 160),
   programmeId: z.string().min(1, "Choose a programme."),
   pathway: text("pathway", 80),
-  credits: z.coerce.number().int().min(0).max(999),
+  credits: z.coerce
+    .number("Enter the credits.")
+    .int("Enter whole credits.")
+    .min(1, "Enter the credits (at least 1).")
+    .max(999, "Up to 999 credits."),
   /** One unit title per line. */
   units: z.string().transform((s) =>
     s
@@ -196,8 +215,13 @@ export const courseSchema = z.object({
       .map((u) => u.trim())
       .filter(Boolean),
   ),
-  status: z.enum(["Draft", "Active"]),
+  status: z.enum(["Draft", "Active", "Archived"]),
 })
+
+const withId = { id: z.string().min(1) }
+export const programmeUpdateSchema = programmeSchema.extend(withId)
+export const courseUpdateSchema = courseSchema.extend(withId)
+const deleteSchema = z.object(withId)
 
 const write = {
   module: "core" as const,
@@ -221,21 +245,43 @@ export function createProgrammeFor(
         summary: `Programme added: ${input.name}`,
       }),
     },
-    async ({ tx }, input) =>
-      tx.programme.create({
-        data: {
-          tenantId: ctx.tenantId,
-          level: input.level,
-          name: input.name,
-          shortName: input.short,
-          equivalent: input.equivalent,
-          duration: input.duration,
-          progression: input.progression,
-        },
+    async ({ tx }, input) => {
+      await assertProgrammeNameFree(tx, input.name)
+      return tx.programme.create({
+        data: { tenantId: ctx.tenantId, ...programmeData(input) },
         select: { id: true },
-      }),
+      })
+    },
     raw,
   )
+}
+
+type Tx = Parameters<Parameters<typeof runAction>[2]>[0]["tx"]
+
+const fieldError = (field: string, message: string) =>
+  new ActionError(message, { [field]: [message] })
+
+function programmeData(input: z.infer<typeof programmeSchema>) {
+  return {
+    level: input.level,
+    name: input.name,
+    shortName: input.short,
+    equivalent: input.equivalent,
+    duration: `${input.durationMonths} month${input.durationMonths === 1 ? "" : "s"}`,
+    progression: input.progression,
+  }
+}
+
+async function assertProgrammeNameFree(tx: Tx, name: string, id?: string) {
+  const taken = await tx.programme.findFirst({
+    where: {
+      name: { equals: name, mode: "insensitive" },
+      ...(id && { id: { not: id } }),
+    },
+    select: { id: true },
+  })
+  if (taken)
+    throw fieldError("name", "A programme with this name already exists.")
 }
 
 export function createCourseFor(
@@ -256,35 +302,206 @@ export function createCourseFor(
       }),
     },
     async ({ tx }, input) => {
-      const programme = await tx.programme.findFirst({
-        where: { id: input.programmeId },
-        select: { id: true },
-      })
-      if (!programme)
-        throw new ActionError("Choose a programme.", {
-          programmeId: ["Choose a programme."],
-        })
-      const taken = await tx.course.findFirst({
-        where: { code: input.code },
-        select: { id: true },
-      })
-      if (taken)
-        throw new ActionError("This course code is already used.", {
-          code: ["This course code is already used."],
-        })
+      await assertCourseInput(tx, input)
       return tx.course.create({
-        data: {
-          tenantId: ctx.tenantId,
-          code: input.code,
-          name: input.name,
-          programmeId: input.programmeId,
-          pathway: input.pathway,
-          credits: input.credits,
-          units: input.units,
-          status: fromStatus[input.status],
-        },
+        data: { tenantId: ctx.tenantId, ...courseData(input) },
         select: { id: true },
       })
+    },
+    raw,
+  )
+}
+
+function courseData(input: z.infer<typeof courseSchema>) {
+  return {
+    code: input.code,
+    name: input.name,
+    programmeId: input.programmeId,
+    pathway: input.pathway,
+    credits: input.credits,
+    units: input.units,
+    status: fromStatus[input.status],
+  }
+}
+
+async function assertCourseInput(
+  tx: Tx,
+  input: z.infer<typeof courseSchema>,
+  id?: string,
+) {
+  const [programme, taken] = await Promise.all([
+    tx.programme.findFirst({
+      where: { id: input.programmeId },
+      select: { id: true },
+    }),
+    tx.course.findFirst({
+      where: {
+        code: { equals: input.code, mode: "insensitive" },
+        ...(id && { id: { not: id } }),
+      },
+      select: { id: true },
+    }),
+  ])
+  if (!programme) throw fieldError("programmeId", "Choose a programme.")
+  if (taken) throw fieldError("code", "This course code is already used.")
+}
+
+export function updateProgrammeFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: programmeUpdateSchema,
+      audit: (input) => ({
+        action: "update",
+        module: "courses",
+        recordType: "programme",
+        recordId: input.id,
+        summary: `Programme updated: ${input.name}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const found = await tx.programme.findFirst({
+        where: { id: input.id },
+        select: { id: true },
+      })
+      if (!found) throw new ActionError("This programme no longer exists.")
+      await assertProgrammeNameFree(tx, input.name, input.id)
+      return tx.programme.update({
+        where: { id: input.id },
+        data: programmeData(input),
+        select: { id: true },
+      })
+    },
+    raw,
+  )
+}
+
+/** Deletes a programme that has no courses; one with courses stays. */
+export function deleteProgrammeFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: deleteSchema,
+      audit: (input, r: { id: string; name: string }) => ({
+        action: "delete",
+        module: "courses",
+        recordType: "programme",
+        recordId: input.id,
+        summary: `Programme deleted: ${r.name}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const p = await tx.programme.findFirst({
+        where: { id: input.id },
+        select: { id: true, name: true, _count: { select: { courses: true } } },
+      })
+      if (!p) throw new ActionError("This programme no longer exists.")
+      if (p._count.courses)
+        throw new ActionError(
+          `This programme has ${p._count.courses} course${p._count.courses === 1 ? "" : "s"}. Delete or move them first.`,
+        )
+      await tx.gradeRule.deleteMany({ where: { programmeId: p.id } })
+      await tx.programme.delete({ where: { id: p.id } })
+      return { id: p.id, name: p.name }
+    },
+    raw,
+  )
+}
+
+export function updateCourseFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: courseUpdateSchema,
+      audit: (input) => ({
+        action: "update",
+        module: "courses",
+        recordType: "course",
+        recordId: input.id,
+        summary: `Course updated: ${input.code} ${input.name}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const found = await tx.course.findFirst({
+        where: { id: input.id },
+        select: { id: true },
+      })
+      if (!found) throw new ActionError("This course no longer exists.")
+      await assertCourseInput(tx, input, input.id)
+      return tx.course.update({
+        where: { id: input.id },
+        data: courseData(input),
+        select: { id: true },
+      })
+    },
+    raw,
+  )
+}
+
+/**
+ * Deletes a course nothing hangs on yet. Once it has batches, fee plans or
+ * teaching material it stays on record: set it to Archived instead.
+ */
+export function deleteCourseFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: deleteSchema,
+      audit: (input, r: { id: string; name: string }) => ({
+        action: "delete",
+        module: "courses",
+        recordType: "course",
+        recordId: input.id,
+        summary: `Course deleted: ${r.name}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const c = await tx.course.findFirst({
+        where: { id: input.id },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          _count: {
+            select: {
+              batches: true,
+              feePlans: true,
+              lessons: true,
+              materials: true,
+              questions: true,
+            },
+          },
+        },
+      })
+      if (!c) throw new ActionError("This course no longer exists.")
+      const n = c._count
+      const used = [
+        n.batches && `${n.batches} batch${n.batches === 1 ? "" : "es"}`,
+        n.feePlans && `${n.feePlans} fee plan${n.feePlans === 1 ? "" : "s"}`,
+        n.lessons + n.materials + n.questions && "lessons or questions",
+      ].filter(Boolean)
+      if (used.length)
+        throw new ActionError(
+          `This course has ${used.join(", ")}. Set it to Archived instead of deleting it.`,
+        )
+      await tx.course.delete({ where: { id: c.id } })
+      return { id: c.id, name: `${c.code} ${c.name}` }
     },
     raw,
   )

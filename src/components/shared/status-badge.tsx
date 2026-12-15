@@ -14,6 +14,8 @@ export type StatusTone = keyof typeof toneClasses
 const statusTones: Record<string, StatusTone> = {
   active: "success",
   enrolled: "info",
+  "not enrolled": "neutral",
+  "awaiting payment": "warning",
   "on hold": "warning",
   completed: "neutral",
   withdrawn: "danger",

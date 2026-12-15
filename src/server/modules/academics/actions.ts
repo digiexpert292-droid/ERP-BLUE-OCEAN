@@ -2,8 +2,22 @@
 
 import type { ActionResult } from "@/server/actions/define-action"
 import { getContext } from "@/server/context/context"
-import { createBatchFor, createIntakeFor } from "./batches"
-import { createCourseFor, createProgrammeFor } from "./courses"
+import {
+  createBatchFor,
+  createIntakeFor,
+  deleteBatchFor,
+  deleteIntakeFor,
+  updateBatchFor,
+  updateIntakeFor,
+} from "./batches"
+import {
+  createCourseFor,
+  createProgrammeFor,
+  deleteCourseFor,
+  deleteProgrammeFor,
+  updateCourseFor,
+  updateProgrammeFor,
+} from "./courses"
 import { createRoomFor, type RoomView } from "./rooms"
 
 export async function createRoom(
@@ -34,4 +48,52 @@ export async function createBatch(
   raw: unknown,
 ): Promise<ActionResult<{ id: string }>> {
   return createBatchFor(await getContext(), raw)
+}
+
+export async function updateProgramme(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return updateProgrammeFor(await getContext(), raw)
+}
+
+export async function deleteProgramme(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return deleteProgrammeFor(await getContext(), raw)
+}
+
+export async function updateCourse(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return updateCourseFor(await getContext(), raw)
+}
+
+export async function deleteCourse(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return deleteCourseFor(await getContext(), raw)
+}
+
+export async function updateIntake(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return updateIntakeFor(await getContext(), raw)
+}
+
+export async function deleteIntake(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return deleteIntakeFor(await getContext(), raw)
+}
+
+export async function updateBatch(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return updateBatchFor(await getContext(), raw)
+}
+
+export async function deleteBatch(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return deleteBatchFor(await getContext(), raw)
 }

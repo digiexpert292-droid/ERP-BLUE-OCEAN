@@ -58,7 +58,7 @@ describe("students", () => {
       name: "HNC",
       short: "HNC",
       equivalent: "",
-      duration: "",
+      durationMonths: 12,
       progression: "",
     })
     if (!p.ok) throw new Error(p.error)
@@ -108,7 +108,7 @@ describe("students", () => {
       expect.objectContaining({
         name: "Sara Ali",
         batch: "Not enrolled",
-        status: "Enrolled",
+        status: "Not enrolled",
       }),
       expect.objectContaining({ name: "Ayesha Khan", studentNo: "BO-0001" }),
     ])

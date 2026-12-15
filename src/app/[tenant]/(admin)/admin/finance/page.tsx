@@ -56,7 +56,7 @@ async function Overview() {
     },
     {
       label: "Waiver requests",
-      href: "/admin/finance/waivers",
+      href: "/admin/finance/discounts?tab=waivers",
       count: f.pending.waivers,
     },
     {

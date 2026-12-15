@@ -53,7 +53,6 @@ export const TENANT_MODELS: ReadonlySet<Prisma.ModelName> =
     "CourseVersion",
     "CustomField",
     "CustomFieldValue",
-    "CustomRole",
     "DailyAttendance",
     "DayClose",
     "Discount",

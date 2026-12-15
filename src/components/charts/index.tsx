@@ -20,6 +20,7 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart"
+import { BarChart3 } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 type Series = { key: string; label: string; color?: string }
@@ -35,6 +36,34 @@ function toConfig(series: Series[]): ChartConfig {
 
 type ChartRow = Record<string, string | number>
 
+const defaultEmpty = "Nothing recorded for this period yet."
+
+/** Shown in place of a chart whose values are all zero: blank axes read as broken. */
+function ChartEmpty({
+  message,
+  className,
+}: {
+  message: string
+  className?: string
+}) {
+  return (
+    <div
+      className={cn(
+        "grid h-64 w-full place-items-center rounded-lg border border-dashed text-center",
+        className,
+      )}
+    >
+      <div className="max-w-xs px-4">
+        <BarChart3 className="mx-auto mb-2 size-6 text-muted-foreground/60" />
+        <p className="text-sm text-muted-foreground">{message}</p>
+      </div>
+    </div>
+  )
+}
+
+const hasValues = (data: ChartRow[], series: Series[]) =>
+  data.some((row) => series.some((s) => Number(row[s.key]) !== 0))
+
 type CartesianProps = {
   data: ChartRow[]
   xKey: string
@@ -42,6 +71,8 @@ type CartesianProps = {
   className?: string
   /** Format Y-axis ticks, e.g. compact currency. */
   yFormatter?: (value: number) => string
+  /** Shown instead of the chart while every value is zero. */
+  emptyMessage?: string
 }
 
 export function TrendAreaChart({
@@ -50,8 +81,11 @@ export function TrendAreaChart({
   series,
   className,
   yFormatter,
+  emptyMessage = defaultEmpty,
 }: CartesianProps) {
   const config = toConfig(series)
+  if (!hasValues(data, series))
+    return <ChartEmpty message={emptyMessage} className={className} />
   return (
     <ChartContainer
       config={config}
@@ -120,8 +154,11 @@ export function GroupedBarChart({
   series,
   className,
   yFormatter,
+  emptyMessage = defaultEmpty,
 }: CartesianProps) {
   const config = toConfig(series)
+  if (!hasValues(data, series))
+    return <ChartEmpty message={emptyMessage} className={className} />
   return (
     <ChartContainer
       config={config}
@@ -163,6 +200,8 @@ type DonutProps = {
   /** Text in the centre, e.g. the total. */
   centerLabel?: string
   centerSubLabel?: string
+  /** Shown instead of the chart while every value is zero. */
+  emptyMessage?: string
 }
 
 export function DonutChart({
@@ -170,8 +209,16 @@ export function DonutChart({
   className,
   centerLabel,
   centerSubLabel,
+  emptyMessage = defaultEmpty,
 }: DonutProps) {
   const config = toConfig(data.map((d) => ({ key: d.key, label: d.label })))
+  if (!data.some((d) => d.value !== 0))
+    return (
+      <ChartEmpty
+        message={emptyMessage}
+        className={cn("mx-auto h-56", className)}
+      />
+    )
   return (
     <ChartContainer
       config={config}

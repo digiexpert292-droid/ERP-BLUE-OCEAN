@@ -318,8 +318,8 @@ export function ChallansTable({
         data={rows}
         searchPlaceholder="Search student or challan…"
         filters={[
-          { columnId: "classLabel", title: "Batch", options: batches },
-          { columnId: "status", title: "Status", options: statuses },
+          { columnId: "classLabel", title: "Batches", options: batches },
+          { columnId: "status", title: "Statuses", options: statuses },
         ]}
         exportFileName="challans"
       />

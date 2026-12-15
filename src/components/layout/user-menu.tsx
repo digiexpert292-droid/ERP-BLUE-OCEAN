@@ -44,6 +44,7 @@ export function UserMenu({ portal, variant }: UserMenuProps) {
     name: viewer?.name ?? "",
     email: viewer?.email ?? "",
     role:
+      viewer?.roleLabel ??
       [...roles, ...platformRoles].find((r) => r.key === viewer?.role)?.label ??
       "",
   }

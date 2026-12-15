@@ -7,7 +7,9 @@ import type { StorageDriver } from "./driver"
 // UPLOADS_DIR), laid out by key. Not used once the R2 keys are set.
 
 export function localDriver(
-  root = process.env.UPLOADS_DIR || path.join(process.cwd(), ".uploads"),
+  root = process.env.UPLOADS_DIR ||
+    // Not traced into the build: the folder only exists at runtime.
+    path.join(/* turbopackIgnore: true */ process.cwd(), ".uploads"),
 ): StorageDriver {
   const base = path.resolve(root)
   const fileFor = (key: string) => {

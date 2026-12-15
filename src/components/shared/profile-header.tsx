@@ -41,46 +41,49 @@ export function ProfileHeader({
       >
         <ArrowLeft className="size-4" /> {backLabel}
       </Link>
-      <Card className="mb-6 gap-0 overflow-hidden p-0">
-        <div className="h-16 bg-gradient-to-r from-navy-900 via-navy-700 to-wave-500" />
-        <div className="flex flex-col gap-4 px-5 pb-5 sm:flex-row sm:items-end">
-          <div className="-mt-8 shrink-0">
+      <Card className="mb-6 gap-0 p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+          <div className="flex min-w-0 flex-1 items-start gap-4">
             {avatar ? (
-              <Avatar className="size-16 ring-4 ring-card">
-                <AvatarFallback className="bg-wave-100 text-lg font-semibold text-navy-700 dark:bg-wave-400/20 dark:text-wave-400">
+              <Avatar className="size-14 shrink-0">
+                <AvatarFallback className="bg-wave-100 text-base font-semibold text-navy-700 dark:bg-wave-400/20 dark:text-wave-400">
                   {initials(title)}
                 </AvatarFallback>
               </Avatar>
             ) : Icon ? (
-              <span className="grid size-16 place-items-center rounded-2xl bg-card text-navy-700 shadow-sm ring-4 ring-card dark:text-wave-400">
-                <Icon className="size-7" />
+              <span className="grid size-14 shrink-0 place-items-center rounded-xl bg-wave-100 text-navy-700 dark:bg-wave-400/15 dark:text-wave-400">
+                <Icon className="size-6" />
               </span>
             ) : null}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl font-semibold tracking-tight text-navy-900 dark:text-white">
-                {title}
-              </h1>
-              {badges}
-            </div>
-            {subtitle && (
-              <p className="mt-0.5 text-sm text-muted-foreground">{subtitle}</p>
-            )}
-            {meta && (
-              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                {meta.map((m) => (
-                  <span
-                    key={m.label}
-                    className="inline-flex items-center gap-1.5"
-                  >
-                    <m.icon className="size-3.5" /> {m.label}
-                  </span>
-                ))}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate text-xl font-semibold tracking-tight text-navy-900 dark:text-white">
+                  {title}
+                </h1>
+                {badges}
               </div>
-            )}
+              {subtitle && (
+                <p className="mt-0.5 text-sm text-muted-foreground">
+                  {subtitle}
+                </p>
+              )}
+              {meta && meta.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-muted-foreground">
+                  {meta.map((m) => (
+                    <span
+                      key={m.label}
+                      className="inline-flex items-center gap-1.5"
+                    >
+                      <m.icon className="size-4 shrink-0" /> {m.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-          {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+          {actions && (
+            <div className="flex flex-wrap gap-2 lg:justify-end">{actions}</div>
+          )}
         </div>
       </Card>
     </>

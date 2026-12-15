@@ -7,17 +7,22 @@ import { makeMember } from "@/test/factories"
 import {
   createCourseFor,
   createProgrammeFor,
+  deleteCourseFor,
+  deleteProgrammeFor,
   getCourse,
   listCourses,
   listProgrammes,
+  updateCourseFor,
+  updateProgrammeFor,
 } from "./courses"
+import { createBatchFor, createIntakeFor } from "./batches"
 
 const programme = {
   level: 4,
   name: "BTEC Level 4 Higher National Certificate",
   short: "HNC",
   equivalent: "1st year of a Bachelor's degree",
-  duration: "1 year",
+  durationMonths: 12,
   progression: "HND",
 }
 
@@ -89,5 +94,132 @@ describe("programmes and courses", () => {
       error: "You don't have permission to do this.",
     })
     expect(await getCourse(admin, "missing")).toBeNull()
+  })
+
+  it("needs a duration in months and stores it as text", async () => {
+    expect(
+      await createProgrammeFor(admin, {
+        ...programme,
+        name: "HND",
+        durationMonths: "",
+      }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: { durationMonths: ["Enter the duration in months."] },
+    })
+    expect(await listProgrammes(admin)).toEqual([
+      expect.objectContaining({ duration: "12 months", durationMonths: 12 }),
+    ])
+  })
+
+  it("refuses a second programme with the same name", async () => {
+    expect(
+      await createProgrammeFor(admin, {
+        ...programme,
+        name: programme.name.toUpperCase(),
+      }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: { name: ["A programme with this name already exists."] },
+    })
+    expect(await prisma.programme.count()).toBe(1)
+  })
+
+  it("needs at least one credit", async () => {
+    expect(
+      await createCourseFor(admin, { ...course(), credits: "0" }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: { credits: ["Enter the credits (at least 1)."] },
+    })
+  })
+
+  it("edits a programme, keeping names unique", async () => {
+    const other = await createProgrammeFor(admin, {
+      ...programme,
+      name: "HND",
+    })
+    if (!other.ok) throw new Error(other.error)
+    expect(
+      await updateProgrammeFor(admin, {
+        ...programme,
+        id: other.data.id,
+        name: programme.name,
+      }),
+    ).toMatchObject({ ok: false })
+    expect(
+      await updateProgrammeFor(admin, {
+        ...programme,
+        id: programmeId,
+        durationMonths: 18,
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      (await listProgrammes(admin)).find((p) => p.id === programmeId),
+    ).toMatchObject({ duration: "18 months" })
+  })
+
+  it("deletes a programme only once it has no courses", async () => {
+    const c = await createCourseFor(admin, course())
+    if (!c.ok) throw new Error(c.error)
+    expect(await deleteProgrammeFor(admin, { id: programmeId })).toMatchObject({
+      ok: false,
+      error: "This programme has 1 course. Delete or move them first.",
+    })
+    expect(await deleteCourseFor(admin, { id: c.data.id })).toMatchObject({
+      ok: true,
+    })
+    expect(await deleteProgrammeFor(admin, { id: programmeId })).toMatchObject({
+      ok: true,
+    })
+    expect(await prisma.programme.count()).toBe(0)
+  })
+
+  it("edits a course and archives one that has batches", async () => {
+    const c = await createCourseFor(admin, course())
+    if (!c.ok) throw new Error(c.error)
+    const id = c.data.id
+    const second = await createCourseFor(admin, { ...course(), code: "HNC-CS" })
+    if (!second.ok) throw new Error(second.error)
+    expect(
+      await updateCourseFor(admin, { ...course(), id, code: "HNC-CS" }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: { code: ["This course code is already used."] },
+    })
+    expect(
+      await updateCourseFor(admin, { ...course(), id, name: "HNC Business" }),
+    ).toMatchObject({ ok: true })
+
+    const intake = await createIntakeFor(admin, {
+      name: "Fall 2090",
+      start: "2090-09-21",
+      end: "2091-09-20",
+      isOpen: true,
+    })
+    if (!intake.ok) throw new Error(intake.error)
+    const b = await createBatchFor(admin, {
+      code: "B1",
+      courseId: id,
+      intakeId: intake.data.id,
+      roomId: "",
+      mode: "Full-time",
+      capacity: "20",
+      start: "2090-09-21",
+      end: "2091-09-20",
+    })
+    if (!b.ok) throw new Error(b.error)
+    expect(await deleteCourseFor(admin, { id })).toMatchObject({
+      ok: false,
+      error:
+        "This course has 1 batch. Set it to Archived instead of deleting it.",
+    })
+    expect(
+      await updateCourseFor(admin, { ...course(), id, status: "Archived" }),
+    ).toMatchObject({ ok: true })
+    expect(await getCourse(admin, id)).toMatchObject({
+      name: "HNC Business Management",
+      status: "Archived",
+    })
   })
 })

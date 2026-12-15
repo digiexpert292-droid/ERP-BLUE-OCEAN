@@ -10,8 +10,10 @@ import { BatchesTable } from "@/components/academics/academic-tables"
 import {
   AddIntakeButton,
   CreateBatchButton,
+  IntakeActions,
 } from "@/components/academics/batch-forms"
 import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
 import { listBatches, listIntakes } from "@/server/modules/academics/batches"
 import { listCourses } from "@/server/modules/academics/courses"
 import { listRooms } from "@/server/modules/academics/rooms"
@@ -20,11 +22,12 @@ export const metadata: Metadata = { title: "Intakes & batches" }
 
 async function Batches() {
   const ctx = await getContext()
-  const [intakes, batches, courses, rooms] = await Promise.all([
+  const [intakes, batches, courses, rooms, canEdit] = await Promise.all([
     listIntakes(ctx),
     listBatches(ctx),
     listCourses(ctx),
     listRooms(ctx),
+    canDo(ctx, "courses", "full"),
   ])
 
   return (
@@ -33,18 +36,23 @@ async function Batches() {
         title="Intakes & batches"
         description="Two intakes a year — Spring (Feb–Mar) and Fall (Sep–Oct). Each batch is one class group."
         actions={
-          <>
-            <AddIntakeButton />
-            <CreateBatchButton
-              courses={courses
-                .filter((c) => c.status !== "Archived")
-                .map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` }))}
-              intakes={intakes
-                .filter((i) => i.status !== "Closed")
-                .map((i) => ({ value: i.id, label: i.name }))}
-              rooms={rooms.map((r) => ({ value: r.id, label: r.name }))}
-            />
-          </>
+          canEdit && (
+            <>
+              <AddIntakeButton />
+              <CreateBatchButton
+                courses={courses
+                  .filter((c) => c.status !== "Archived")
+                  .map((c) => ({
+                    value: c.id,
+                    label: `${c.code} · ${c.name}`,
+                  }))}
+                intakes={intakes
+                  .filter((i) => i.status !== "Closed")
+                  .map((i) => ({ value: i.id, label: i.name }))}
+                rooms={rooms.map((r) => ({ value: r.id, label: r.name }))}
+              />
+            </>
+          )
         }
       />
 
@@ -87,6 +95,7 @@ async function Batches() {
                   </span>{" "}
                   {i.students === 1 ? "student" : "students"}
                 </p>
+                {canEdit && <IntakeActions intake={i} />}
               </Card>
             ))}
           </div>

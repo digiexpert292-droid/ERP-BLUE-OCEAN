@@ -127,15 +127,37 @@ export type R2Config = {
   bucket: string
 }
 
-/** The R2 settings when all four keys are set; otherwise local disk is used. */
+const r2Keys = {
+  accountId: "R2_ACCOUNT_ID",
+  accessKeyId: "R2_ACCESS_KEY_ID",
+  secretAccessKey: "R2_SECRET_ACCESS_KEY",
+  bucket: "R2_BUCKET",
+} as const
+
+/**
+ * The R2 settings when all four keys are set; null when none are (local
+ * disk, for development). Refuses half a setup, and refuses local disk on
+ * Vercel, where files written to disk are lost: uploads must never seem to
+ * work and then disappear.
+ */
 export function r2Config(
   env: Record<string, string | undefined>,
 ): R2Config | null {
-  const config = {
-    accountId: env.R2_ACCOUNT_ID?.trim() ?? "",
-    accessKeyId: env.R2_ACCESS_KEY_ID?.trim() ?? "",
-    secretAccessKey: env.R2_SECRET_ACCESS_KEY?.trim() ?? "",
-    bucket: env.R2_BUCKET?.trim() ?? "",
-  }
-  return Object.values(config).every(Boolean) ? config : null
+  const config = Object.fromEntries(
+    Object.entries(r2Keys).map(([field, name]) => [
+      field,
+      env[name]?.trim() ?? "",
+    ]),
+  ) as R2Config
+  const missing = Object.entries(r2Keys)
+    .filter(([field]) => !config[field as keyof R2Config])
+    .map(([, name]) => name)
+  if (!missing.length) return config
+  if (missing.length < 4)
+    throw new Error(`File storage: set ${missing.join(", ")} too, or none.`)
+  if (env.VERCEL)
+    throw new Error(
+      "File storage: set the R2_* keys in Vercel; files can't be kept on its disk.",
+    )
+  return null
 }

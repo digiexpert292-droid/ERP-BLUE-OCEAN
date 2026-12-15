@@ -1,4 +1,5 @@
 import "server-only"
+import { studentStage, type StudentStage } from "@/lib/student-stage"
 import type { Currency } from "@/lib/format"
 import type { TenantSettings } from "@/lib/tenancy"
 import { studentSchema, type StudentFormValues } from "@/lib/validators/people"
@@ -45,6 +46,7 @@ export type StudentListRow = {
   id: string
   studentNo: string
   name: string
+  phone: string
   programme: string
   batch: string
   intake: string
@@ -54,7 +56,8 @@ export type StudentListRow = {
   feeStatus: string
   balance: number
   currency: Currency
-  status: StudentStatusLabel
+  /** Where they are in the workflow (see studentStage). */
+  status: StudentStage
 }
 
 export async function listStudents(ctx: Context): Promise<StudentListRow[]> {
@@ -63,10 +66,9 @@ export async function listStudents(ctx: Context): Promise<StudentListRow[]> {
     orderBy: { createdAt: "desc" },
     include: {
       enrolments: {
-        where: seated,
         orderBy: { enrolledOn: "desc" },
-        take: 1,
         select: {
+          status: true,
           batch: {
             select: {
               code: true,
@@ -88,11 +90,12 @@ export async function listStudents(ctx: Context): Promise<StudentListRow[]> {
   const fees = (await canReadFees(ctx)) ? await feeSummaries(ctx) : null
   return rows.map((s) => {
     const fee = fees?.get(s.id)
-    const batch = s.enrolments[0]?.batch
+    const batch = s.enrolments.find((e) => e.status !== "CANCELLED")?.batch
     return {
       id: s.id,
       studentNo: s.studentNo,
       name: s.name,
+      phone: s.phone,
       programme: batch?.course.programme.shortName ?? "—",
       batch: batch?.code ?? "Not enrolled",
       intake: batch?.intake.name ?? "",
@@ -100,7 +103,10 @@ export async function listStudents(ctx: Context): Promise<StudentListRow[]> {
       feeStatus: fees ? (fee?.status ?? "No fees") : "—",
       balance: fee?.balance ?? 0,
       currency: fee?.currency ?? "PKR",
-      status: studentStatusLabel[s.status],
+      status: studentStage(
+        s.status,
+        s.enrolments.map((e) => e.status),
+      ),
     }
   })
 }

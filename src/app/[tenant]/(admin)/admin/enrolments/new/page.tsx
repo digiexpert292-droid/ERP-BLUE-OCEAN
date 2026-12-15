@@ -9,13 +9,25 @@ import { enrolmentChoices } from "@/server/modules/enrolments/enrolments"
 
 export const metadata: Metadata = { title: "New enrolment" }
 
-async function Wizard() {
+async function Wizard({
+  searchParams,
+}: {
+  searchParams: Promise<{ student?: string | string[] }>
+}) {
+  const { student } = await searchParams
   return (
-    <EnrolmentWizard choices={await enrolmentChoices(await getContext())} />
+    <EnrolmentWizard
+      choices={await enrolmentChoices(await getContext())}
+      studentId={typeof student === "string" ? student : undefined}
+    />
   )
 }
 
-export default function NewEnrolmentPage() {
+export default function NewEnrolmentPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ student?: string | string[] }>
+}) {
   return (
     <>
       <BackButton href="/admin/enrolments" label="Enrolments" />
@@ -25,7 +37,7 @@ export default function NewEnrolmentPage() {
         description="Student → course → batch → fee plan. The invoice and its instalments are created with the enrolment."
       />
       <Suspense fallback={<DetailSkeleton />}>
-        <Wizard />
+        <Wizard searchParams={searchParams} />
       </Suspense>
     </>
   )

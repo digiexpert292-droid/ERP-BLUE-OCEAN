@@ -62,7 +62,6 @@ describe("filterNav", () => {
       "/admin/hr/onboarding",
       "/admin/hr/appraisals",
       "/admin/hr/documents",
-      "/admin/hr/org-chart",
     ]
     const g = hrefs(filterNav(navigation.admin, growth))
     const p = hrefs(filterNav(navigation.admin, pro))
@@ -115,5 +114,18 @@ describe("filterNav by institute type", () => {
     expect(hrefs(filterNav(groups, all, "school"))).toEqual([
       "/admin/academics/sections",
     ])
+  })
+
+  it("hides screens the person has no access to", () => {
+    const all = enabledModules(plans.at(-1)!.modules)
+    const out = hrefs(
+      filterNav(navigation.admin, all, undefined, new Set(["fees", "users"])),
+    )
+    expect(out).not.toContain("/admin/finance/challans")
+    expect(out).not.toContain("/admin/roles")
+    // Expenses and payroll follow their own row, not fees.
+    expect(out).toContain("/admin/finance/expenses")
+    expect(out).toContain("/admin/students")
+    expect(out).toContain("/admin")
   })
 })

@@ -14,8 +14,6 @@ import {
   saveFolderFor,
   uploadMediaFor,
 } from "./media"
-import { savePathsFor } from "./paths"
-import { setLeaderboardOptOutFor } from "./points"
 import { answerSurveyFor, sendSurveyFor } from "./surveys"
 import { saveLessonPlanFor, saveSyllabusFor } from "./syllabus"
 
@@ -35,18 +33,6 @@ export async function acceptAnswer(raw: unknown): Promise<Id> {
 
 export async function setHidden(raw: unknown): Promise<Id> {
   return setHiddenFor(await getContext(), raw)
-}
-
-export async function savePaths(
-  raw: unknown,
-): Promise<ActionResult<{ count: number }>> {
-  return savePathsFor(await getContext(), raw)
-}
-
-export async function setLeaderboardOptOut(
-  raw: unknown,
-): Promise<ActionResult<{ hidden: boolean }>> {
-  return setLeaderboardOptOutFor(await getContext(), raw)
 }
 
 export async function saveFolder(raw: unknown): Promise<Id> {

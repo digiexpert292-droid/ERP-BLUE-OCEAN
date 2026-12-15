@@ -44,6 +44,8 @@ export type TenantSettings = {
   bank?: { title: string; bank: string; iban: string }
   /** Who counts as a fee defaulter; defaults to 30 days and any amount. */
   defaulterRule?: { minDaysOverdue: number; minAmount: number }
+  /** Staff office hours (Settings › Institute); 09:00–17:00, 15 min grace when unset. */
+  officeHours?: { start: string; end: string; graceMinutes: number }
   /** AI features switched off in Settings › AI. */
   aiOff?: ("assistant" | "quiz" | "feedback" | "summary" | "at-risk")[]
 }

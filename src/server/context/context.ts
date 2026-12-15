@@ -1,7 +1,7 @@
 import "server-only"
 import { cache } from "react"
 import type { ModuleId } from "@/lib/modules"
-import { roles, type RoleKey } from "@/lib/rbac"
+import { actingRole, type RoleKey } from "@/lib/rbac"
 import { getAuthSession } from "@/server/auth/session"
 import { INSTITUTE_ID } from "@/server/auth/viewer"
 import { forTenant, type TenantDb } from "@/server/db/tenant-scope"
@@ -15,7 +15,10 @@ export type Viewer = {
   authUserId: string
   membershipId: string
   name: string
+  /** The built-in role they work as (a custom role's base). */
   role: RoleKey
+  /** Their actual role row, whose permissions apply. */
+  roleId: string
 }
 
 export type Context = {
@@ -27,9 +30,6 @@ export type Context = {
   modules: ReadonlySet<ModuleId>
   db: TenantDb
 }
-
-const isRoleKey = (key: string): key is RoleKey =>
-  roles.some((r) => r.key === key)
 
 export async function buildContext(input: {
   authUserId: string | null
@@ -45,18 +45,24 @@ export async function buildContext(input: {
     input.authUserId
       ? db.user.findFirst({
           where: { authUserId: input.authUserId, status: "ACTIVE" },
-          select: { id: true, name: true, role: { select: { key: true } } },
+          select: {
+            id: true,
+            name: true,
+            role: { select: { id: true, key: true, base: true } },
+          },
         })
       : null,
   ])
 
+  const role = member && actingRole(member.role)
   const viewer: Viewer | null =
-    member && isRoleKey(member.role.key)
+    member && role
       ? {
           authUserId: input.authUserId!,
           membershipId: member.id,
           name: member.name,
-          role: member.role.key,
+          role,
+          roleId: member.role.id,
         }
       : null
 

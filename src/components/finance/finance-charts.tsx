@@ -24,6 +24,7 @@ export function IncomeExpenseChart({ data }: { data: MonthRow[] }) {
       data={data}
       xKey="label"
       yFormatter={formatCompact}
+      emptyMessage="Nothing posted to the books yet. Fees and expenses show here once the chart of accounts is set up under Accounting."
       series={[
         { key: "income", label: "Income (PKR)", color: "var(--chart-2)" },
         { key: "expenses", label: "Expenses (PKR)", color: "var(--chart-4)" },
@@ -41,7 +42,14 @@ export function SplitDonut({
   center: string
   sub: string
 }) {
-  return <DonutChart data={data} centerLabel={center} centerSubLabel={sub} />
+  return (
+    <DonutChart
+      data={data}
+      centerLabel={center}
+      centerSubLabel={sub}
+      emptyMessage="Nothing posted yet."
+    />
+  )
 }
 
 const monthColumns: ColumnDef<MonthRow>[] = [

@@ -30,6 +30,7 @@ export function AttendanceByProgrammeChart({
       xKey="programme"
       className="h-52"
       yFormatter={(v) => `${v}%`}
+      emptyMessage="Shown once attendance is marked."
       series={[{ key: "attendance", label: "Attendance %" }]}
     />
   )

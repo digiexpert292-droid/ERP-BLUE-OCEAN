@@ -33,8 +33,6 @@ import {
   Sheet,
   ListChecks,
   MessagesSquare,
-  Route,
-  Trophy,
   Video,
 } from "lucide-react"
 import type { InstituteType } from "@/lib/tenancy"
@@ -156,12 +154,10 @@ const adminNav: NavGroup[] = [
         icon: MessagesSquare,
         items: [
           { title: "Discussions", href: "/admin/discussions" },
-          { title: "Learning paths", href: "/admin/learning-paths" },
           { title: "Live classes", href: "/admin/live-classes" },
           { title: "Media library", href: "/admin/library" },
           { title: "Syllabus coverage", href: "/admin/syllabus" },
           { title: "Surveys", href: "/admin/surveys" },
-          { title: "Gamification", href: "/admin/gamification" },
         ],
       },
       {
@@ -174,7 +170,6 @@ const adminNav: NavGroup[] = [
           { title: "Results", href: "/admin/exams/results" },
           { title: "Transcripts", href: "/admin/exams/transcripts" },
           { title: "External exams", href: "/admin/exams/external" },
-          { title: "Grade rules", href: "/admin/exams/grade-rules" },
         ],
       },
       {
@@ -210,17 +205,10 @@ const adminNav: NavGroup[] = [
         items: [
           { title: "Fee plans", href: "/admin/finance/fee-plans" },
           { title: "Challans", href: "/admin/finance/challans" },
-          { title: "Invoices", href: "/admin/finance/invoices" },
           { title: "Payments", href: "/admin/finance/payments" },
           { title: "Dues", href: "/admin/finance/dues" },
-          { title: "Discounts", href: "/admin/finance/discounts" },
+          { title: "Discounts & waivers", href: "/admin/finance/discounts" },
           { title: "Refunds", href: "/admin/finance/refunds" },
-          {
-            title: "Scholarships",
-            href: "/admin/finance/scholarships",
-          },
-          { title: "Waivers", href: "/admin/finance/waivers" },
-          { title: "Payment links", href: "/admin/finance/payment-links" },
           {
             title: "Bank reconciliation",
             href: "/admin/finance/reconciliation",
@@ -240,10 +228,6 @@ const adminNav: NavGroup[] = [
           { title: "Vouchers", href: "/admin/accounting/vouchers" },
           { title: "Cash & bank books", href: "/admin/accounting/books" },
           { title: "General ledger", href: "/admin/accounting/ledger" },
-          {
-            title: "Bank book reconciliation",
-            href: "/admin/accounting/bank-reconciliation",
-          },
           { title: "Statements", href: "/admin/accounting/statements" },
           { title: "Budgets", href: "/admin/accounting/budgets" },
           { title: "Payables", href: "/admin/accounting/payables" },
@@ -261,7 +245,6 @@ const adminNav: NavGroup[] = [
           { title: "Onboarding", href: "/admin/hr/onboarding" },
           { title: "Appraisals", href: "/admin/hr/appraisals" },
           { title: "Documents", href: "/admin/hr/documents" },
-          { title: "Org chart", href: "/admin/hr/org-chart" },
           { title: "Staff attendance", href: "/admin/hr/attendance" },
           { title: "Leave requests", href: "/admin/hr/leave" },
           { title: "Contracts", href: "/admin/hr/contracts" },
@@ -292,8 +275,6 @@ const adminNav: NavGroup[] = [
         items: [
           { title: "Institute", href: "/admin/settings" },
           { title: "Branding", href: "/admin/settings/branding" },
-          { title: "Campuses", href: "/admin/settings/campuses" },
-          { title: "Payroll tax", href: "/admin/settings/currencies" },
           { title: "Grading", href: "/admin/settings/grading" },
           { title: "Templates", href: "/admin/settings/templates" },
           { title: "AI", href: "/admin/settings/ai" },
@@ -360,8 +341,6 @@ const studentNav: NavGroup[] = [
         href: "/student/discussions",
         icon: MessagesSquare,
       },
-      { title: "Learning paths", href: "/student/paths", icon: Route },
-      { title: "Achievements", href: "/student/achievements", icon: Trophy },
       { title: "Surveys", href: "/student/surveys", icon: ClipboardList },
     ],
   },

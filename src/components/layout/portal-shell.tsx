@@ -10,6 +10,7 @@ import { portalMeta, type Portal } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
 import { requirePortal } from "@/server/auth/viewer"
 import { getContext } from "@/server/context/context"
+import { blockedModules } from "@/server/guards/guards"
 import { myNotifications } from "@/server/modules/comms/notifications"
 
 // The shell reads the session (and the sidebar reads the URL), so it sits in one
@@ -38,14 +39,21 @@ async function SignedInShell({
   portal: Portal
   children: React.ReactNode
 }) {
-  const { name, email, role } = await requirePortal(portal)
-  const notifications =
-    portal === "platform"
-      ? { items: [], unread: 0 }
-      : await myNotifications(await getContext(), { limit: 4 })
+  const signedIn = await requirePortal(portal)
+  const { name, email, role } = signedIn
+  const ctx = portal === "platform" ? null : await getContext()
+  const [notifications, blocked] = ctx
+    ? await Promise.all([
+        myNotifications(ctx, { limit: 4 }),
+        // Only the staff portal's menu follows the permission matrix.
+        portal === "admin" ? blockedModules(ctx) : [],
+      ])
+    : [{ items: [], unread: 0 }, []]
+  const roleLabel =
+    signedIn.kind === "institute" ? signedIn.roleLabel : undefined
   const hasBottomNav = portal === "student" || portal === "parent"
   return (
-    <ViewerProvider viewer={{ name, email, role }}>
+    <ViewerProvider viewer={{ name, email, role, roleLabel, blocked }}>
       <SidebarProvider>
         <AppSidebar portal={portal} />
         <SidebarInset className="min-w-0 bg-muted/40 dark:bg-background">

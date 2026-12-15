@@ -7,9 +7,13 @@ import { makeMember } from "@/test/factories"
 import {
   createBatchFor,
   createIntakeFor,
+  deleteBatchFor,
+  deleteIntakeFor,
   getBatch,
   listBatches,
   listIntakes,
+  updateBatchFor,
+  updateIntakeFor,
 } from "./batches"
 import { createCourseFor, createProgrammeFor } from "./courses"
 import { createRoomFor } from "./rooms"
@@ -37,7 +41,7 @@ describe("intakes and batches", () => {
       name: "HNC",
       short: "HNC",
       equivalent: "",
-      duration: "",
+      durationMonths: 12,
       progression: "",
     })
     if (!programme.ok) throw new Error(programme.error)
@@ -177,5 +181,76 @@ describe("intakes and batches", () => {
       error: "You don't have permission to do this.",
     })
     expect(await getBatch(admin, "missing")).toBeNull()
+  })
+
+  it("edits an intake and a batch, keeping names and codes unique", async () => {
+    const intakeId = await addIntake()
+    const b = await createBatchFor(admin, batch(intakeId))
+    if (!b.ok) throw new Error(b.error)
+    const other = await createBatchFor(admin, {
+      ...batch(intakeId),
+      code: "C2",
+    })
+    if (!other.ok) throw new Error(other.error)
+
+    expect(
+      await updateIntakeFor(admin, { ...intake, id: intakeId, isOpen: false }),
+    ).toMatchObject({ ok: true })
+    expect((await listIntakes(admin))[0]).toMatchObject({
+      status: "Closed",
+      form: { start: "2090-09-21", end: "2091-09-20", isOpen: false },
+    })
+
+    expect(
+      await updateBatchFor(admin, {
+        ...batch(intakeId),
+        id: b.data.id,
+        code: "c2",
+      }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: { code: ["This batch code is already used."] },
+    })
+    expect(
+      await updateBatchFor(admin, {
+        ...batch(intakeId),
+        id: b.data.id,
+        roomId: "",
+        capacity: "30",
+        end: "2090-09-01",
+      }),
+    ).toMatchObject({ ok: false, fieldErrors: { end: expect.any(Array) } })
+    expect(
+      await updateBatchFor(admin, {
+        ...batch(intakeId),
+        id: b.data.id,
+        roomId: "",
+        capacity: "30",
+      }),
+    ).toMatchObject({ ok: true })
+    expect(await getBatch(admin, b.data.id)).toMatchObject({
+      capacity: 30,
+      room: null,
+      form: { roomId: "", start: "2090-09-21" },
+    })
+  })
+
+  it("deletes an empty batch, then its intake; an intake with batches stays", async () => {
+    const intakeId = await addIntake()
+    const b = await createBatchFor(admin, batch(intakeId))
+    if (!b.ok) throw new Error(b.error)
+    expect(await deleteIntakeFor(admin, { id: intakeId })).toMatchObject({
+      ok: false,
+      error:
+        "This intake has batches. Close admissions for it instead of deleting it.",
+    })
+    expect(await deleteBatchFor(admin, { id: b.data.id })).toMatchObject({
+      ok: true,
+    })
+    expect(await deleteIntakeFor(admin, { id: intakeId })).toMatchObject({
+      ok: true,
+    })
+    expect(await prisma.batch.count()).toBe(0)
+    expect(await prisma.intake.count()).toBe(0)
   })
 })

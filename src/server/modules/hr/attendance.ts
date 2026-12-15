@@ -1,13 +1,17 @@
 import "server-only"
 import { z } from "zod"
 import {
+  DEFAULT_OFFICE,
+  NO_TIME_MARKS,
   hoursBetween,
   isLate,
   lateBy,
   monthEnd,
   monthStart,
+  type OfficeHours,
   type StaffMark,
 } from "@/lib/hr-rules"
+import type { TenantSettings } from "@/lib/tenancy"
 import { addDays, campusClock, campusInstant, campusToday } from "@/lib/time"
 import {
   ActionError,
@@ -101,6 +105,18 @@ export type TodayRow = {
   isSelf: boolean
 }
 
+/** The institute's office hours (Settings › Institute), or the default day. */
+export async function officeHours(
+  db: Db,
+  tenantId: string,
+): Promise<OfficeHours> {
+  const tenant = await db.tenant.findUniqueOrThrow({
+    where: { id: tenantId },
+    select: { settings: true },
+  })
+  return (tenant.settings as TenantSettings).officeHours ?? DEFAULT_OFFICE
+}
+
 /** Today's row for each person who checks in (monthly pay). Needs "staff" view. */
 export async function attendanceToday(ctx: Context): Promise<TodayRow[]> {
   await requirePermission(ctx, "staff", "view")
@@ -108,9 +124,10 @@ export async function attendanceToday(ctx: Context): Promise<TodayRow[]> {
   const people = (await loadPeople(ctx.db)).filter(
     (p) => p.payBasis === "Monthly",
   )
-  const [rows, leave] = await Promise.all([
+  const [rows, leave, office] = await Promise.all([
     ctx.db.staffAttendance.findMany({ where: { date: dateOf(today) } }),
     leaveOn(ctx.db, today),
+    officeHours(ctx.db, ctx.tenantId),
   ])
   const byUser = new Map(rows.map((r) => [r.userId, r]))
   return people.map((p) => {
@@ -129,7 +146,7 @@ export async function attendanceToday(ctx: Context): Promise<TodayRow[]> {
       checkIn: a?.checkIn ?? undefined,
       checkOut: a?.checkOut ?? undefined,
       status,
-      lateBy: a?.checkIn ? lateBy(a.checkIn) : 0,
+      lateBy: a?.checkIn ? lateBy(a.checkIn, office) : 0,
       leaveNote: l
         ? `${l.type.charAt(0)}${l.type.slice(1).toLowerCase()} leave until ${isoDay(l.toDate)}`
         : undefined,
@@ -227,7 +244,7 @@ async function selfRecord(ctx: Context, tx: TenantTx) {
   return me
 }
 
-/** Self service: check in now (campus clock). Late after 09:15. */
+/** Self service: check in now (campus clock). Late after the office start plus grace. */
 export function checkInFor(
   ctx: Context,
   now: Date = new Date(),
@@ -254,7 +271,7 @@ export function checkInFor(
         select: { id: true },
       })
       if (existing) throw new ActionError("You have already checked in today.")
-      const late = isLate(time)
+      const late = isLate(time, await officeHours(tx, ctx.tenantId))
       const row = await tx.staffAttendance.create({
         data: {
           tenantId: ctx.tenantId,
@@ -356,15 +373,27 @@ export function correctAttendanceFor(
       }),
     },
     async ({ tx }, input) => {
-      if (input.checkIn && input.checkOut && input.checkOut <= input.checkIn)
+      // Away all day: no times. Late: the arrival time is what makes it late.
+      const away = NO_TIME_MARKS.includes(input.status)
+      const checkIn = away ? undefined : input.checkIn
+      const checkOut = away ? undefined : input.checkOut
+      if (input.status === "Late" && !checkIn)
+        throw new ActionError("Enter the arrival time for a late day.", {
+          checkIn: ["Enter the arrival time."],
+        })
+      if (checkOut && !checkIn)
+        throw new ActionError("Enter the check-in time too.", {
+          checkIn: ["Enter the check-in time."],
+        })
+      if (checkIn && checkOut && checkOut <= checkIn)
         throw new ActionError("Check-out must be after check-in.")
       if (input.date > campusToday())
         throw new ActionError("You can't correct a day in the future.")
       const [person] = await loadPeople(tx, { userId: input.userId })
       if (!person) throw new ActionError("This person is not on HR.")
       const data = {
-        checkIn: input.checkIn ?? null,
-        checkOut: input.checkOut ?? null,
+        checkIn: checkIn ?? null,
+        checkOut: checkOut ?? null,
         status: markEnum[input.status],
         source: "manual",
         note: input.note,

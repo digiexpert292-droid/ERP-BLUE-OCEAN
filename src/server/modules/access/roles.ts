@@ -2,8 +2,11 @@ import "server-only"
 import { z } from "zod"
 import {
   accessLevels,
+  actingRole,
+  customRoleBases,
   modules,
-  roles,
+  portalForRole,
+  roles as builtInRoles,
   type AccessLevel,
   type ModuleKey,
   type RoleKey,
@@ -14,19 +17,32 @@ import {
   type ActionResult,
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
+import type { TenantTx } from "@/server/db/tenant-scope"
 import { requirePermission } from "@/server/guards/guards"
 
-// Roles & permissions: each role's default access per module, read from and
-// saved to role_permissions. Super Admin always keeps full access. One person
-// can still be adjusted under User access. Permission row: "users".
+// Roles & permissions: the built-in roles plus the institute's own (custom)
+// roles, each with a default access level per module (role_permissions).
+// A custom role starts as a copy of a built-in staff role (its base) and
+// works in that role's portal; its permissions are its own. Super Admin
+// always keeps full access. One person can still be adjusted under User
+// access. Permission row: "users".
 
-export type RoleMatrix = Record<RoleKey, Record<ModuleKey, AccessLevel>>
-
-export type RolesView = {
-  matrix: RoleMatrix
-  /** Active logins per role. */
-  counts: Record<RoleKey, number>
+export type RoleCard = {
+  id: string
+  key: string
+  label: string
+  description: string
+  custom: boolean
+  /** The built-in role it works as (itself for a built-in role). */
+  base: RoleKey
+  baseLabel: string
+  portal: ReturnType<typeof portalForRole>
+  /** Active logins with this role. */
+  users: number
+  levels: Record<ModuleKey, AccessLevel>
 }
+
+export type RolesView = { roles: RoleCard[] }
 
 const toLevel = {
   FULL: "full",
@@ -42,17 +58,24 @@ const fromLevel = {
 } as const
 
 const moduleKeys = modules.map((m) => m.key) as [ModuleKey, ...ModuleKey[]]
-const editableRoles = roles
-  .map((r) => r.key)
-  .filter((k) => k !== "super_admin") as [RoleKey, ...RoleKey[]]
+const builtInLabel = (key: string) =>
+  builtInRoles.find((r) => r.key === key)?.label ?? key
+
+const fieldError = (field: string, message: string) =>
+  new ActionError(message, { [field]: [message] })
 
 export async function rolesView(ctx: Context): Promise<RolesView> {
   await requirePermission(ctx, "users", "view")
   const [rows, users] = await Promise.all([
     ctx.db.role.findMany({
+      orderBy: { createdAt: "asc" },
       select: {
         id: true,
         key: true,
+        label: true,
+        description: true,
+        isSystem: true,
+        base: true,
         permissions: {
           select: { level: true, permission: { select: { key: true } } },
         },
@@ -64,41 +87,55 @@ export async function rolesView(ctx: Context): Promise<RolesView> {
       _count: { _all: true },
     }),
   ])
-  const keyOf = new Map(rows.map((r) => [r.id, r.key]))
-  const matrix = Object.fromEntries(
-    roles.map((r) => {
-      const found = rows.find((x) => x.key === r.key)
-      const levels = Object.fromEntries(
-        modules.map((m) => {
-          const p = found?.permissions.find((x) => x.permission.key === m.key)
-          return [m.key, p ? toLevel[p.level] : "none"]
-        }),
-      )
-      return [r.key, levels]
-    }),
-  ) as RoleMatrix
-  const counts = Object.fromEntries(roles.map((r) => [r.key, 0])) as Record<
-    RoleKey,
-    number
-  >
-  for (const u of users) {
-    const key = keyOf.get(u.roleId) as RoleKey | undefined
-    if (key && key in counts) counts[key] = u._count._all
+  const counts = new Map(users.map((u) => [u.roleId, u._count._all]))
+  const order = (key: string) => {
+    const i = builtInRoles.findIndex((r) => r.key === key)
+    return i === -1 ? builtInRoles.length : i
   }
-  return { matrix, counts }
+
+  const cards = rows.flatMap((row): RoleCard[] => {
+    const base = actingRole(row)
+    if (!base) return []
+    const builtIn = builtInRoles.find((r) => r.key === row.key)
+    const levels = Object.fromEntries(
+      modules.map((m) => {
+        const p = row.permissions.find((x) => x.permission.key === m.key)
+        return [m.key, p ? toLevel[p.level] : "none"]
+      }),
+    ) as Record<ModuleKey, AccessLevel>
+    return [
+      {
+        id: row.id,
+        key: row.key,
+        label: builtIn?.label ?? row.label,
+        description: builtIn?.description ?? row.description ?? "",
+        custom: !builtIn,
+        base,
+        baseLabel: builtInLabel(base),
+        portal: portalForRole(base),
+        users: counts.get(row.id) ?? 0,
+        levels,
+      },
+    ]
+  })
+  // Built-in roles in their usual order, then the institute's own.
+  cards.sort((a, b) => order(a.key) - order(b.key))
+  return { roles: cards }
 }
+
+// ---------- Permission matrix ----------
 
 export const roleMatrixSchema = z.object({
   changes: z
     .array(
       z.object({
-        role: z.enum(editableRoles),
+        role: z.string().min(1).max(60),
         module: z.enum(moduleKeys),
         level: z.enum(accessLevels),
       }),
     )
     .min(1, "Nothing to save.")
-    .max(500),
+    .max(1000),
 })
 
 /** Saves changed cells of the role matrix. */
@@ -122,6 +159,8 @@ export function saveRoleMatrixFor(
       }),
     },
     async ({ tx }, { changes }) => {
+      if (changes.some((c) => c.role === "super_admin"))
+        throw new ActionError("The Super Admin role always has full access.")
       const [roleRows, permissionRows] = await Promise.all([
         tx.role.findMany({ select: { id: true, key: true } }),
         tx.permission.findMany({ select: { id: true, key: true } }),
@@ -145,6 +184,200 @@ export function saveRoleMatrixFor(
         })
       }
       return { saved: changes.length }
+    },
+    raw,
+  )
+}
+
+// ---------- Custom roles ----------
+
+const roleDetails = {
+  name: z
+    .string()
+    .trim()
+    .min(3, "Enter the role name (at least 3 letters).")
+    .max(60, "Keep the name under 60 letters."),
+  description: z.string().trim().max(200, "Keep it under 200 letters."),
+}
+
+export const createRoleSchema = z.object({
+  ...roleDetails,
+  base: z.enum(customRoleBases, "Choose which role it starts from."),
+})
+
+export const updateRoleSchema = z.object({
+  key: z.string().min(1).max(60),
+  ...roleDetails,
+})
+
+export const deleteRoleSchema = z.object({ key: z.string().min(1).max(60) })
+
+/** Refuses a name another role already has (built-in labels included). */
+async function assertRoleNameFree(
+  tx: TenantTx,
+  name: string,
+  exceptKey?: string,
+) {
+  const lower = name.toLowerCase()
+  const taken =
+    builtInRoles.some((r) => r.label.toLowerCase() === lower) ||
+    !!(await tx.role.findFirst({
+      where: {
+        ...(exceptKey ? { key: { not: exceptKey } } : {}),
+        label: { equals: name, mode: "insensitive" },
+      },
+      select: { id: true },
+    }))
+  if (taken) throw fieldError("name", "A role with this name already exists.")
+}
+
+/** A stable key for a new custom role, e.g. "custom_librarian". */
+async function newRoleKey(tx: TenantTx, name: string) {
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 40) || "role"
+  const used = new Set(
+    (
+      await tx.role.findMany({
+        where: { key: { startsWith: `custom_${slug}` } },
+        select: { key: true },
+      })
+    ).map((r) => r.key),
+  )
+  let key = `custom_${slug}`
+  for (let n = 2; used.has(key); n++) key = `custom_${slug}_${n}`
+  return key
+}
+
+/** A custom role (built-in roles are refused). */
+async function customRole(tx: TenantTx, key: string) {
+  const role = await tx.role.findFirst({
+    where: { key },
+    select: { id: true, label: true, isSystem: true },
+  })
+  if (!role) throw new ActionError("This role no longer exists.")
+  if (role.isSystem)
+    throw new ActionError("Built-in roles can't be renamed or deleted.")
+  return role
+}
+
+/** Adds a role that starts with a built-in staff role's permissions. */
+export function createRoleFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ key: string; label: string }>> {
+  return runAction(
+    ctx,
+    {
+      input: createRoleSchema,
+      module: "core",
+      permission: { module: "users", level: "full" },
+      audit: (input, r) => ({
+        action: "create",
+        module: "users",
+        recordType: "role",
+        recordId: r.key,
+        summary: `Role added: ${r.label} (based on ${builtInLabel(input.base)})`,
+      }),
+    },
+    async ({ tx }, input) => {
+      await assertRoleNameFree(tx, input.name)
+      const base = await tx.role.findFirstOrThrow({
+        where: { key: input.base },
+        select: {
+          permissions: { select: { permissionId: true, level: true } },
+        },
+      })
+      const role = await tx.role.create({
+        data: {
+          tenantId: ctx.tenantId,
+          key: await newRoleKey(tx, input.name),
+          label: input.name,
+          description: input.description || null,
+          isSystem: false,
+          base: input.base,
+        },
+        select: { id: true, key: true, label: true },
+      })
+      if (base.permissions.length)
+        await tx.rolePermission.createMany({
+          data: base.permissions.map((p) => ({
+            tenantId: ctx.tenantId,
+            roleId: role.id,
+            permissionId: p.permissionId,
+            level: p.level,
+          })),
+        })
+      return { key: role.key, label: role.label }
+    },
+    raw,
+  )
+}
+
+/** Renames a custom role or changes its description. */
+export function updateRoleFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ key: string; label: string }>> {
+  return runAction(
+    ctx,
+    {
+      input: updateRoleSchema,
+      module: "core",
+      permission: { module: "users", level: "full" },
+      audit: (input, r) => ({
+        action: "update",
+        module: "users",
+        recordType: "role",
+        recordId: r.key,
+        summary: `Role updated: ${r.label}`,
+        changes: input,
+      }),
+    },
+    async ({ tx }, input) => {
+      const role = await customRole(tx, input.key)
+      await assertRoleNameFree(tx, input.name, input.key)
+      await tx.role.update({
+        where: { id: role.id },
+        data: { label: input.name, description: input.description || null },
+      })
+      return { key: input.key, label: input.name }
+    },
+    raw,
+  )
+}
+
+/** Deletes a custom role nobody has any more. */
+export function deleteRoleFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ key: string }>> {
+  return runAction(
+    ctx,
+    {
+      input: deleteRoleSchema,
+      module: "core",
+      permission: { module: "users", level: "full" },
+      audit: (input) => ({
+        action: "delete",
+        module: "users",
+        recordType: "role",
+        recordId: input.key,
+        summary: `Role deleted: ${input.key}`,
+      }),
+    },
+    async ({ tx }, { key }) => {
+      const role = await customRole(tx, key)
+      const people = await tx.user.count({ where: { roleId: role.id } })
+      if (people)
+        throw new ActionError(
+          `${people} ${people === 1 ? "person has" : "people have"} this role. Give them another role under User access first.`,
+        )
+      await tx.role.delete({ where: { id: role.id } })
+      return { key }
     },
     raw,
   )

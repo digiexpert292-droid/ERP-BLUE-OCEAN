@@ -8,14 +8,6 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { SectionTitle } from "@/components/shared/info-list"
 
 /**
@@ -84,6 +76,9 @@ export type InstituteSettings = {
   bankTitle: string
   bankName: string
   iban: string
+  officeStart: string
+  officeEnd: string
+  graceMinutes: string
 }
 
 export function InstituteForm({ initial }: { initial: InstituteSettings }) {
@@ -201,57 +196,37 @@ export function InstituteForm({ initial }: { initial: InstituteSettings }) {
           </div>
         </CardContent>
       </Card>
+      <Card>
+        <CardContent className="grid gap-4">
+          <SectionTitle
+            title="Office hours"
+            description="Staff attendance counts lateness from the start time. A check-in after the grace minutes is late."
+          />
+          <div className="grid gap-4 sm:grid-cols-3">
+            <TextField
+              id="s-office-start"
+              label="Opens at"
+              type="time"
+              value={d.officeStart}
+              onChange={set("officeStart")}
+            />
+            <TextField
+              id="s-office-end"
+              label="Closes at"
+              type="time"
+              value={d.officeEnd}
+              onChange={set("officeEnd")}
+            />
+            <TextField
+              id="s-grace"
+              label="Grace (minutes)"
+              value={d.graceMinutes}
+              onChange={set("graceMinutes")}
+            />
+          </div>
+        </CardContent>
+      </Card>
       <SaveBar onSave={save} pending={saving} />
     </div>
-  )
-}
-
-// ---------- Payroll tax ----------
-
-const pkr = (n: number) => n.toLocaleString("en-US")
-
-/** The income tax table payroll uses (read-only; it changes with the law). */
-export function PayrollTaxTable({
-  slabs,
-  withholding,
-}: {
-  slabs: [number, number, number][]
-  withholding: number
-}) {
-  return (
-    <Card className="gap-0 py-0">
-      <div className="border-b p-4">
-        <h2 className="font-semibold">Salary tax slabs</h2>
-        <p className="text-sm text-muted-foreground">
-          Payroll works out monthly tax from these yearly slabs. Check them with
-          your tax adviser each budget year; they are updated in the system, not
-          here.
-        </p>
-      </div>
-      <Table>
-        <TableHeader className="bg-muted/50">
-          <TableRow>
-            <TableHead>Yearly income above (PKR)</TableHead>
-            <TableHead>Fixed tax (PKR)</TableHead>
-            <TableHead>Rate on the amount above</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {slabs.map(([from, fixed, rate]) => (
-            <TableRow key={from}>
-              <TableCell className="tabular-nums">{pkr(from)}</TableCell>
-              <TableCell className="tabular-nums">{pkr(fixed)}</TableCell>
-              <TableCell className="tabular-nums">
-                {Math.round(rate * 1000) / 10}%
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-      <p className="border-t p-4 text-sm text-muted-foreground">
-        Visiting trainers: {Math.round(withholding * 1000) / 10}% withheld from
-        each payment.
-      </p>
-    </Card>
   )
 }

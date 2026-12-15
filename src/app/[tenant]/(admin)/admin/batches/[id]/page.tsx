@@ -32,7 +32,13 @@ import { getBatch } from "@/server/modules/academics/batches"
 import { canDo } from "@/server/guards/guards"
 import { batchRates } from "@/server/modules/schedule/attendance-stats"
 import { trainerChoices } from "@/server/modules/trainers/trainers"
-import { AssignTrainerButton } from "@/components/academics/batch-forms"
+import {
+  AssignTrainerButton,
+  BatchActions,
+} from "@/components/academics/batch-forms"
+import { listIntakes } from "@/server/modules/academics/batches"
+import { listCourses } from "@/server/modules/academics/courses"
+import { listRooms } from "@/server/modules/academics/rooms"
 
 export const metadata: Metadata = { title: "Batch" }
 
@@ -48,6 +54,10 @@ async function BatchPageContent({
     trainerChoices(ctx),
   ])
   if (!b) notFound()
+  const canEdit = await canDo(ctx, "courses", "full")
+  const [courses, intakes, rooms] = canEdit
+    ? await Promise.all([listCourses(ctx), listIntakes(ctx), listRooms(ctx)])
+    : [[], [], []]
   const attendance = (await canDo(ctx, "attendance", "view"))
     ? (await batchRates(ctx, [b.id])).get(b.id)
     : undefined
@@ -68,6 +78,31 @@ async function BatchPageContent({
             tone={b.status === "Running" ? "success" : "info"}
           />
         }
+        actions={
+          <>
+            <Button
+              nativeButton={false}
+              render={<Link href="/admin/enrolments/new" />}
+            >
+              <UserPlus /> Enrol student
+            </Button>
+            {canEdit && (
+              <BatchActions
+                batch={b}
+                courses={courses
+                  .filter(
+                    (c) => c.status !== "Archived" || c.id === b.course.id,
+                  )
+                  .map((c) => ({
+                    value: c.id,
+                    label: `${c.code} · ${c.name}`,
+                  }))}
+                intakes={intakes.map((i) => ({ value: i.id, label: i.name }))}
+                rooms={rooms.map((r) => ({ value: r.id, label: r.name }))}
+              />
+            )}
+          </>
+        }
         meta={[
           {
             icon: CalendarRange,
@@ -81,14 +116,6 @@ async function BatchPageContent({
             : { icon: DoorOpen, label: "No room yet" },
           { icon: Users, label: b.mode },
         ]}
-        actions={
-          <Button
-            nativeButton={false}
-            render={<Link href="/admin/enrolments/new" />}
-          >
-            <UserPlus /> Enrol student
-          </Button>
-        }
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

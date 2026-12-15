@@ -81,55 +81,57 @@ export function RoomsManager({ initial }: { initial: RoomView[] }) {
           description="Add your classrooms and online rooms; batches and the timetable use them."
         />
       )}
-      {groups.map((type) => (
-        <section key={type} className="mb-6">
-          <h2 className="mb-3 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
-            {type === "Physical" ? "On campus" : "Online"}
-          </h2>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {rooms
-              .filter((r) => r.type === type)
-              .map((r) => {
-                const Icon = r.type === "Online" ? Monitor : DoorOpen
-                return (
-                  <Card key={r.id} className="gap-3 p-5">
-                    <div className="flex items-start gap-3">
-                      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-wave-100 text-navy-700 dark:bg-wave-400/15 dark:text-wave-400">
-                        <Icon className="size-5" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="font-semibold">{r.name}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {r.location}
-                        </p>
+      {groups
+        .filter((type) => rooms.some((r) => r.type === type))
+        .map((type) => (
+          <section key={type} className="mb-6">
+            <h2 className="mb-3 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+              {type === "Physical" ? "On campus" : "Online"}
+            </h2>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {rooms
+                .filter((r) => r.type === type)
+                .map((r) => {
+                  const Icon = r.type === "Online" ? Monitor : DoorOpen
+                  return (
+                    <Card key={r.id} className="gap-3 p-5">
+                      <div className="flex items-start gap-3">
+                        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-wave-100 text-navy-700 dark:bg-wave-400/15 dark:text-wave-400">
+                          <Icon className="size-5" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-semibold">{r.name}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {r.location}
+                          </p>
+                        </div>
+                        <span className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground">
+                          <Users className="size-3.5" /> {r.capacity}
+                        </span>
                       </div>
-                      <span className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground">
-                        <Users className="size-3.5" /> {r.capacity}
-                      </span>
-                    </div>
-                    {r.features.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {r.features.map((f) => (
-                          <span
-                            key={f}
-                            className="rounded-full bg-muted px-2 py-0.5 text-xs"
-                          >
-                            {f}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    <p className="border-t pt-3 text-xs text-muted-foreground">
-                      {r.batches.length
-                        ? `Used by ${r.batches.join(", ")}`
-                        : "Not used by any batch"}
-                    </p>
-                  </Card>
-                )
-              })}
-          </div>
-        </section>
-      ))}
+                      {r.features.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {r.features.map((f) => (
+                            <span
+                              key={f}
+                              className="rounded-full bg-muted px-2 py-0.5 text-xs"
+                            >
+                              {f}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <p className="border-t pt-3 text-xs text-muted-foreground">
+                        {r.batches.length
+                          ? `Used by ${r.batches.join(", ")}`
+                          : "Not used by any batch"}
+                      </p>
+                    </Card>
+                  )
+                })}
+            </div>
+          </section>
+        ))}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">

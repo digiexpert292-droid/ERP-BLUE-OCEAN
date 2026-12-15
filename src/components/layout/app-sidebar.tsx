@@ -34,6 +34,7 @@ import {
   type Portal,
 } from "@/lib/navigation"
 import { filterNav } from "@/lib/nav-filter"
+import { useViewer } from "@/components/layout/viewer-provider"
 import { portalPath } from "@/lib/tenancy"
 import {
   TenantLogo,
@@ -46,8 +47,14 @@ export function AppSidebar({ portal }: { portal: Portal }) {
   const activeHref = findActiveHref(portal, pathname)
   // The platform console has no institute: it shows its whole menu.
   const tenant = useOptionalTenant()
+  const blocked = useViewer()?.blocked
   const groups = tenant
-    ? filterNav(navigation[portal], new Set(tenant.modules), tenant.type)
+    ? filterNav(
+        navigation[portal],
+        new Set(tenant.modules),
+        tenant.type,
+        new Set(blocked),
+      )
     : navigation[portal]
   const meta = portalMeta[portal]
   // The mobile drawer stays open after navigation unless closed explicitly.

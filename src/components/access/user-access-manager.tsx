@@ -41,25 +41,28 @@ import {
   TrainerSwitchList,
 } from "@/components/access/access-level"
 import { InviteLinkDialog } from "@/components/access/invite-link-dialog"
+import { AddUserButton } from "@/components/access/add-user-dialog"
 import { initials } from "@/lib/format"
-import {
-  defaultMatrix,
-  modules,
-  roles,
-  type AccessLevel,
-  type ModuleKey,
-  type RoleKey,
-} from "@/lib/rbac"
+import { modules, type AccessLevel, type ModuleKey } from "@/lib/rbac"
 import { saveMemberAccess, sendInvite } from "@/server/modules/access/actions"
 import type { InviteSent } from "@/server/modules/access/invites"
 import type { MemberRow } from "@/server/modules/access/members"
-
-const roleLabel = (key: RoleKey) => roles.find((r) => r.key === key)!.label
-const matrix = defaultMatrix()
+import type { RoleCard } from "@/server/modules/access/roles"
 
 type Row = MemberRow
 
-export function UserAccessManager({ members }: { members: MemberRow[] }) {
+/** Roles that come with a trainer, student or parent record. */
+const recordRoles = ["trainer", "student", "parent"]
+
+export function UserAccessManager({
+  members,
+  roles,
+  canEdit,
+}: {
+  members: MemberRow[]
+  roles: RoleCard[]
+  canEdit: boolean
+}) {
   const people = members
   // The id stays set while the sheet animates closed, so its content does not vanish.
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -195,6 +198,16 @@ export function UserAccessManager({ members }: { members: MemberRow[] }) {
       <PageHeader
         title="User access"
         description="Give each person exactly the access they need. Changes here override their role."
+        actions={
+          canEdit && (
+            <AddUserButton
+              roles={roles.filter(
+                (r) => r.key !== "super_admin" && !recordRoles.includes(r.key),
+              )}
+              onInvite={setInvite}
+            />
+          )
+        }
       />
 
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -251,6 +264,7 @@ export function UserAccessManager({ members }: { members: MemberRow[] }) {
             <AccessEditor
               key={editing.id}
               user={editing}
+              roles={roles}
               onCancel={() => setSheetOpen(false)}
               onSaved={() => setSheetOpen(false)}
             />
@@ -263,10 +277,12 @@ export function UserAccessManager({ members }: { members: MemberRow[] }) {
 
 function AccessEditor({
   user,
+  roles,
   onSaved,
   onCancel,
 }: {
   user: MemberRow
+  roles: RoleCard[]
   onSaved: () => void
   onCancel: () => void
 }) {
@@ -275,9 +291,15 @@ function AccessEditor({
   const [saving, startSaving] = useTransition()
   const switches = draft.switches
   const roleFixed = user.linkedTo === "trainer" || user.linkedTo === "parent"
+  // A record's login keeps its role; other logins get any office role.
   const roleItems = roles
-    .filter((r) => r.key !== "super_admin")
+    .filter((r) =>
+      roleFixed
+        ? r.key === user.role
+        : r.key !== "super_admin" && !recordRoles.includes(r.key),
+    )
     .map((r) => ({ value: r.key, label: r.label }))
+  const role = roles.find((r) => r.key === draft.role)
 
   const save = () =>
     startSaving(async () => {
@@ -334,8 +356,7 @@ function AccessEditor({
                 items={roleItems}
                 disabled={roleFixed}
                 onValueChange={(v) =>
-                  v &&
-                  setDraft((d) => ({ ...d, role: v as RoleKey, overrides: {} }))
+                  v && setDraft((d) => ({ ...d, role: v, overrides: {} }))
                 }
               >
                 <SelectTrigger aria-label="Role" className="min-w-44">
@@ -406,7 +427,7 @@ function AccessEditor({
           <div>
             <h3 className="text-sm font-semibold">Module access</h3>
             <p className="text-xs text-muted-foreground">
-              Leave on “Default” to follow the {roleLabel(draft.role)} role.
+              Leave on “Default” to follow the {role?.label ?? "chosen"} role.
             </p>
           </div>
           <ul className="divide-y rounded-xl border bg-card">
@@ -418,7 +439,7 @@ function AccessEditor({
                 <span className="text-sm">{m.label}</span>
                 <AccessLevelSelect
                   label={m.label}
-                  roleDefault={matrix[draft.role][m.key]}
+                  roleDefault={role?.levels[m.key] ?? "none"}
                   value={draft.overrides?.[m.key] ?? "default"}
                   onChange={(v) => setOverride(m.key, v)}
                 />

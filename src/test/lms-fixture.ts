@@ -45,7 +45,7 @@ export async function lmsWorld(): Promise<LmsWorld> {
       name: "HNC",
       short: "HNC",
       equivalent: "",
-      duration: "",
+      durationMonths: 12,
       progression: "",
     }),
   )

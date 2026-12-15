@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import {
   BookOpen,
   Briefcase,
@@ -13,6 +14,7 @@ import {
   Save,
   ShieldCheck,
   UserCog,
+  UserPlus,
   type LucideIcon,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -24,16 +26,16 @@ import {
   AccessBadge,
   AccessLevelSelect,
 } from "@/components/access/access-level"
+import { AddRoleButton, RoleActions } from "@/components/access/role-forms"
 import {
   modules,
-  portalForRole,
-  roles,
+  roles as builtInRoles,
   type AccessLevel,
   type ModuleKey,
   type RoleKey,
 } from "@/lib/rbac"
 import { saveRoleMatrix } from "@/server/modules/access/actions"
-import type { RolesView } from "@/server/modules/access/roles"
+import type { RoleCard, RolesView } from "@/server/modules/access/roles"
 
 const roleIcons: Record<RoleKey, LucideIcon> = {
   super_admin: Crown,
@@ -47,7 +49,9 @@ const roleIcons: Record<RoleKey, LucideIcon> = {
   parent: HeartHandshake,
 }
 
-/** Roles and their default access per module, saved to the database. */
+type Edits = Record<string, Partial<Record<ModuleKey, AccessLevel>>>
+
+/** Roles (built-in and the institute's own) and their access per module. */
 export function RolesManager({
   initial,
   canEdit,
@@ -55,21 +59,22 @@ export function RolesManager({
   initial: RolesView
   canEdit: boolean
 }) {
-  const [saved, setSaved] = useState(initial.matrix)
-  const [matrix, setMatrix] = useState(initial.matrix)
+  const router = useRouter()
+  const roles = initial.roles
+  // Unsaved cells only; the rest shows what is saved, so a refresh after
+  // adding or deleting a role keeps the matrix in step.
+  const [edits, setEdits] = useState<Edits>({})
   const [saving, startSaving] = useTransition()
+  const levelOf = (r: RoleCard, m: ModuleKey) =>
+    edits[r.key]?.[m] ?? r.levels[m]
   const changes = roles.flatMap((r) =>
     modules
-      .filter((m) => matrix[r.key][m.key] !== saved[r.key][m.key])
-      .map((m) => ({
-        role: r.key,
-        module: m.key,
-        level: matrix[r.key][m.key],
-      })),
+      .filter((m) => levelOf(r, m.key) !== r.levels[m.key])
+      .map((m) => ({ role: r.key, module: m.key, level: levelOf(r, m.key) })),
   )
 
-  function setCell(role: RoleKey, module: ModuleKey, level: AccessLevel) {
-    setMatrix((m) => ({ ...m, [role]: { ...m[role], [module]: level } }))
+  function setCell(role: string, module: ModuleKey, level: AccessLevel) {
+    setEdits((e) => ({ ...e, [role]: { ...e[role], [module]: level } }))
   }
 
   const save = () =>
@@ -79,7 +84,8 @@ export function RolesManager({
         toast.error(result.error)
         return
       }
-      setSaved(matrix)
+      setEdits({})
+      router.refresh()
       toast.success("Permissions saved", {
         description: "They apply on each person's next page load.",
       })
@@ -89,13 +95,14 @@ export function RolesManager({
     <>
       <PageHeader
         title="Roles & permissions"
-        description="Each role gives a ready-made set of permissions. Adjust single people under User access."
+        description="Each role gives a ready-made set of permissions. Add your own roles, and adjust single people under User access."
         actions={
           canEdit && (
             <>
+              <AddRoleButton />
               <Button
                 variant="outline"
-                onClick={() => setMatrix(saved)}
+                onClick={() => setEdits({})}
                 disabled={!changes.length || saving}
               >
                 <RotateCcw /> Undo changes
@@ -117,13 +124,18 @@ export function RolesManager({
         <TabsContent value="roles">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {roles.map((role) => {
-              const Icon = roleIcons[role.key]
-              const count = initial.counts[role.key]
+              const Icon = role.custom
+                ? UserPlus
+                : roleIcons[role.key as RoleKey]
+              const count = role.users
+              const person = builtInRoles.find(
+                (r) => r.key === role.key,
+              )?.person
               const fullCount = modules.filter(
-                (m) => matrix[role.key][m.key] === "full",
+                (m) => levelOf(role, m.key) === "full",
               ).length
               const anyCount = modules.filter(
-                (m) => matrix[role.key][m.key] !== "none",
+                (m) => levelOf(role, m.key) !== "none",
               ).length
               return (
                 <Card key={role.key} className="gap-0 p-5">
@@ -134,7 +146,10 @@ export function RolesManager({
                     <div className="min-w-0">
                       <h3 className="font-semibold">{role.label}</h3>
                       <p className="text-xs text-muted-foreground">
-                        {role.person} · {portalForRole(role.key)} portal
+                        {role.custom
+                          ? `Custom · started from ${role.baseLabel}`
+                          : person}{" "}
+                        · {role.portal} portal
                       </p>
                     </div>
                     <span className="ml-auto rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums">
@@ -142,7 +157,7 @@ export function RolesManager({
                     </span>
                   </div>
                   <p className="mt-3 text-sm text-muted-foreground">
-                    {role.description}
+                    {role.description || "No description yet."}
                   </p>
                   <div className="mt-4 flex items-center gap-3 border-t pt-3 text-xs text-muted-foreground">
                     <span>
@@ -159,6 +174,11 @@ export function RolesManager({
                       full
                     </span>
                   </div>
+                  {role.custom && canEdit && (
+                    <div className="mt-3">
+                      <RoleActions role={role} />
+                    </div>
+                  )}
                 </Card>
               )
             })}
@@ -202,7 +222,7 @@ export function RolesManager({
                           <AccessLevelSelect
                             label={`${r.label} – ${m.label}`}
                             locked={!canEdit || r.key === "super_admin"}
-                            value={matrix[r.key][m.key]}
+                            value={levelOf(r, m.key)}
                             onChange={(v) =>
                               v !== "default" && setCell(r.key, m.key, v)
                             }

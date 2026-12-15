@@ -14,7 +14,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -235,7 +235,16 @@ function NewThreadDialog({
   const [forumId, setForumId] = useState(forums[0]?.id ?? "")
   const [title, setTitle] = useState("")
   const [body, setBody] = useState("")
-  const valid = !!forumId && title.trim().length >= 5 && body.trim().length >= 5
+  const titleShort = title.trim().length < 5
+  const bodyShort = body.trim().length < 5
+  const valid = !!forumId && !titleShort && !bodyShort
+  // Each course has a forum: without courses there is nowhere to post.
+  if (!forums.length)
+    return (
+      <Button disabled title="Add a course first; each course has a forum.">
+        <Plus /> New question
+      </Button>
+    )
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button />}>
@@ -272,6 +281,7 @@ function NewThreadDialog({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
+            <FieldDescription>At least 5 characters.</FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor="nt-body">Details</FieldLabel>
@@ -281,6 +291,7 @@ function NewThreadDialog({
               value={body}
               onChange={(e) => setBody(e.target.value)}
             />
+            <FieldDescription>At least 5 characters.</FieldDescription>
           </Field>
         </div>
         <DialogFooter>

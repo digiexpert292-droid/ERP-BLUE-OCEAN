@@ -128,6 +128,9 @@ model Role {
   description String?  @db.VarChar(255)
   /// System roles cannot be deleted.
   isSystem    Boolean  @default(true) @map("is_system")
+  /// For a custom role: the built-in staff role it works like (portal and
+  /// built-in rules). Its permissions are its own. Null for built-in roles.
+  base        String?  @map("base_role") @db.VarChar(40)
   createdAt   DateTime @default(now()) @map("created_at")
 
   users       User[]
@@ -2332,19 +2335,6 @@ model CustomFieldValue {
   @@map("custom_field_values")
 }
 
-/// A role an institute made from a built-in one.
-model CustomRole {
-  id          String @id @default(cuid())
-  tenantId    String @map("tenant_id") @db.VarChar(30)
-  key         String @db.VarChar(60)
-  label       String @db.VarChar(80)
-  baseRole    String @map("base_role") @db.VarChar(30)
-  /// Access level per permission area.
-  permissions Json
-
-  @@unique([tenantId, key])
-  @@map("custom_roles")
-}
 
 /// An institute's own word for a product term (Teacher, Section…).
 model TermOverride {

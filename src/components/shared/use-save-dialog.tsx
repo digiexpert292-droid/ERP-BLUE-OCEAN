@@ -45,5 +45,22 @@ export function useSaveDialog(
       router.refresh()
     })
 
-  return { open, setOpen, values, setValues, field, error, submit, saving }
+  /** Opens the dialog filled with a record's values (edit forms). */
+  const openWith = (record: Values) => {
+    setValues(record)
+    setErrors({})
+    setOpen(true)
+  }
+
+  return {
+    open,
+    setOpen,
+    openWith,
+    values,
+    setValues,
+    field,
+    error,
+    submit,
+    saving,
+  }
 }

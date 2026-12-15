@@ -393,6 +393,32 @@ export function portalForRole(
   return "admin"
 }
 
+export const isRoleKey = (key: string): key is RoleKey =>
+  roles.some((r) => r.key === key)
+
+/**
+ * Built-in staff roles a custom role can be based on. The base decides the
+ * portal and built-in rules (e.g. who sees every campus); the custom role's
+ * own permission rows decide what each module allows.
+ */
+export const customRoleBases = [
+  "admin",
+  "coordinator",
+  "accounts",
+  "front_desk",
+  "hr",
+] as const satisfies readonly RoleKey[]
+export type CustomRoleBase = (typeof customRoleBases)[number]
+
+/** The built-in role a role row works as: itself, or a custom role's base. */
+export function actingRole(row: {
+  key: string
+  base: string | null
+}): RoleKey | null {
+  if (isRoleKey(row.key)) return row.key
+  return customRoleBases.find((b) => b === row.base) ?? null
+}
+
 export const isStaffRole = (role: RoleKey | PlatformRole) =>
   isPlatformRole(role) || portalForRole(role) === "admin" || role === "trainer"
 

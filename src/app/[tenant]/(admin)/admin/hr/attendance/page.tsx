@@ -25,6 +25,7 @@ import { canDo } from "@/server/guards/guards"
 import {
   attendanceMonth,
   attendanceToday,
+  officeHours,
 } from "@/server/modules/hr/attendance"
 
 export const metadata: Metadata = { title: "Staff attendance" }
@@ -56,9 +57,10 @@ async function Attendance() {
   const month = today.slice(0, 7)
   const months = [month]
   for (let i = 0; i < 3; i++) months.unshift(previousMonth(months[0]!))
-  const [rows, canEdit, ...byMonth] = await Promise.all([
+  const [rows, canEdit, office, ...byMonth] = await Promise.all([
     attendanceToday(ctx),
     canDo(ctx, "staff", "full"),
+    officeHours(ctx.db, ctx.tenantId),
     ...months.map((m) => attendanceMonth(ctx, m)),
   ])
   const current = byMonth.at(-1)!
@@ -109,6 +111,7 @@ async function Attendance() {
 
         <TabsContent value="today">
           <AttendanceToday
+            office={office}
             rows={rows}
             today={today}
             now={now}

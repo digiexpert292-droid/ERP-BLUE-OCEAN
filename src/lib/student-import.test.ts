@@ -40,7 +40,7 @@ describe("checkImportRow", () => {
     expect(result.errors).toEqual(
       expect.arrayContaining([
         "Use 12345-1234567-1 (CNIC/B-Form) or a passport number",
-        "Enter a valid phone number, e.g. +92 300 1234567",
+        "Enter a Pakistani number: +92 and 10 digits, e.g. +92 300 1234567",
         "Select gender",
       ]),
     )

@@ -77,6 +77,8 @@ export function StudentForm({ batches }: { batches: OpenBatch[] }) {
     toast.success(`${values.name} added`, {
       description: `Student ID ${result.data.studentNo}.`,
     })
+    // Pages are kept alive between visits: start the next student blank.
+    form.reset()
     router.push("/admin/students")
     router.refresh()
   }

@@ -6,7 +6,8 @@ import { createStaffFor } from "@/server/modules/staff/staff"
 import { createTrainerFor } from "@/server/modules/trainers/trainers"
 import { resetDb } from "@/test/db-reset"
 import { makeMember } from "@/test/factories"
-import { listMembers, saveMemberAccessFor } from "./members"
+import { createMemberFor, listMembers, saveMemberAccessFor } from "./members"
+import { createRoleFor } from "./roles"
 
 const staff = {
   name: "Mehwish Akram",
@@ -158,5 +159,75 @@ describe("user access", () => {
       ok: false,
       error: "You don't have permission to do this.",
     })
+  })
+
+  it("adds an office login with a role, a custom one included", async () => {
+    await createRoleFor(admin, {
+      name: "Librarian",
+      description: "",
+      base: "front_desk",
+    })
+    const res = await createMemberFor(admin, {
+      name: "Nadia Riaz",
+      email: "Nadia@Example.com",
+      phone: "0301-7654321",
+      role: "custom_librarian",
+    })
+    expect(res.ok).toBe(true)
+    const row = (await listMembers(admin)).find(
+      (m) => m.email === "nadia@example.com",
+    )
+    expect(row).toMatchObject({
+      role: "custom_librarian",
+      roleLabel: "Librarian",
+      status: "Invited",
+      phone: "+92 301 7654321",
+    })
+  })
+
+  it("refuses record roles, super admin, a used email and a bad phone", async () => {
+    const person = {
+      name: "Nadia Riaz",
+      email: "nadia@example.com",
+      phone: "+92 301 7654321",
+    }
+    for (const role of ["trainer", "parent", "student", "super_admin"]) {
+      const res = await createMemberFor(admin, { ...person, role })
+      expect(res.ok).toBe(false)
+      if (!res.ok) expect(res.fieldErrors?.role).toBeDefined()
+    }
+    const taken = await createMemberFor(admin, {
+      ...person,
+      email: staff.email,
+      role: "accounts",
+    })
+    expect(taken.ok).toBe(false)
+    const badPhone = await createMemberFor(admin, {
+      ...person,
+      phone: "12345",
+      role: "accounts",
+    })
+    expect(badPhone.ok).toBe(false)
+    if (!badPhone.ok) expect(badPhone.fieldErrors?.phone).toBeDefined()
+  })
+
+  it("moves a login to a custom role but never an office login to a record role", async () => {
+    await createRoleFor(admin, {
+      name: "Librarian",
+      description: "",
+      base: "front_desk",
+    })
+    const moved = await saveMemberAccessFor(admin, {
+      ...access,
+      userId: staffUser,
+      role: "custom_librarian",
+    })
+    expect(moved.ok).toBe(true)
+    const trainer = await saveMemberAccessFor(admin, {
+      ...access,
+      userId: staffUser,
+      role: "trainer",
+    })
+    expect(trainer.ok).toBe(false)
   })
 })

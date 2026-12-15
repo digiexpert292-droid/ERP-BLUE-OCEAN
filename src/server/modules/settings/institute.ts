@@ -9,23 +9,39 @@ import type { Context } from "@/server/context/context"
 
 const text = (max: number) => z.string().trim().max(max)
 
-export const instituteSchema = z.object({
-  name: text(80).min(1, "Enter the display name."),
-  legalName: text(120),
-  address: text(200),
-  phone: text(30),
-  email: z.union([z.literal(""), z.email("Enter a valid email.")]),
-  website: text(120),
-  portal: text(120),
-  studentIdPrefix: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .regex(/^[A-Z0-9-]{0,8}$/, "Use up to 8 letters, digits or dashes."),
-  bankTitle: text(120),
-  bankName: text(120),
-  iban: text(40),
-})
+export const instituteSchema = z
+  .object({
+    name: text(80).min(1, "Enter the display name."),
+    legalName: text(120),
+    address: text(200),
+    phone: text(30),
+    email: z.union([z.literal(""), z.email("Enter a valid email.")]),
+    website: text(120),
+    portal: text(120),
+    studentIdPrefix: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9-]{0,8}$/, "Use up to 8 letters, digits or dashes."),
+    bankTitle: text(120),
+    bankName: text(120),
+    iban: text(40),
+    officeStart: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose the start time."),
+    officeEnd: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose the end time."),
+    graceMinutes: z.coerce
+      .number("Enter the grace minutes.")
+      .int("Enter whole minutes.")
+      .min(0, "Grace can't be negative.")
+      .max(120, "Up to 120 minutes."),
+  })
+  .refine((v) => v.officeEnd > v.officeStart, {
+    message: "The office must close after it opens.",
+    path: ["officeEnd"],
+  })
 
 export type InstituteInput = z.infer<typeof instituteSchema>
 
@@ -71,6 +87,11 @@ export function saveInstituteFor(
           input.bankTitle || input.bankName || input.iban
             ? { title: input.bankTitle, bank: input.bankName, iban: input.iban }
             : undefined,
+        officeHours: {
+          start: input.officeStart,
+          end: input.officeEnd,
+          graceMinutes: input.graceMinutes,
+        },
       }
       const saved = await tx.tenant.update({
         where: { id: tenantId },

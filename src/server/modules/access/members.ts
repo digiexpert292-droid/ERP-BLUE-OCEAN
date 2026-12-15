@@ -9,21 +9,24 @@ import {
   trainerPermissions,
   type AccessLevel,
   type ModuleKey,
-  type RoleKey,
   type TrainerPermissionKey,
 } from "@/lib/rbac"
+import { phone } from "@/lib/validators/people"
 import {
   ActionError,
   runAction,
   type ActionResult,
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
+import type { TenantTx } from "@/server/db/tenant-scope"
 import { requirePermission } from "@/server/guards/guards"
-import { hasLogin } from "@/server/people/logins"
+import { hasLogin, inviteLogin } from "@/server/people/logins"
 
 // Settings › User access: every login in the institute, its role, whether it
 // may sign in, per-module overrides of the role, and a trainer's switches.
-// Permission row: "users" (Users & roles).
+// Office staff can also be added here directly with a role; trainers,
+// students and parents are added from their own pages, which make their
+// records too. Permission row: "users" (Users & roles).
 //
 // Safety rules: nobody changes their own access (no self-promotion, no
 // locking yourself out); super admin is neither given nor edited here; a
@@ -37,7 +40,8 @@ export type MemberRow = {
   name: string
   email: string
   phone: string
-  role: RoleKey
+  /** Role key; a custom role's key starts with "custom_". */
+  role: string
   roleLabel: string
   status: MemberStatus
   twoFactor: boolean
@@ -58,8 +62,18 @@ const statusLabel = {
   INVITED: "Invited",
   DEACTIVATED: "Deactivated",
 } as const
-const roleLabel = (key: string) =>
-  roles.find((r) => r.key === key)?.label ?? key
+/** The built-in label, or the custom role's own name. */
+const roleLabel = (role: { key: string; label: string }) =>
+  roles.find((r) => r.key === role.key)?.label ?? role.label
+
+/** Roles that come with a record of their own (and its page). */
+const recordRoles = {
+  trainer: "Trainers",
+  student: "Students",
+  parent: "Parents",
+} as const
+const isRecordRole = (key: string): key is keyof typeof recordRoles =>
+  key in recordRoles
 
 export async function listMembers(ctx: Context): Promise<MemberRow[]> {
   await requirePermission(ctx, "users", "view")
@@ -68,7 +82,7 @@ export async function listMembers(ctx: Context): Promise<MemberRow[]> {
     where: { status: { not: "NO_LOGIN" } },
     orderBy: { name: "asc" },
     include: {
-      role: { select: { key: true } },
+      role: { select: { key: true, label: true } },
       account: { select: { twoFactorEnabled: true } },
       permissions: {
         select: { level: true, permission: { select: { key: true } } },
@@ -101,8 +115,8 @@ export async function listMembers(ctx: Context): Promise<MemberRow[]> {
       name: u.name,
       email: u.email,
       phone: u.phone ?? "",
-      role: u.role.key as RoleKey,
-      roleLabel: roleLabel(u.role.key),
+      role: u.role.key,
+      roleLabel: roleLabel(u.role),
       status: statusLabel[u.status],
       twoFactor: !!u.account?.twoFactorEnabled,
       lastLogin: u.lastLoginAt
@@ -128,17 +142,75 @@ export async function listMembers(ctx: Context): Promise<MemberRow[]> {
 }
 
 const moduleKeys = modules.map((m) => m.key) as [ModuleKey, ...ModuleKey[]]
-const assignableRoles = roles
-  .map((r) => r.key)
-  .filter((k) => k !== "super_admin") as [RoleKey, ...RoleKey[]]
+const roleKey = z.string().min(1, "Choose a role.").max(60)
 
 export const accessSchema = z.object({
   userId: z.string().min(1),
-  role: z.enum(assignableRoles, "Choose a role."),
+  role: roleKey,
   active: z.boolean(),
   overrides: z.partialRecord(z.enum(moduleKeys), z.enum(accessLevels)),
   switches: z.record(z.string(), z.boolean()),
 })
+
+const fieldError = (field: string, message: string) =>
+  new ActionError(message, { [field]: [message] })
+
+/** A role that may be given here: any but Super Admin. */
+async function assignableRole(tx: TenantTx, key: string) {
+  if (key === "super_admin")
+    throw fieldError("role", "The Super Admin role can't be given here.")
+  const role = await tx.role.findFirst({ where: { key }, select: { id: true } })
+  if (!role) throw fieldError("role", "This role no longer exists.")
+  return role
+}
+
+export const newMemberSchema = z.object({
+  name: z.string().trim().min(3, "Enter the full name").max(120),
+  email: z.email("Enter a valid email").trim().toLowerCase(),
+  phone,
+  role: roleKey,
+})
+
+/**
+ * Adds an office login (e.g. an accountant) with a role. The person sets a
+ * password from the invite link sent next.
+ */
+export function createMemberFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ userId: string; name: string }>> {
+  return runAction(
+    ctx,
+    {
+      input: newMemberSchema,
+      module: "core",
+      permission: { module: "users", level: "full" },
+      audit: (input, r) => ({
+        action: "create",
+        module: "users",
+        recordType: "user",
+        recordId: r.userId,
+        summary: `Login added: ${r.name} (${input.role})`,
+      }),
+    },
+    async ({ tx }, input) => {
+      if (isRecordRole(input.role))
+        throw fieldError(
+          "role",
+          `Add ${recordRoles[input.role].toLowerCase()} from ${recordRoles[input.role]}, so their record is made too.`,
+        )
+      await assignableRole(tx, input.role)
+      const user = await inviteLogin(tx, ctx.tenantId, {
+        name: input.name,
+        email: input.email,
+        phone: input.phone,
+        roleKey: input.role,
+      })
+      return { userId: user.id, name: input.name }
+    },
+    raw,
+  )
+}
 
 export function saveMemberAccessFor(
   ctx: Context,
@@ -184,17 +256,22 @@ export function saveMemberAccessFor(
         ? "trainer"
         : user.guardian
           ? "parent"
-          : null
-      if (fixedRole && input.role !== fixedRole)
+          : user.role.key === "student"
+            ? "student"
+            : null
+      if (fixedRole && input.role !== fixedRole) {
+        const label = roles.find((r) => r.key === fixedRole)!.label
         throw new ActionError(
-          `This login belongs to a ${fixedRole}; its role stays ${roleLabel(fixedRole)}.`,
-          { role: [`Stays ${roleLabel(fixedRole)}`] },
+          `This login belongs to a ${fixedRole}; its role stays ${label}.`,
+          { role: [`Stays ${label}`] },
         )
-
-      const role = await tx.role.findFirstOrThrow({
-        where: { key: input.role },
-        select: { id: true },
-      })
+      }
+      if (!fixedRole && isRecordRole(input.role))
+        throw fieldError(
+          "role",
+          `Add ${recordRoles[input.role].toLowerCase()} from ${recordRoles[input.role]}, so their record is made too.`,
+        )
+      const role = await assignableRole(tx, input.role)
       await tx.user.update({
         where: { id: user.id },
         data: {

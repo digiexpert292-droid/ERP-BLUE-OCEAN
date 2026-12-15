@@ -141,6 +141,7 @@ async function Report() {
             <GroupedBarChart
               data={byProgramme}
               xKey="programme"
+              emptyMessage="Shown once unit results are published."
               series={grades.map((g, i) => ({
                 key: g,
                 label: g,

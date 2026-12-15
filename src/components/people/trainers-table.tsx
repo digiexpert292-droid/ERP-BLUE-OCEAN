@@ -46,9 +46,9 @@ const columns: ColumnDef<TrainerRow>[] = [
   {
     accessorKey: "hours",
     header: ({ column }) => (
-      <SortableHeader column={column} title="Hours (Oct)" />
+      <SortableHeader column={column} title="Hours this month" />
     ),
-    meta: { label: "Hours (Oct)" },
+    meta: { label: "Hours this month" },
     cell: ({ getValue }) => (
       <span className="tabular-nums">{getValue<number>()} h</span>
     ),

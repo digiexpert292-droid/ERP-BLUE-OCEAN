@@ -1,6 +1,6 @@
 import "server-only"
 import { z } from "zod"
-import { guardianRelations } from "@/lib/validators/people"
+import { guardianRelations, phone } from "@/lib/validators/people"
 import {
   ActionError,
   runAction,
@@ -9,6 +9,7 @@ import {
 import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
 import { requirePermission } from "@/server/guards/guards"
+import { assertLoginEmailFree } from "@/server/people/logins"
 
 // Parents and guardians: add, link to / unlink from students, and the
 // view-only parent login. Turning the login on creates an invited "parent"
@@ -67,13 +68,6 @@ export async function linkChoices(ctx: Context) {
   return { students, guardians }
 }
 
-const phone = z
-  .string()
-  .trim()
-  .regex(
-    /^\+?[\d\s-]{10,16}$/,
-    "Enter a valid phone number, e.g. +92 300 1234567",
-  )
 const relation = z.enum(guardianRelations, "Select the relation")
 
 export const guardianSchema = z.object({
@@ -83,6 +77,13 @@ export const guardianSchema = z.object({
   /** Optional first student to link. */
   studentId: z.string(),
   relation,
+})
+
+export const guardianUpdateSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(3, "Enter the name").max(120),
+  phone,
+  email: z.union([z.literal(""), z.email("Enter a valid email").max(191)]),
 })
 
 export const linkSchema = z.object({
@@ -266,6 +267,81 @@ export function createGuardianFor(
           guardianId: guardian.id,
         })
       return guardian
+    },
+    raw,
+  )
+}
+
+/**
+ * Edits a parent's name, phone and email. Their links to children stay. A
+ * parent with a login keeps it in step; once they have signed in, the
+ * sign-in email can't be changed here.
+ */
+export function updateGuardianFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: guardianUpdateSchema,
+      audit: (input) => ({
+        action: "update",
+        module: "students",
+        recordType: "guardian",
+        recordId: input.id,
+        summary: `Parent updated: ${input.name}`,
+        changes: input,
+      }),
+    },
+    async ({ tx }, input) => {
+      const guardian = await tx.guardian.findFirst({
+        where: { id: input.id },
+        select: {
+          id: true,
+          userId: true,
+          user: { select: { email: true, authUserId: true } },
+        },
+      })
+      if (!guardian) throw new ActionError("This parent no longer exists.")
+      const email = input.email.toLowerCase()
+      const samePhone = await tx.guardian.findFirst({
+        where: { phone: input.phone, id: { not: input.id } },
+        select: { id: true },
+      })
+      if (samePhone)
+        throw fieldError("phone", "A parent with this phone already exists.")
+
+      const user = guardian.user
+      if (guardian.userId && user) {
+        if (!email)
+          throw fieldError("email", "This parent has a login; keep an email.")
+        const emailChanged = email !== user.email.toLowerCase()
+        if (emailChanged && user.authUserId)
+          throw fieldError(
+            "email",
+            "This parent already signs in with this email; it can't be changed here.",
+          )
+        if (emailChanged) await assertLoginEmailFree(tx, email, guardian.userId)
+        const phoneTaken = await tx.user.findFirst({
+          where: { phone: input.phone, id: { not: guardian.userId } },
+          select: { id: true },
+        })
+        await tx.user.update({
+          where: { id: guardian.userId },
+          data: {
+            name: input.name,
+            email,
+            ...(!phoneTaken && { phone: input.phone }),
+          },
+        })
+      }
+      return tx.guardian.update({
+        where: { id: guardian.id },
+        data: { name: input.name, phone: input.phone, email: email || null },
+        select: { id: true },
+      })
     },
     raw,
   )

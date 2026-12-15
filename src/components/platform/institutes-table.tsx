@@ -127,9 +127,9 @@ export function InstitutesTable({ rows }: { rows: InstituteRow[] }) {
       searchPlaceholder="Search institutes…"
       exportFileName="institutes"
       filters={[
-        { columnId: "plan", title: "Plan", options: uniq("plan") },
-        { columnId: "status", title: "Status", options: uniq("status") },
-        { columnId: "type", title: "Type", options: uniq("type") },
+        { columnId: "plan", title: "Plans", options: uniq("plan") },
+        { columnId: "status", title: "Statuses", options: uniq("status") },
+        { columnId: "type", title: "Types", options: uniq("type") },
       ]}
     />
   )

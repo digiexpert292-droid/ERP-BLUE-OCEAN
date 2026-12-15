@@ -7,6 +7,7 @@ import {
   linkGuardianFor,
   setParentPortalFor,
   unlinkGuardianFor,
+  updateGuardianFor,
 } from "./guardians"
 
 type Link = { guardianId: string; studentId: string }
@@ -31,4 +32,10 @@ export async function setParentPortal(
   raw: unknown,
 ): Promise<ActionResult<{ guardianId: string; on: boolean }>> {
   return setParentPortalFor(await getContext(), raw)
+}
+
+export async function updateGuardian(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return updateGuardianFor(await getContext(), raw)
 }

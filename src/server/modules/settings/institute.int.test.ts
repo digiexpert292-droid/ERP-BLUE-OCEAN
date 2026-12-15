@@ -20,6 +20,9 @@ const valid = {
   bankTitle: "Blue Ocean",
   bankName: "Meezan Bank",
   iban: "PK00MEZN0000",
+  officeStart: "12:00",
+  officeEnd: "20:00",
+  graceMinutes: "10",
 }
 
 describe("saveInstitute", () => {
@@ -44,11 +47,21 @@ describe("saveInstitute", () => {
       supportEmail: valid.email,
       studentIdPrefix: "BO-",
       bank: { title: "Blue Ocean", bank: "Meezan Bank", iban: "PK00MEZN0000" },
+      officeHours: { start: "12:00", end: "20:00", graceMinutes: 10 },
     })
   })
 
   it("refuses a bad email", async () => {
     const res = await saveInstituteFor(owner, { ...valid, email: "nope" })
     expect(res.ok).toBe(false)
+  })
+
+  it("refuses office hours that close before they open", async () => {
+    expect(
+      await saveInstituteFor(owner, { ...valid, officeEnd: "11:00" }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: { officeEnd: ["The office must close after it opens."] },
+    })
   })
 })

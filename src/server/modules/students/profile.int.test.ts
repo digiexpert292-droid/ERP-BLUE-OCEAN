@@ -50,7 +50,7 @@ describe("student profile", () => {
       name: "BTEC Level 4 HNC",
       short: "HNC",
       equivalent: "1st year",
-      duration: "",
+      durationMonths: 12,
       progression: "",
     })
     if (!p.ok) throw new Error(p.error)
@@ -101,7 +101,7 @@ describe("student profile", () => {
       gender: "Female",
       status: "Enrolled",
       current: {
-        status: "Pending payment",
+        status: "Awaiting payment",
         batch: {
           code: "C1",
           intake: "Fall 2090",

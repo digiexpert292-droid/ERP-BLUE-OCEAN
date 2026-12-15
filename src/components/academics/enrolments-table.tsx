@@ -48,7 +48,7 @@ const columns: ColumnDef<EnrolmentRow>[] = [
     cell: ({ getValue }) => (
       <StatusBadge
         status={getValue<string>()}
-        tone={getValue<string>() === "Pending payment" ? "warning" : undefined}
+        tone={getValue<string>() === "Awaiting payment" ? "warning" : undefined}
       />
     ),
   },
@@ -72,7 +72,7 @@ export function EnrolmentsTable({
         {
           columnId: "status",
           title: "Statuses",
-          options: ["Active", "Pending payment", "Completed", "Cancelled"],
+          options: ["Active", "Awaiting payment", "Completed", "Cancelled"],
         },
       ]}
       exportFileName="enrolments"

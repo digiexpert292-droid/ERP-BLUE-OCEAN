@@ -4,7 +4,7 @@ import { useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import type { ColumnDef } from "@tanstack/react-table"
-import { Link2, Plus, Users } from "lucide-react"
+import { Link2, Pencil, Plus, Users } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -37,6 +37,7 @@ import {
   createGuardian,
   linkGuardian,
   setParentPortal,
+  updateGuardian,
 } from "@/server/modules/guardians/actions"
 import type { GuardianRow } from "@/server/modules/guardians/guardians"
 
@@ -126,6 +127,12 @@ export function ParentsManager({
     "Student linked",
   )
 
+  const edit = useSaveDialog(
+    updateGuardian,
+    { id: "", name: "", phone: "", email: "" },
+    "Parent updated",
+  )
+
   const togglePortal = (g: GuardianRow, on: boolean) =>
     startBusy(async () => {
       const result = await setParentPortal({ guardianId: g.id, on })
@@ -199,17 +206,33 @@ export function ParentsManager({
       id: "actions",
       header: "",
       cell: ({ row }) => (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setLinking(row.original)
-            link.setValues({ studentId: "", relation: "Father" })
-            link.setOpen(true)
-          }}
-        >
-          <Link2 /> Link student
-        </Button>
+        <div className="flex justify-end gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              edit.openWith({
+                id: row.original.id,
+                name: row.original.name,
+                phone: row.original.phone,
+                email: row.original.email,
+              })
+            }
+          >
+            <Pencil /> Edit
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setLinking(row.original)
+              link.setValues({ studentId: "", relation: "Father" })
+              link.setOpen(true)
+            }}
+          >
+            <Link2 /> Link student
+          </Button>
+        </div>
       ),
     },
   ]
@@ -353,6 +376,44 @@ export function ParentsManager({
               onClick={link.submit}
             >
               {link.saving ? "Saving…" : "Link student"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={edit.open} onOpenChange={edit.setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit parent</DialogTitle>
+            <DialogDescription>
+              Their linked students stay as they are.
+            </DialogDescription>
+          </DialogHeader>
+          <Field>
+            <FieldLabel htmlFor="e-name">Name</FieldLabel>
+            <Input id="e-name" {...edit.field("name")} />
+            {edit.error("name")}
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="e-phone">Phone</FieldLabel>
+            <Input
+              id="e-phone"
+              inputMode="tel"
+              placeholder="+92 300 1234567"
+              {...edit.field("phone")}
+            />
+            {edit.error("phone")}
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="e-email">Email</FieldLabel>
+            <Input id="e-email" type="email" {...edit.field("email")} />
+            {edit.error("email")}
+          </Field>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => edit.setOpen(false)}>
+              Cancel
+            </Button>
+            <Button disabled={edit.saving} onClick={edit.submit}>
+              {edit.saving ? "Saving…" : "Save changes"}
             </Button>
           </DialogFooter>
         </DialogContent>

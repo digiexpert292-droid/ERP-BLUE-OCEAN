@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest"
 import {
   buildPayslip,
   contractState,
+  DEFAULT_OFFICE,
   countWorkingDays,
   isLate,
+  lateBy,
   monthEnd,
   monthlyTax,
   policyFrom,
@@ -15,9 +17,17 @@ describe("hr rules", () => {
     expect(countWorkingDays("2026-10-24", "2026-10-27", ["2026-10-26"])).toBe(2)
   })
 
-  it("marks a check-in after 09:15 late", () => {
-    expect(isLate("09:15")).toBe(false)
-    expect(isLate("09:16")).toBe(true)
+  it("marks a check-in late after the office start plus grace", () => {
+    expect(isLate("09:15", DEFAULT_OFFICE)).toBe(false)
+    expect(isLate("09:16", DEFAULT_OFFICE)).toBe(true)
+  })
+
+  it("counts lateness from the institute's own start time, not 09:00", () => {
+    const noon = { start: "12:00", end: "20:00", graceMinutes: 0 }
+    expect(lateBy("13:00", noon)).toBe(60)
+    expect(lateBy("11:50", noon)).toBe(0)
+    expect(isLate("12:00", noon)).toBe(false)
+    expect(isLate("12:01", noon)).toBe(true)
   })
 
   it("reads a contract's leave policy with defaults", () => {

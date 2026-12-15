@@ -133,7 +133,7 @@ export function StaffDocuments({
             filters={[
               {
                 columnId: "status",
-                title: "Status",
+                title: "Statuses",
                 options: ["Pending", "Verified", "Rejected"],
               },
             ]}

@@ -12,3 +12,4 @@ if (test === process.env.DATABASE_URL_DEV)
   throw new Error("DATABASE_URL_TEST must point at a different database.")
 
 process.env.DATABASE_URL = test
+process.env.DIRECT_URL = test

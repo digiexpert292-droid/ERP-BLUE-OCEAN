@@ -16,6 +16,7 @@ import {
 import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
 import { requirePermission } from "@/server/guards/guards"
+import { hoursTaught } from "@/server/modules/hr/attendance"
 import { assertLoginFree, inviteLogin, syncLogin } from "@/server/people/logins"
 
 // Trainers: the list, Add trainer (invited login with permission switches and
@@ -78,7 +79,7 @@ export type TrainerListRow = {
   subjects: string
   batches: string
   batchCount: number
-  /** 0 until class sessions are recorded. */
+  /** Hours of completed classes this month. */
   hours: number
   city: string
   status: TrainerStatusLabel
@@ -86,16 +87,19 @@ export type TrainerListRow = {
 
 export async function listTrainers(ctx: Context): Promise<TrainerListRow[]> {
   await requirePermission(ctx, "staff", "view")
-  const rows = await ctx.db.trainer.findMany({
-    orderBy: { name: "asc" },
-    include: {
-      user: { select: { status: true } },
-      batches: {
-        orderBy: { batch: { code: "asc" } },
-        select: { batch: { select: { code: true } } },
+  const [rows, taught] = await Promise.all([
+    ctx.db.trainer.findMany({
+      orderBy: { name: "asc" },
+      include: {
+        user: { select: { status: true } },
+        batches: {
+          orderBy: { batch: { code: "asc" } },
+          select: { batch: { select: { code: true } } },
+        },
       },
-    },
-  })
+    }),
+    hoursTaught(ctx.db, campusToday().slice(0, 7)),
+  ])
   return rows.map((t) => ({
     id: t.id,
     name: t.name,
@@ -104,7 +108,7 @@ export async function listTrainers(ctx: Context): Promise<TrainerListRow[]> {
     subjects: t.subjects,
     batches: t.batches.map((b) => b.batch.code).join(", "),
     batchCount: t.batches.length,
-    hours: 0,
+    hours: t.userId ? (taught.get(t.userId) ?? 0) : 0,
     city: t.city ?? "",
     status: trainerStatus(t.status, t.user),
   }))

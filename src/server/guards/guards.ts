@@ -1,6 +1,13 @@
 import "server-only"
+import { forbidden } from "next/navigation"
 import type { ModuleId } from "@/lib/modules"
-import { levelAllows, type AccessLevel, type ModuleKey } from "@/lib/rbac"
+import {
+  levelAllows,
+  modules,
+  type AccessLevel,
+  type ModuleKey,
+} from "@/lib/rbac"
+import { inAction } from "@/server/actions/action-scope"
 import type { Context, Viewer } from "@/server/context/context"
 
 // Checks every server action runs before it touches data. Each failure is an
@@ -46,12 +53,38 @@ async function levelFor(ctx: Context, viewer: Viewer, module: ModuleKey) {
       select: { level: true },
     }),
     ctx.db.rolePermission.findFirst({
-      where: { role: { key: viewer.role }, permission },
+      where: { roleId: viewer.roleId, permission },
       select: { level: true },
     }),
   ])
   const level = override?.level ?? fromRole?.level ?? "NONE"
   return level.toLowerCase() as AccessLevel
+}
+
+/** Permission rows the viewer has no access to at all (for hiding menus). */
+export async function blockedModules(ctx: Context): Promise<ModuleKey[]> {
+  const viewer = ctx.viewer
+  if (!viewer) return modules.map((m) => m.key)
+  const select = { level: true, permission: { select: { key: true } } }
+  const [overrides, fromRole] = await Promise.all([
+    ctx.db.userPermission.findMany({
+      where: { userId: viewer.membershipId },
+      select,
+    }),
+    ctx.db.rolePermission.findMany({
+      where: { roleId: viewer.roleId },
+      select,
+    }),
+  ])
+  const levelOf = (rows: typeof fromRole, key: string) =>
+    rows.find((r) => r.permission.key === key)?.level
+  return modules
+    .map((m) => m.key)
+    .filter(
+      (key) =>
+        (levelOf(overrides, key) ?? levelOf(fromRole, key) ?? "NONE") ===
+        "NONE",
+    )
 }
 
 /** The viewer's access level for a permission row ("none" when signed out). */
@@ -79,6 +112,8 @@ export async function requirePermission(
 ): Promise<void> {
   if (!(await canDo(ctx, module, needed))) {
     requireViewer(ctx)
+    // A page shows the 403 page; an action returns the message to its form.
+    if (!inAction()) forbidden()
     throw new AccessError("FORBIDDEN")
   }
 }
