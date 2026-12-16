@@ -30,7 +30,7 @@ export default defineConfig({
           globalSetup: ["src/test/db-global-setup.ts"],
           setupFiles: ["src/test/db-setup.ts"],
           pool: "forks",
-          poolOptions: { forks: { singleFork: true } },
+          maxWorkers: 1,
         },
       },
     ],

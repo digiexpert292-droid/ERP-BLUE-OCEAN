@@ -11,6 +11,8 @@ import {
   monthEnd,
   monthlyTax,
   policyFrom,
+  nextStage,
+  stageError,
 } from "./hr-rules"
 
 describe("hr rules", () => {
@@ -99,5 +101,21 @@ describe("appraisals", () => {
     expect(appraisalScore([4, 4, 5, 3, 4])).toBe(4)
     expect(appraisalScore([5, 4, 4, 4, 4])).toBe(4.2)
     expect(appraisalScore([])).toBeNull()
+  })
+})
+
+describe("recruitment stages", () => {
+  it("moves one stage at a time towards Hired", () => {
+    expect(nextStage("Applied")).toBe("Shortlisted")
+    expect(nextStage("Offer")).toBe("Hired")
+    expect(nextStage("Hired")).toBeNull()
+    expect(stageError("Applied", "Shortlisted")).toBeNull()
+    expect(stageError("Applied", "Offer")).toMatch(/next is Shortlisted/)
+  })
+
+  it("rejects from any open stage; final stages stay final", () => {
+    expect(stageError("Interview", "Rejected")).toBeNull()
+    expect(stageError("Hired", "Rejected")).toMatch(/already hired/)
+    expect(stageError("Rejected", "Applied")).toMatch(/already rejected/)
   })
 })

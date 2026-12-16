@@ -225,8 +225,13 @@ export async function monthRows(db: Db, month: string): Promise<MonthRow[]> {
 /** The viewer's own recent days, newest first. */
 export async function myAttendance(ctx: Context, take = 31) {
   if (!ctx.viewer) return []
-  const rows = await ctx.db.staffAttendance.findMany({
-    where: { userId: ctx.viewer.membershipId },
+  return attendanceOf(ctx.db, ctx.viewer.membershipId, take)
+}
+
+/** One person's recent days, newest first (no permission check; callers check). */
+export async function attendanceOf(db: Db, userId: string, take = 31) {
+  const rows = await db.staffAttendance.findMany({
+    where: { userId },
     orderBy: { date: "desc" },
     take,
   })
@@ -429,11 +434,15 @@ export async function myHoursTaught(
   months: string[],
 ): Promise<{ month: string; hours: number }[]> {
   if (!ctx.viewer) return []
-  const me = ctx.viewer.membershipId
+  return hoursTaughtOf(ctx.db, ctx.viewer.membershipId, months)
+}
+
+/** One trainer's taught hours for each month (no permission check). */
+export function hoursTaughtOf(db: Db, userId: string, months: string[]) {
   return Promise.all(
     months.map(async (month) => ({
       month,
-      hours: (await hoursTaught(ctx.db, month)).get(me) ?? 0,
+      hours: (await hoursTaught(db, month)).get(userId) ?? 0,
     })),
   )
 }

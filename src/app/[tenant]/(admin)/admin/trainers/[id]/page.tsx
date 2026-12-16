@@ -3,13 +3,12 @@ import { Suspense } from "react"
 import { notFound } from "next/navigation"
 import {
   Briefcase,
-  CalendarOff,
   Clock,
   GraduationCap,
   Mail,
   MapPin,
   Phone,
-  ReceiptText,
+  UserRoundX,
   Users,
   Wallet,
 } from "lucide-react"
@@ -26,8 +25,11 @@ import {
   EditTrainerButton,
   TrainerBatches,
 } from "@/components/people/trainer-profile-actions"
+import { PayslipsList } from "@/components/hr/payslips-list"
+import { HoursTaughtTab, LeaveTab } from "@/components/hr/profile-tabs"
 import { formatMoney } from "@/lib/format"
 import { getContext } from "@/server/context/context"
+import { personHr } from "@/server/modules/hr/person"
 import { getTrainer } from "@/server/modules/trainers/trainers"
 
 export const metadata: Metadata = { title: "Trainer" }
@@ -40,8 +42,17 @@ async function TrainerProfilePageContent({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const t = await getTrainer(await getContext(), id)
+  const ctx = await getContext()
+  const t = await getTrainer(ctx, id)
   if (!t) notFound()
+  const hr = await personHr(ctx, t.userId)
+  const notOnHr = (
+    <EmptyState
+      icon={UserRoundX}
+      title="Not on HR"
+      description="Trainers need a login to be on attendance, leave and payroll."
+    />
+  )
 
   const students = t.batches.reduce((n, b) => n + b.students, 0)
   return (
@@ -78,6 +89,7 @@ async function TrainerProfilePageContent({
               qualification: t.qualification,
               subjects: t.subjects,
               ratePerHour: String(t.ratePerHour),
+              monthlySalary: t.monthlySalary ? String(t.monthlySalary) : "",
               city: t.city,
               status: t.employment,
             }}
@@ -209,27 +221,27 @@ async function TrainerProfilePageContent({
         </TabsContent>
 
         <TabsContent value="hours">
-          <EmptyState
-            icon={Clock}
-            title="No hours yet"
-            description="Hours appear here once this trainer's classes are recorded."
-          />
+          {hr ? (
+            <HoursTaughtTab employee={hr.employee} months={hr.hours} />
+          ) : (
+            notOnHr
+          )}
         </TabsContent>
 
         <TabsContent value="leave">
-          <EmptyState
-            icon={CalendarOff}
-            title="No leave yet"
-            description="Leave requests and balances appear here once HR moves to the database."
-          />
+          {hr ? (
+            <LeaveTab balances={hr.balances} requests={hr.leave} />
+          ) : (
+            notOnHr
+          )}
         </TabsContent>
 
         <TabsContent value="payslips">
-          <EmptyState
-            icon={ReceiptText}
-            title="No payslips yet"
-            description="Payslips appear here once payroll is run."
-          />
+          {hr ? (
+            <PayslipsList employee={hr.employee} slips={hr.payslips} />
+          ) : (
+            notOnHr
+          )}
         </TabsContent>
       </Tabs>
     </>

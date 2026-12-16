@@ -3,7 +3,7 @@
 import { useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useForm } from "react-hook-form"
+import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { ArrowLeft, ArrowRight, Check, Loader2, Send } from "lucide-react"
 import { toast } from "sonner"
@@ -44,11 +44,13 @@ export function TrainerWizard({ batches }: { batches: AssignableBatch[] }) {
       qualification: "",
       subjects: "",
       ratePerHour: "",
+      monthlySalary: "",
       city: "Gujranwala",
     },
   })
   const { control } = form
   const values = form.getValues()
+  const type = useWatch({ control, name: "type" })
 
   async function next() {
     if (step === 0 && !(await form.trigger())) return
@@ -163,6 +165,16 @@ export function TrainerWizard({ batches }: { batches: AssignableBatch[] }) {
                 inputMode="numeric"
                 placeholder="2500"
               />
+              {type === "Full-time" && (
+                <TextField
+                  control={control}
+                  name="monthlySalary"
+                  label="Monthly salary (PKR)"
+                  required
+                  inputMode="numeric"
+                  description="Hours above the monthly teaching load are paid at the hourly rate."
+                />
+              )}
               <TextField control={control} name="city" label="City" required />
             </div>
           )}
@@ -239,6 +251,14 @@ export function TrainerWizard({ batches }: { batches: AssignableBatch[] }) {
                   { label: "Email", value: values.email },
                   { label: "Phone", value: values.phone },
                   { label: "Contract", value: values.type },
+                  ...(values.type === "Full-time"
+                    ? [
+                        {
+                          label: "Monthly salary",
+                          value: formatMoney(Number(values.monthlySalary)),
+                        },
+                      ]
+                    : []),
                   {
                     label: "Rate",
                     value: values.ratePerHour

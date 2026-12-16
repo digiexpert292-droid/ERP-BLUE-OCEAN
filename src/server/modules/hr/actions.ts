@@ -9,6 +9,7 @@ import { saveContractFor } from "./contracts"
 import { uploadStaffDocumentFor } from "./home"
 import { applyLeaveFor, cancelLeaveFor, decideLeaveFor } from "./leave"
 import { saveAppraisalFor } from "./reviews"
+import { addApplicantFor, moveApplicantFor, saveJobFor } from "./recruitment"
 import {
   approvePayrollFor,
   markPayrollPaidFor,
@@ -23,6 +24,18 @@ export async function saveContract(raw: unknown): Promise<Id> {
 
 export async function saveAppraisal(raw: unknown): Promise<Id> {
   return saveAppraisalFor(await getContext(), raw)
+}
+
+export async function saveJob(raw: unknown): Promise<Id> {
+  return saveJobFor(await getContext(), raw)
+}
+
+export async function addApplicant(raw: unknown): Promise<Id> {
+  return addApplicantFor(await getContext(), raw)
+}
+
+export async function moveApplicant(raw: unknown): Promise<Id> {
+  return moveApplicantFor(await getContext(), raw)
 }
 
 /** Stores a signed contract or staff document; HR ("staff" full) only. */

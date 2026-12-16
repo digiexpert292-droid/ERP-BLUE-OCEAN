@@ -32,6 +32,7 @@ const details = {
   qualification: "MS Computer Science",
   subjects: "Programming, Databases",
   ratePerHour: "2500",
+  monthlySalary: "",
   city: "Lahore",
 }
 
@@ -125,6 +126,36 @@ describe("trainers", () => {
     })
     expect(await getBatch(admin, batchId)).toMatchObject({
       trainers: [{ name: "Usman Tariq", isMain: true }],
+    })
+  })
+
+  it("keeps a monthly salary for a full-time trainer only", async () => {
+    expect(
+      (
+        await createTrainerFor(admin, {
+          ...details,
+          type: "Full-time",
+          switches: {},
+          batchIds: [],
+        })
+      ).ok,
+    ).toBe(false)
+    const id = await addTrainer({ type: "Full-time", monthlySalary: "90000" })
+    expect(await getTrainer(admin, id)).toMatchObject({
+      type: "Full-time",
+      monthlySalary: 90000,
+    })
+
+    const res = await updateTrainerFor(admin, {
+      ...details,
+      id,
+      monthlySalary: "90000",
+      status: "Active",
+    })
+    expect(res.ok).toBe(true)
+    expect(await getTrainer(admin, id)).toMatchObject({
+      type: "Visiting",
+      monthlySalary: null,
     })
   })
 

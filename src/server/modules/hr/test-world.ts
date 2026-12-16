@@ -88,6 +88,8 @@ export async function addTrainer(
   opts: {
     type?: "Full-time" | "Visiting"
     rate?: number
+    /** Monthly salary of a full-time trainer. */
+    salary?: number
     joined?: string
   } = {},
 ): Promise<Person> {
@@ -101,6 +103,8 @@ export async function addTrainer(
       qualification: "MS CS",
       subjects: "Programming",
       ratePerHour: String(opts.rate ?? 2500),
+      monthlySalary:
+        opts.type === "Full-time" ? String(opts.salary ?? 100000) : "",
       city: "Lahore",
       switches: {},
       batchIds: [],

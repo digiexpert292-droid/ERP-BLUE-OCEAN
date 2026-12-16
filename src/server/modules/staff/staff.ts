@@ -1,8 +1,10 @@
 import "server-only"
 import { format } from "date-fns"
+import { z } from "zod"
 import { addDays, campusToday } from "@/lib/time"
 import { roles } from "@/lib/rbac"
 import {
+  staffLoginRoles,
   staffSchema,
   staffUpdateSchema,
   type staffDepartments,
@@ -72,6 +74,10 @@ export type StaffRow = {
   /** True when the contract ends within 30 days. */
   endingSoon: boolean
   login: string
+  /** The staff member's membership; HR and payroll key on it. */
+  userId: string | null
+  /** True for a record-only member (no login yet). */
+  noLogin: boolean
 }
 
 const include = {
@@ -90,6 +96,7 @@ function toRow(
     joinedOn: Date
     contractEnd: Date | null
     salary: unknown
+    userId: string | null
     user: { status: string; role: { key: string } } | null
   },
   today: string,
@@ -113,6 +120,8 @@ function toRow(
         : s.user.status === "DEACTIVATED"
           ? "Login off"
           : roleLabel(s.user.role.key),
+    userId: s.userId,
+    noLogin: s.user?.status === "NO_LOGIN",
   }
 }
 
@@ -268,6 +277,62 @@ export function updateStaffFor(
           inactive: input.status === "Inactive",
         })
       return { id: member.id }
+    },
+    raw,
+  )
+}
+
+export const staffLoginSchema = z.object({
+  id: z.string().min(1),
+  role: z.enum(staffLoginRoles, "Choose a role."),
+})
+
+/**
+ * Turns a record-only staff member (HR and payroll only) into an invited
+ * login with a role. The invite link is sent next. Needs "users" full too.
+ */
+export function giveStaffLoginFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ userId: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: staffLoginSchema,
+      audit: (input, r) => ({
+        action: "update",
+        module: "users",
+        recordType: "user",
+        recordId: r.userId,
+        summary: `Login given to staff member (${roleLabel(input.role)})`,
+      }),
+    },
+    async ({ tx }, input) => {
+      await requirePermission(ctx, "users", "full")
+      const member = await tx.staffMember.findFirst({
+        where: { id: input.id },
+        select: {
+          userId: true,
+          status: true,
+          user: { select: { status: true } },
+        },
+      })
+      if (!member?.userId)
+        throw new ActionError("This staff member no longer exists.")
+      if (member.user?.status !== "NO_LOGIN")
+        throw new ActionError("This staff member already has a login.")
+      if (member.status === "INACTIVE")
+        throw new ActionError("Make the staff member active first.")
+      const role = await tx.role.findFirstOrThrow({
+        where: { key: input.role },
+        select: { id: true },
+      })
+      await tx.user.update({
+        where: { id: member.userId },
+        data: { status: "INVITED", roleId: role.id },
+      })
+      return { userId: member.userId }
     },
     raw,
   )

@@ -27,6 +27,7 @@ const trainer = {
   qualification: "MSc",
   subjects: "Computing",
   ratePerHour: "2500",
+  monthlySalary: "",
   city: "Lahore",
 }
 
@@ -85,6 +86,15 @@ describe("pay", () => {
       trainerSchema.safeParse({ ...trainer, ratePerHour: "0" }).success,
     ).toBe(false)
     expect(trainerSchema.parse(trainer).phone).toBe("+92 300 1234567")
+  })
+
+  it("needs a monthly salary for a full-time trainer only", () => {
+    const fullTime = { ...trainer, type: "Full-time" }
+    expect(trainerSchema.safeParse(fullTime).success).toBe(false)
+    expect(
+      trainerSchema.safeParse({ ...fullTime, monthlySalary: "90000" }).success,
+    ).toBe(true)
+    expect(trainerSchema.safeParse(trainer).success).toBe(true)
   })
 })
 

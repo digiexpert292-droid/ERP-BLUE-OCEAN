@@ -428,9 +428,14 @@ export type MyPayslip = Payslip & { status: PayrollStatus }
 /** The viewer's own payslips from Approved and Paid runs, newest first. */
 export async function myPayslips(ctx: Context): Promise<MyPayslip[]> {
   if (!ctx.viewer) throw new AccessError("SIGN_IN")
-  const rows = await ctx.db.payslip.findMany({
+  return payslipsOf(ctx.db, ctx.viewer.membershipId)
+}
+
+/** One person's payslips from Approved and Paid runs (no permission check). */
+export async function payslipsOf(db: Db, userId: string): Promise<MyPayslip[]> {
+  const rows = await db.payslip.findMany({
     where: {
-      userId: ctx.viewer.membershipId,
+      userId,
       run: { status: { in: ["APPROVED", "PAID"] } },
     },
     include: { run: { select: { month: true, status: true } } },

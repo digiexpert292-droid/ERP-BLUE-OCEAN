@@ -80,7 +80,8 @@ export const studentSchema = z
   })
 export type StudentFormValues = z.infer<typeof studentSchema>
 
-export const trainerSchema = z.object({
+/** Trainer fields; use `trainerSchema` (or extend this and add `salaryRule`). */
+export const trainerFields = z.object({
   name: z.string().trim().min(3, "Enter the full name").max(120),
   email: z.email("Enter a valid email").max(191),
   phone,
@@ -95,8 +96,24 @@ export const trainerSchema = z.object({
     .string()
     .regex(/^\d{1,7}$/, "Enter the rate in whole PKR")
     .refine((v) => Number(v) > 0, "The hourly rate must be more than 0"),
+  /** Full-time only, whole PKR; "" for a visiting trainer. */
+  monthlySalary: z.string().regex(/^\d{0,8}$/, "Enter the salary in whole PKR"),
   city: z.string().trim().min(2, "Enter the city").max(80),
 })
+
+/** A full-time trainer needs a monthly salary; a visiting one is paid per hour only. */
+const hasSalary = (v: { type: string; monthlySalary: string }) =>
+  v.type !== "Full-time" || Number(v.monthlySalary) > 0
+const salaryMessage = {
+  message: "Enter the monthly salary for a full-time trainer",
+  path: ["monthlySalary"],
+}
+export const salaryRule: [typeof hasSalary, typeof salaryMessage] = [
+  hasSalary,
+  salaryMessage,
+]
+
+export const trainerSchema = trainerFields.refine(...salaryRule)
 export type TrainerFormValues = z.infer<typeof trainerSchema>
 
 /** Edit student details (guardians and enrolments are managed on their own tabs). */

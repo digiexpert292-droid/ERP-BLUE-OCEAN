@@ -7,7 +7,7 @@ import {
   type TrainerPermissionKey,
 } from "@/lib/rbac"
 import { campusToday } from "@/lib/time"
-import { trainerSchema } from "@/lib/validators/people"
+import { salaryRule, trainerFields } from "@/lib/validators/people"
 import {
   ActionError,
   runAction,
@@ -157,6 +157,8 @@ export type TrainerProfile = {
   ratePerHour: number
   monthlySalary: number | null
   city: string
+  /** The trainer's membership; HR and payroll key on it. */
+  userId: string | null
   status: TrainerStatusLabel
   /** Employment status for the edit form (Invited is a login state, not this). */
   employment: "Active" | "On leave" | "Inactive"
@@ -254,6 +256,7 @@ async function loadTrainer(
     ratePerHour: Number(t.ratePerHour),
     monthlySalary: t.monthlySalary === null ? null : Number(t.monthlySalary),
     city: t.city ?? "",
+    userId: t.userId,
     status: trainerStatus(t.status, t.user),
     employment: statusLabel[t.status],
     joined: dayLabel(t.joinedOn),
@@ -301,15 +304,23 @@ const switchesSchema = z
       ) as Record<TrainerPermissionKey, boolean>,
   )
 
-export const newTrainerSchema = trainerSchema.extend({
-  switches: switchesSchema,
-  batchIds: z.array(z.string()).max(50),
-})
+export const newTrainerSchema = trainerFields
+  .extend({
+    switches: switchesSchema,
+    batchIds: z.array(z.string()).max(50),
+  })
+  .refine(...salaryRule)
 
-export const editTrainerSchema = trainerSchema.extend({
-  id: z.string().min(1),
-  status: z.enum(["Active", "On leave", "Inactive"]),
-})
+/** The stored monthly salary: full-time only, null for a visiting trainer. */
+const salaryOf = (v: { type: string; monthlySalary: string }) =>
+  v.type === "Full-time" ? Number(v.monthlySalary) : null
+
+export const editTrainerSchema = trainerFields
+  .extend({
+    id: z.string().min(1),
+    status: z.enum(["Active", "On leave", "Inactive"]),
+  })
+  .refine(...salaryRule)
 
 export const switchUpdateSchema = z.object({
   trainerId: z.string().min(1),
@@ -405,6 +416,7 @@ export function createTrainerFor(
           subjects: input.subjects,
           contractType: fromContract[input.type],
           ratePerHour: Number(input.ratePerHour),
+          monthlySalary: salaryOf(input),
           city: input.city,
           joinedOn: new Date(campusToday()),
         },
@@ -455,6 +467,7 @@ export function updateTrainerFor(
           subjects: input.subjects,
           contractType: fromContract[input.type],
           ratePerHour: Number(input.ratePerHour),
+          monthlySalary: salaryOf(input),
           city: input.city,
           status: fromStatus[input.status],
         },

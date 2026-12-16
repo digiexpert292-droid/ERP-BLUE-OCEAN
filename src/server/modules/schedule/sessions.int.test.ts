@@ -72,6 +72,7 @@ describe("class sessions", () => {
       qualification: "MS CS",
       subjects: "Programming",
       ratePerHour: "2500",
+      monthlySalary: "",
       city: "Lahore",
       switches,
       batchIds,

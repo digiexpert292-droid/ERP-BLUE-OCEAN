@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useForm } from "react-hook-form"
+import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { Loader2, Pencil, X } from "lucide-react"
 import { toast } from "sonner"
@@ -20,17 +20,19 @@ import {
 } from "@/components/ui/dialog"
 import { SelectField, TextField } from "@/components/forms/form-fields"
 import { StatusBadge } from "@/components/shared/status-badge"
-import { trainerSchema } from "@/lib/validators/people"
+import { salaryRule, trainerFields } from "@/lib/validators/people"
 import {
   unassignTrainer,
   updateTrainer,
 } from "@/server/modules/trainers/actions"
 import type { TrainerProfile } from "@/server/modules/trainers/trainers"
 
-const editSchema = trainerSchema.extend({
-  id: z.string(),
-  status: z.enum(["Active", "On leave", "Inactive"]),
-})
+const editSchema = trainerFields
+  .extend({
+    id: z.string(),
+    status: z.enum(["Active", "On leave", "Inactive"]),
+  })
+  .refine(...salaryRule)
 type EditValues = z.infer<typeof editSchema>
 
 const options = (values: string[]) =>
@@ -44,6 +46,7 @@ export function EditTrainerButton({ trainer }: { trainer: EditValues }) {
     defaultValues: trainer,
   })
   const { control } = form
+  const type = useWatch({ control, name: "type" })
 
   async function onSubmit(values: EditValues) {
     const result = await updateTrainer(values)
@@ -123,6 +126,16 @@ export function EditTrainerButton({ trainer }: { trainer: EditValues }) {
               inputMode="numeric"
               required
             />
+            {type === "Full-time" && (
+              <TextField
+                control={control}
+                name="monthlySalary"
+                label="Monthly salary (PKR)"
+                required
+                inputMode="numeric"
+                description="Hours above the monthly teaching load are paid at the hourly rate."
+              />
+            )}
             <TextField control={control} name="city" label="City" required />
             <SelectField
               control={control}

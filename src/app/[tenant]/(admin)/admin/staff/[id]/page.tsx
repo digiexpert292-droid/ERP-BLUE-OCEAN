@@ -1,15 +1,7 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
 import { notFound } from "next/navigation"
-import {
-  Briefcase,
-  Building2,
-  CalendarCheck,
-  CalendarOff,
-  Mail,
-  Phone,
-  ReceiptText,
-} from "lucide-react"
+import { Briefcase, Building2, Mail, Phone, UserRoundX } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { EmptyState } from "@/components/shared/empty-state"
@@ -17,9 +9,16 @@ import { InfoList, SectionTitle } from "@/components/shared/info-list"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatusBadge } from "@/components/shared/status-badge"
-import { EditStaffButton } from "@/components/people/staff-forms"
+import {
+  EditStaffButton,
+  GiveStaffLoginButton,
+} from "@/components/people/staff-forms"
+import { PayslipsList } from "@/components/hr/payslips-list"
+import { AttendanceTab, LeaveTab } from "@/components/hr/profile-tabs"
 import { formatMoney } from "@/lib/format"
 import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
+import { personHr } from "@/server/modules/hr/person"
 import { getStaffMember } from "@/server/modules/staff/staff"
 
 export const metadata: Metadata = { title: "Staff" }
@@ -30,8 +29,20 @@ async function StaffProfilePageContent({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const s = await getStaffMember(await getContext(), id)
+  const ctx = await getContext()
+  const s = await getStaffMember(ctx, id)
   if (!s) notFound()
+  const [hr, canGiveLogin] = await Promise.all([
+    personHr(ctx, s.userId),
+    canDo(ctx, "users", "full"),
+  ])
+  const notOnHr = (
+    <EmptyState
+      icon={UserRoundX}
+      title="Not on HR"
+      description="Inactive staff leave attendance, leave and payroll."
+    />
+  )
 
   return (
     <>
@@ -60,20 +71,25 @@ async function StaffProfilePageContent({
           { icon: Briefcase, label: `Since ${s.joined}` },
         ]}
         actions={
-          <EditStaffButton
-            member={{
-              id: s.id,
-              name: s.name,
-              designation: s.designation,
-              department: s.department,
-              email: s.email,
-              phone: s.phone,
-              joined: s.form.joined,
-              contractEnd: s.form.contractEnd,
-              salary: s.form.salary,
-              status: s.form.employment,
-            }}
-          />
+          <>
+            {s.noLogin && canGiveLogin && s.status !== "Inactive" && (
+              <GiveStaffLoginButton staffId={s.id} name={s.name} />
+            )}
+            <EditStaffButton
+              member={{
+                id: s.id,
+                name: s.name,
+                designation: s.designation,
+                department: s.department,
+                email: s.email,
+                phone: s.phone,
+                joined: s.form.joined,
+                contractEnd: s.form.contractEnd,
+                salary: s.form.salary,
+                status: s.form.employment,
+              }}
+            />
+          </>
         }
       />
       <Tabs defaultValue="profile">
@@ -138,25 +154,21 @@ async function StaffProfilePageContent({
           </Card>
         </TabsContent>
         <TabsContent value="attendance">
-          <EmptyState
-            icon={CalendarCheck}
-            title="No attendance yet"
-            description="Staff attendance appears here once HR moves to the database."
-          />
+          {hr ? <AttendanceTab days={hr.attendance} /> : notOnHr}
         </TabsContent>
         <TabsContent value="leave">
-          <EmptyState
-            icon={CalendarOff}
-            title="No leave yet"
-            description="Leave requests and balances appear here once HR moves to the database."
-          />
+          {hr ? (
+            <LeaveTab balances={hr.balances} requests={hr.leave} />
+          ) : (
+            notOnHr
+          )}
         </TabsContent>
         <TabsContent value="payslips">
-          <EmptyState
-            icon={ReceiptText}
-            title="No payslips yet"
-            description="Payslips and the tax certificate appear here once payroll is run."
-          />
+          {hr ? (
+            <PayslipsList employee={hr.employee} slips={hr.payslips} />
+          ) : (
+            notOnHr
+          )}
         </TabsContent>
       </Tabs>
     </>

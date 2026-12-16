@@ -287,3 +287,34 @@ export function appraisalScore(ratings: number[]): number | null {
     Math.round((ratings.reduce((a, r) => a + r, 0) / ratings.length) * 10) / 10
   )
 }
+
+// ---------- Recruitment ----------
+
+/** An applicant's stages, in order; Hired and Rejected are final. */
+export const applicantStages = [
+  "Applied",
+  "Shortlisted",
+  "Interview",
+  "Offer",
+  "Hired",
+  "Rejected",
+] as const
+
+export type ApplicantStage = (typeof applicantStages)[number]
+
+/** The stage after this one on the way to Hired, or null at a final stage. */
+export function nextStage(stage: ApplicantStage): ApplicantStage | null {
+  if (stage === "Hired" || stage === "Rejected") return null
+  return applicantStages[applicantStages.indexOf(stage) + 1]!
+}
+
+/** Why an applicant can't move from one stage to another, or null if they can. */
+export function stageError(
+  from: ApplicantStage,
+  to: ApplicantStage,
+): string | null {
+  if (from === "Hired" || from === "Rejected")
+    return `This applicant is already ${from.toLowerCase()}.`
+  if (to === "Rejected" || to === nextStage(from)) return null
+  return `Move the applicant one stage at a time: next is ${nextStage(from)}.`
+}

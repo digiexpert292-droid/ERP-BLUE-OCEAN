@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import {
   useForm,
@@ -9,7 +9,7 @@ import {
   type Path,
 } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { Loader2, Pencil, Plus } from "lucide-react"
+import { KeyRound, Loader2, Pencil, Plus } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/dialog"
 import { SelectField, TextField } from "@/components/forms/form-fields"
 import { InviteLinkDialog } from "@/components/access/invite-link-dialog"
+import { ChoiceField } from "@/components/shared/choice-field"
 import { roles } from "@/lib/rbac"
 import { campusToday } from "@/lib/time"
 import {
@@ -35,7 +36,11 @@ import {
 import type { ActionResult } from "@/server/actions/define-action"
 import { sendInvite } from "@/server/modules/access/actions"
 import type { InviteSent } from "@/server/modules/access/invites"
-import { createStaff, updateStaff } from "@/server/modules/staff/actions"
+import {
+  createStaff,
+  giveStaffLogin,
+  updateStaff,
+} from "@/server/modules/staff/actions"
 
 const options = (values: readonly string[]) =>
   values.map((v) => ({ value: v, label: v }))
@@ -294,6 +299,70 @@ export function EditStaffButton({ member }: { member: StaffUpdateValues }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </>
+  )
+}
+
+/** For a record-only staff member: pick a role and send the invite link. */
+export function GiveStaffLoginButton({
+  staffId,
+  name,
+}: {
+  staffId: string
+  name: string
+}) {
+  const router = useRouter()
+  const [open, setOpen] = useState(false)
+  // Least access first; HR picks a wider role on purpose.
+  const [role, setRole] = useState<string>("front_desk")
+  const [link, setLink] = useState<InviteSent | null>(null)
+  const [pending, startSaving] = useTransition()
+
+  const give = () =>
+    startSaving(async () => {
+      const result = await giveStaffLogin({ id: staffId, role })
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      setOpen(false)
+      setLink(result.data)
+      router.refresh()
+    })
+
+  return (
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        <KeyRound /> Give login
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Give {name} a login</DialogTitle>
+            <DialogDescription>
+              They get an invite link to set a password. The role decides what
+              they can open.
+            </DialogDescription>
+          </DialogHeader>
+          <ChoiceField
+            id="staff-login-role"
+            label="Role"
+            value={role}
+            options={loginOptions.filter((o) => o.value !== NO_LOGIN)}
+            onChange={setRole}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button disabled={pending} onClick={give}>
+              {pending && <Loader2 className="animate-spin" />}
+              Give login
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <InviteLinkDialog invite={link} onClose={() => setLink(null)} />
     </>
   )
 }
