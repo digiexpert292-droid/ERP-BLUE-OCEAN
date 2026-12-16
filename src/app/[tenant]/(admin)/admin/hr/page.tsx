@@ -16,18 +16,26 @@ import { PageHeader } from "@/components/shared/page-header"
 import { SectionTitle } from "@/components/shared/info-list"
 import { StatCard } from "@/components/shared/stat-card"
 import { StatusBadge } from "@/components/shared/status-badge"
+import { AppraisalsCard } from "@/components/hr/appraisals-card"
 import { contractTone } from "@/components/hr/hr-tones"
 import { monthName } from "@/components/hr/payslip"
 import { formatMoney } from "@/lib/format"
 import { formatDate } from "@/lib/time"
 import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
 import { hrHome } from "@/server/modules/hr/home"
+import { appraisals, onboarding } from "@/server/modules/hr/reviews"
 
 export const metadata: Metadata = { title: "HR overview" }
 
 async function Overview() {
   const ctx = await getContext()
-  const h = await hrHome(ctx)
+  const [h, joiners, reviews, canEdit] = await Promise.all([
+    hrHome(ctx),
+    onboarding(ctx),
+    appraisals(ctx),
+    canDo(ctx, "staff", "full"),
+  ])
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -112,6 +120,46 @@ async function Overview() {
         <div className="grid content-start gap-4">
           <Card>
             <CardContent>
+              <SectionTitle
+                title="Onboarding"
+                description="Steps still open for each person."
+              />
+              {joiners.length ? (
+                <ul className="grid gap-3 text-sm">
+                  {joiners.map((p) => (
+                    <li key={p.userId}>
+                      <Link
+                        href={p.href}
+                        className="font-medium hover:underline"
+                      >
+                        {p.name}
+                      </Link>
+                      <span className="block text-xs text-muted-foreground">
+                        {p.designation}
+                      </span>
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {p.missing.map((step) => (
+                          <StatusBadge
+                            key={step}
+                            status={step}
+                            tone="warning"
+                          />
+                        ))}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {h.headcount
+                    ? "Everyone has a login, contract, signed copy, salary account and documents."
+                    : "Staff and trainers with a login appear here."}
+                </p>
+              )}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent>
               <SectionTitle title="Headcount by department" />
               {h.byDepartment.length ? (
                 <ul className="grid gap-2 text-sm">
@@ -150,6 +198,9 @@ async function Overview() {
           )}
         </div>
       </div>
+      <div className="mt-4">
+        <AppraisalsCard view={reviews} canEdit={canEdit} />
+      </div>
     </>
   )
 }
@@ -159,7 +210,7 @@ export default function HrOverviewPage() {
     <>
       <PageHeader
         title="HR overview"
-        description="Headcount, attendance, leave, contracts and payroll at a glance."
+        description="Headcount, onboarding, contracts, appraisals, leave and payroll at a glance."
       />
       <Suspense fallback={<DetailSkeleton />}>
         <Overview />

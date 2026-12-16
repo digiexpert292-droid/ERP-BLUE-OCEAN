@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest"
 import {
+  brandFileUrl,
+  brandKeyFrom,
   buildKey,
   contentTypeFor,
   fileError,
+  LOGO_MAX_BYTES,
+  logoError,
   MAX_FILE_BYTES,
   parseKey,
   r2Config,
@@ -90,5 +94,36 @@ describe("storage rules", () => {
     )
     expect(() => r2Config({ VERCEL: "1" })).toThrow(/set the R2_\* keys/)
     expect(r2Config({ ...full, VERCEL: "1" })).not.toBeNull()
+  })
+})
+
+describe("logo files", () => {
+  it("takes small PNG, JPG and WebP images only", () => {
+    expect(logoError({ name: "logo.png", size: 2000 })).toBeNull()
+    expect(logoError({ name: "logo.WEBP", size: 2000 })).toBeNull()
+    expect(logoError({ name: "logo.svg", size: 2000 })).toMatch(/PNG, JPG/)
+    expect(logoError({ name: "logo.pdf", size: 2000 })).toMatch(/PNG, JPG/)
+    expect(logoError({ name: "logo.png", size: 0 })).toMatch(/empty/)
+    expect(logoError({ name: "logo.png", size: LOGO_MAX_BYTES + 1 })).toMatch(
+      /1 MB/,
+    )
+  })
+
+  it("reads the key back only from a brand file address", () => {
+    const key = buildKey({
+      tenantId: "t1",
+      area: "brand",
+      id: "abcdef1234",
+      name: "logo.png",
+    })
+    expect(brandKeyFrom(brandFileUrl(key))).toBe(key)
+    expect(brandKeyFrom("/logo.png")).toBeNull()
+    const other = buildKey({
+      tenantId: "t1",
+      area: "media",
+      id: "abcdef1234",
+      name: "logo.png",
+    })
+    expect(brandKeyFrom(brandFileUrl(other))).toBeNull()
   })
 })

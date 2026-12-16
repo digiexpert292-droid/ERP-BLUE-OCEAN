@@ -250,3 +250,40 @@ export type ContractRow = {
   fileKey?: string
   state: ContractState | "No contract"
 }
+
+// ---------- Onboarding & appraisals ----------
+
+/** What a new person needs before HR is done with them, in order. */
+export const onboardingSteps = [
+  "Login active",
+  "Contract",
+  "Signed copy",
+  "Salary account",
+  "Documents",
+] as const
+
+export type OnboardingStep = (typeof onboardingSteps)[number]
+
+/** The five things every yearly appraisal rates, 1 (poor) to 5 (excellent). */
+export const appraisalCriteria = [
+  "Quality of work",
+  "Punctuality & attendance",
+  "Teamwork",
+  "Communication",
+  "Initiative",
+] as const
+
+/** The appraisal year (July–June, like the financial year), e.g. "2026-27". */
+export function appraisalYear(today: string): string {
+  const y = Number(today.slice(0, 4))
+  const start = Number(today.slice(5, 7)) >= 7 ? y : y - 1
+  return `${start}-${String(start + 1).slice(2)}`
+}
+
+/** The average of the ratings to one decimal, or null with none given. */
+export function appraisalScore(ratings: number[]): number | null {
+  if (!ratings.length) return null
+  return (
+    Math.round((ratings.reduce((a, r) => a + r, 0) / ratings.length) * 10) / 10
+  )
+}

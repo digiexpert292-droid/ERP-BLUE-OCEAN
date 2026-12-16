@@ -242,8 +242,6 @@ const adminNav: NavGroup[] = [
         items: [
           { title: "Overview", href: "/admin/hr" },
           { title: "Recruitment", href: "/admin/hr/recruitment" },
-          { title: "Onboarding", href: "/admin/hr/onboarding" },
-          { title: "Appraisals", href: "/admin/hr/appraisals" },
           { title: "Documents", href: "/admin/hr/documents" },
           { title: "Staff attendance", href: "/admin/hr/attendance" },
           { title: "Leave requests", href: "/admin/hr/leave" },

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
+  appraisalScore,
+  appraisalYear,
   buildPayslip,
   contractState,
   DEFAULT_OFFICE,
@@ -83,5 +85,19 @@ describe("hr rules", () => {
     expect(slip.gross).toBe(60_000)
     expect(slip.tax).toBe(6000)
     expect(slip.net).toBe(54_000)
+  })
+})
+
+describe("appraisals", () => {
+  it("runs the appraisal year from July to June", () => {
+    expect(appraisalYear("2026-12-16")).toBe("2026-27")
+    expect(appraisalYear("2027-06-30")).toBe("2026-27")
+    expect(appraisalYear("2027-07-01")).toBe("2027-28")
+  })
+
+  it("averages the ratings to one decimal", () => {
+    expect(appraisalScore([4, 4, 5, 3, 4])).toBe(4)
+    expect(appraisalScore([5, 4, 4, 4, 4])).toBe(4.2)
+    expect(appraisalScore([])).toBeNull()
   })
 })

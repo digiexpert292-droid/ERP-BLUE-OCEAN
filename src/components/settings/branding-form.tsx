@@ -1,8 +1,8 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useRef, useState, useTransition } from "react"
 import Image from "next/image"
-import { ImageUp, RotateCcw } from "lucide-react"
+import { ImageUp, RotateCcw, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -12,7 +12,7 @@ import { SaveBar, TextField } from "@/components/settings/settings-forms"
 import { brandAccents } from "@/lib/settings-rules"
 import type { TenantBranding } from "@/lib/tenancy"
 import { cn } from "@/lib/utils"
-import { saveBranding } from "@/server/modules/settings/actions"
+import { saveBranding, saveLogo } from "@/server/modules/settings/actions"
 
 export type BrandingValues = {
   displayName: string
@@ -34,6 +34,7 @@ export function BrandingPreview({ value }: { value: BrandingValues }) {
         <div className="flex items-center gap-3 bg-sidebar p-3">
           <Image
             src={value.logo}
+            unoptimized
             alt=""
             width={32}
             height={32}
@@ -54,6 +55,7 @@ export function BrandingPreview({ value }: { value: BrandingValues }) {
         <div className="flex items-center gap-3 border-b pb-3">
           <Image
             src={value.logo}
+            unoptimized
             alt=""
             width={40}
             height={40}
@@ -105,6 +107,80 @@ export function AccentPicker({
   )
 }
 
+/** Upload or remove the logo; it saves at once, apart from the other fields. */
+function LogoField({
+  logo,
+  onChange,
+}: {
+  logo: string
+  onChange: (logo: string) => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const [pending, startSaving] = useTransition()
+  const custom = logo.startsWith("/api/brand/")
+
+  const send = (file: File | null) =>
+    startSaving(async () => {
+      const form = new FormData()
+      if (file) form.set("file", file)
+      const result = await saveLogo(form)
+      if (!result.ok) {
+        toast.error(result.error)
+        return
+      }
+      onChange(result.data.logo)
+      toast.success(file ? "Logo uploaded" : "Default logo back in place")
+    })
+
+  return (
+    <div className="flex flex-wrap items-center gap-4 rounded-xl border border-dashed p-4">
+      <Image
+        src={logo}
+        unoptimized
+        alt="Current logo"
+        width={56}
+        height={56}
+        className="size-14 rounded-lg border bg-white object-contain p-1"
+      />
+      <div className="min-w-0 flex-1 text-sm text-muted-foreground">
+        PNG, JPG or WebP, square, at least 256 px, up to 1 MB. Shows in the
+        sidebar, sign-in page and printed documents.
+      </div>
+      <div className="flex gap-2">
+        <input
+          ref={input}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          className="sr-only"
+          aria-label="Choose a logo"
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ""
+            if (file) send(file)
+          }}
+        />
+        <Button
+          variant="outline"
+          disabled={pending}
+          onClick={() => input.current?.click()}
+        >
+          <ImageUp /> {pending ? "Saving…" : "Upload logo"}
+        </Button>
+        {custom && (
+          <Button
+            variant="ghost"
+            disabled={pending}
+            onClick={() => send(null)}
+            aria-label="Remove logo"
+          >
+            <Trash2 />
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function BrandingForm({ initial }: { initial: BrandingValues }) {
   const [d, setD] = useState(initial)
   const [pending, startSaving] = useTransition()
@@ -112,7 +188,7 @@ export function BrandingForm({ initial }: { initial: BrandingValues }) {
 
   const save = () =>
     startSaving(async () => {
-      // The logo is not sent: uploads arrive with file storage.
+      // The logo saves on its own (LogoField).
       const result = await saveBranding({
         displayName: d.displayName,
         legalName: d.legalName,
@@ -187,11 +263,10 @@ export function BrandingForm({ initial }: { initial: BrandingValues }) {
             />
             <Field>
               <FieldLabel>Logo</FieldLabel>
-              <div className="flex items-center gap-3 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-                <ImageUp className="size-5 shrink-0" />
-                PNG or SVG, square, at least 256 px. Upload works once the
-                backend is connected.
-              </div>
+              <LogoField
+                logo={d.logo}
+                onChange={(logo) => setD({ ...d, logo })}
+              />
             </Field>
             <Field>
               <FieldLabel>Accent colour</FieldLabel>
@@ -203,7 +278,10 @@ export function BrandingForm({ initial }: { initial: BrandingValues }) {
           </CardContent>
         </Card>
         <div className="flex justify-between gap-2">
-          <Button variant="outline" onClick={() => setD(initial)}>
+          <Button
+            variant="outline"
+            onClick={() => setD({ ...initial, logo: d.logo })}
+          >
             <RotateCcw /> Reset
           </Button>
           <SaveBar onSave={save} pending={pending} />

@@ -3,7 +3,7 @@
 
 /** Where in the app a file belongs; each area decides who may read its files. */
 export type FileArea =
-  "lesson" | "material" | "submission" | "media" | "staff-document"
+  "lesson" | "material" | "submission" | "media" | "staff-document" | "brand"
 
 export const fileAreas: readonly FileArea[] = [
   "lesson",
@@ -11,6 +11,7 @@ export const fileAreas: readonly FileArea[] = [
   "submission",
   "media",
   "staff-document",
+  "brand",
 ]
 
 /**
@@ -71,6 +72,28 @@ export function fileError(file: { name: string; size: number }): string | null {
       .map((e) => e.toUpperCase())
       .join(", ")}.`
   return null
+}
+
+export const LOGO_MAX_BYTES = 1024 * 1024
+const logoExtensions = ["png", "jpg", "jpeg", "webp"]
+
+/** Why an image cannot be the institute logo, or null when it can. */
+export function logoError(file: { name: string; size: number }): string | null {
+  if (!logoExtensions.includes(extensionOf(file.name)))
+    return "Use a PNG, JPG or WebP image."
+  if (file.size <= 0) return "The file is empty."
+  if (file.size > LOGO_MAX_BYTES) return "The logo can be up to 1 MB."
+  return null
+}
+
+/** The public address a brand file (the logo) is served at. */
+export const brandFileUrl = (key: string) => `/api/brand/${key}`
+
+/** The key behind a brand file address, or null for any other address. */
+export function brandKeyFrom(url: string): string | null {
+  if (!url.startsWith("/api/brand/")) return null
+  const parsed = parseKey(url.slice("/api/brand/".length))
+  return parsed?.area === "brand" ? parsed.key : null
 }
 
 /** A file name safe to put in a key: letters, digits, dots, dashes, underscores. */

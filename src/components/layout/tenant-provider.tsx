@@ -94,6 +94,8 @@ export function TenantLogo({
   return (
     <Image
       src={t?.branding.logo ?? PRODUCT.icon}
+      // An uploaded logo is served ready to use from /api/brand.
+      unoptimized={t?.branding.logo.startsWith("/api/brand/")}
       alt={alt ?? t?.branding.legalName ?? PRODUCT.name}
       width={size}
       height={size}

@@ -59,8 +59,6 @@ describe("filterNav", () => {
     const screens = [
       "/admin/hr",
       "/admin/hr/recruitment",
-      "/admin/hr/onboarding",
-      "/admin/hr/appraisals",
       "/admin/hr/documents",
     ]
     const g = hrefs(filterNav(navigation.admin, growth))

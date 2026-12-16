@@ -274,6 +274,7 @@ async function InstitutePageContent({
               <div className="mb-5 flex items-center gap-4 rounded-xl bg-navy-900 p-4 text-white">
                 <Image
                   src={d.branding.logo}
+                  unoptimized
                   alt={d.branding.legalName}
                   width={48}
                   height={48}

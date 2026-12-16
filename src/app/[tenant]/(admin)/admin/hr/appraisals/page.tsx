@@ -1,13 +1,6 @@
-import type { Metadata } from "next"
-import { ComingLater } from "@/components/hr/coming-later"
+import { permanentRedirect } from "next/navigation"
 
-export const metadata: Metadata = { title: "Appraisals" }
-
-export default function AppraisalsPage() {
-  return (
-    <ComingLater
-      title="Appraisals"
-      description="Yearly reviews for staff and trainers."
-    />
-  )
+// Onboarding and appraisals now live on the HR overview; old links land there.
+export default function MovedToHrOverview() {
+  permanentRedirect("/admin/hr")
 }
