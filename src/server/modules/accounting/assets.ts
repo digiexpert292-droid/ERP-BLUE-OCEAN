@@ -19,7 +19,7 @@ import {
 import type { Context } from "@/server/context/context"
 import type { TenantDb, TenantTx } from "@/server/db/tenant-scope"
 import { requireBooks, write } from "./accounts"
-import { postEntry } from "./journal"
+import { postEntry, reverseEntryTx } from "./journal"
 
 // Fixed assets: the register, a monthly depreciation run (one voucher per
 // month, charged to each asset's cost centre) and disposals. The asset's
@@ -338,6 +338,69 @@ export function disposeAssetFor(
         data: { disposedOn: new Date(input.date) },
       })
       return { voucher: posted.number, gain: d.gain }
+    },
+    raw,
+  )
+}
+
+export const deleteAssetSchema = z.object({ id: z.string().min(1) })
+
+/**
+ * Deletes an asset entered by mistake: only before any depreciation run has
+ * covered it. Its purchase posting is reversed in the books.
+ */
+export function deleteAssetFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: deleteAssetSchema,
+      audit: (input) => ({
+        action: "delete",
+        module: "accounting",
+        recordType: "fixed_asset",
+        recordId: input.id,
+        summary: "Fixed asset deleted and its purchase posting reversed",
+      }),
+    },
+    async ({ tx }, { id }) => {
+      const asset = await tx.fixedAsset.findFirst({
+        where: { id },
+        select: { id: true, purchasedOn: true, disposedOn: true },
+      })
+      if (!asset) throw new ActionError("This asset no longer exists.")
+      if (asset.disposedOn)
+        throw new ActionError("A disposed asset stays on record.")
+      const bought = asset.purchasedOn.toISOString().slice(0, 7)
+      const depreciated = await tx.journalEntry.count({
+        where: {
+          source: "DEPRECIATION",
+          sourceId: { gte: bought },
+          reversedById: null,
+        },
+      })
+      if (depreciated)
+        throw new ActionError(
+          "Depreciation has already been run on this asset. Dispose of it instead.",
+        )
+      const posting = await tx.journalEntry.findFirst({
+        where: { source: "MANUAL", sourceId: asset.id, reversedById: null },
+        orderBy: { postedAt: "asc" },
+        select: { id: true },
+      })
+      if (posting)
+        await reverseEntryTx(
+          tx,
+          ctx,
+          posting.id,
+          campusToday(),
+          "asset deleted",
+        )
+      await tx.fixedAsset.delete({ where: { id } })
+      return { id }
     },
     raw,
   )

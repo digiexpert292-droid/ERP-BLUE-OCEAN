@@ -4,6 +4,7 @@ import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { Award, Pencil, Plus } from "lucide-react"
+import { DeleteButton } from "@/components/shared/delete-button"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { ChoiceField, InputField } from "@/components/shared/choice-field"
@@ -12,7 +13,10 @@ import { FormDialog } from "@/components/shared/form-dialog"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { formatMoney } from "@/lib/format"
 import { formatDate } from "@/lib/time"
-import { saveScholarship } from "@/server/modules/fees/actions"
+import {
+  deleteScholarship,
+  saveScholarship,
+} from "@/server/modules/fees/actions"
 import type {
   ScholarshipKind,
   ScholarshipRow,
@@ -137,14 +141,22 @@ export function ScholarshipsManager({
                     tone={s.expired ? "neutral" : "success"}
                   />
                   {canEdit && (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Edit ${s.name}`}
-                      onClick={() => open(toDraft(s))}
-                    >
-                      <Pencil />
-                    </Button>
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Edit ${s.name}`}
+                        onClick={() => open(toDraft(s))}
+                      >
+                        <Pencil />
+                      </Button>
+                      <DeleteButton
+                        size="icon"
+                        what="scholarship"
+                        name={s.name}
+                        remove={() => deleteScholarship({ id: s.id })}
+                      />
+                    </>
                   )}
                 </div>
               </div>

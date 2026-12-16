@@ -12,6 +12,7 @@ import { makeMember } from "@/test/factories"
 import {
   activeFeePlans,
   createFeePlanFor,
+  deleteFeePlanFor,
   listFeePlans,
   updateFeePlanFor,
 } from "./plans"
@@ -161,6 +162,14 @@ describe("fee plans", () => {
       name: "HNC Computing 2090",
       active: false,
     })
+    const kept = await deleteFeePlanFor(admin, { id })
+    expect(!kept.ok && kept.error).toMatch(/Switch it off instead/)
+  })
+
+  it("deletes a plan no invoice uses", async () => {
+    const id = await addPlan({ name: "Spare plan" })
+    expect(await deleteFeePlanFor(admin, { id })).toMatchObject({ ok: true })
+    expect(await prisma.feePlan.count({ where: { id } })).toBe(0)
   })
 
   it("does not offer inactive plans", async () => {

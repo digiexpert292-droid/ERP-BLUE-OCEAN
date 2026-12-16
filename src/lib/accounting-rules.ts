@@ -500,7 +500,7 @@ export function closingEntry(
   }
 }
 
-const expenseCodes: Record<string, string> = {
+export const expenseCodes: Record<string, string> = {
   "Rent & utilities": "5300",
   "Awarding body fees": "5310",
   Marketing: "5320",
@@ -531,6 +531,14 @@ export const accountCodes = {
 
 const isCash = (method: string) => method === "Cash"
 const rupees = Math.round
+
+/** Account codes the app posts to by itself; they can be switched off but never deleted. */
+export function isSystemAccount(code: string): boolean {
+  return (
+    Object.values(accountCodes).includes(code) ||
+    Object.values(expenseCodes).includes(code)
+  )
+}
 
 export const postings = {
   /** Dr Cash/Bank, Cr Fee income. */

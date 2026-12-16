@@ -4,6 +4,7 @@ import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import { CalendarClock, ListTree, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
+import { DeleteButton } from "@/components/shared/delete-button"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -47,6 +48,7 @@ import {
 import type { CentreOption as CostCentre } from "@/components/accounting/voucher-editor"
 import type { ActionResult } from "@/server/actions/define-action"
 import {
+  deleteAsset,
   disposeAsset,
   runDepreciation,
   saveAsset,
@@ -207,13 +209,21 @@ export function FixedAssets({
                             <ListTree /> Schedule
                           </Button>
                           {canEdit && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setDisposing(a)}
-                            >
-                              <Trash2 /> Dispose
-                            </Button>
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setDisposing(a)}
+                              >
+                                <Trash2 /> Dispose
+                              </Button>
+                              <DeleteButton
+                                size="icon"
+                                what="asset"
+                                name={`${a.tag} ${a.name} (only before any depreciation; its purchase posting is reversed)`}
+                                remove={() => deleteAsset({ id: a.id })}
+                              />
+                            </>
                           )}
                         </>
                       )}

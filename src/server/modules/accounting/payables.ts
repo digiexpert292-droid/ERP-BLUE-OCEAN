@@ -14,7 +14,7 @@ import {
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import { requireBooks, write } from "./accounts"
-import { postEntry } from "./journal"
+import { postEntry, reverseEntryTx } from "./journal"
 
 // Payables: vendors and their bills. A bill posts Dr its expense account,
 // Cr Accounts payable; paying it (in part or full) posts Dr Accounts payable,
@@ -333,6 +333,103 @@ export function payBillFor(
         voucher: posted.number,
         status: status === "PAID" ? "Paid" : "Part paid",
       }
+    },
+    raw,
+  )
+}
+
+export const deleteVendorSchema = z.object({ id: z.string().min(1) })
+
+/** Deletes a vendor with no bills. */
+export function deleteVendorFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: deleteVendorSchema,
+      audit: (input) => ({
+        action: "delete",
+        module: "accounting",
+        recordType: "vendor",
+        recordId: input.id,
+        summary: "Vendor deleted",
+      }),
+    },
+    async ({ tx }, { id }) => {
+      const vendor = await tx.vendor.findFirst({
+        where: { id },
+        select: { id: true, _count: { select: { bills: true } } },
+      })
+      if (!vendor) throw new ActionError("This vendor no longer exists.")
+      if (vendor._count.bills)
+        throw new ActionError(
+          "This vendor has bills, so it can't be deleted. Delete its unpaid bills first.",
+        )
+      await tx.vendor.delete({ where: { id } })
+      return { id }
+    },
+    raw,
+  )
+}
+
+export const deleteBillSchema = z.object({ id: z.string().min(1) })
+
+/**
+ * Deletes a bill nothing has been paid on: its posting is reversed in the
+ * books (the reversal keeps the history), then the bill goes.
+ */
+export function deleteBillFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: deleteBillSchema,
+      audit: (input) => ({
+        action: "delete",
+        module: "accounting",
+        recordType: "bill",
+        recordId: input.id,
+        summary: "Unpaid bill deleted and its posting reversed",
+      }),
+    },
+    async ({ tx }, { id }) => {
+      const bill = await tx.bill.findFirst({
+        where: { id },
+        select: {
+          id: true,
+          date: true,
+          _count: { select: { payments: true } },
+        },
+      })
+      if (!bill) throw new ActionError("This bill no longer exists.")
+      if (bill._count.payments)
+        throw new ActionError(
+          "Part of this bill is already paid, so it can't be deleted.",
+        )
+      const posting = await tx.journalEntry.findFirst({
+        where: { source: "BILLS", sourceId: bill.id, reversedById: null },
+        orderBy: { postedAt: "asc" },
+        select: { id: true },
+      })
+      if (posting) {
+        const today = campusToday()
+        const billDay = bill.date.toISOString().slice(0, 10)
+        await reverseEntryTx(
+          tx,
+          ctx,
+          posting.id,
+          billDay > today ? billDay : today,
+          "bill deleted",
+        )
+      }
+      await tx.bill.delete({ where: { id } })
+      return { id }
     },
     raw,
   )

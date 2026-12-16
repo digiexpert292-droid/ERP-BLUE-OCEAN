@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Pencil, Plus, Wallet } from "lucide-react"
 import { toast } from "sonner"
+import { DeleteButton } from "@/components/shared/delete-button"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import {
@@ -45,7 +46,11 @@ import { formatMoney, type Currency } from "@/lib/format"
 import { formatDate } from "@/lib/time"
 import { useTenant } from "@/components/layout/tenant-provider"
 import type { FeePlanView, PlanCourse } from "@/server/modules/fees/plans"
-import { createFeePlan, updateFeePlan } from "@/server/modules/fees/actions"
+import {
+  createFeePlan,
+  deleteFeePlan,
+  updateFeePlan,
+} from "@/server/modules/fees/actions"
 
 /** A plan being added or edited; `invoices` > 0 locks its amounts. */
 type Draft = FeePlan & { invoices: number }
@@ -253,14 +258,22 @@ export function FeePlansManager({
                       </TableCell>
                       <TableCell>
                         {canEdit && (
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`Edit ${p.name}`}
-                            onClick={() => setDraft(p)}
-                          >
-                            <Pencil />
-                          </Button>
+                          <div className="flex gap-1">
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={`Edit ${p.name}`}
+                              onClick={() => setDraft(p)}
+                            >
+                              <Pencil />
+                            </Button>
+                            <DeleteButton
+                              size="icon"
+                              what="fee plan"
+                              name={p.name}
+                              remove={() => deleteFeePlan({ id: p.id })}
+                            />
+                          </div>
                         )}
                       </TableCell>
                     </TableRow>

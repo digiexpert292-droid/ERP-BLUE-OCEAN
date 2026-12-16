@@ -12,6 +12,7 @@ import {
   Wallet,
 } from "lucide-react"
 import { toast } from "sonner"
+import { DeleteButton } from "@/components/shared/delete-button"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -32,9 +33,15 @@ import {
   accountTypeTone,
   formatAmount,
 } from "@/components/accounting/shared"
-import { accountError, accountTypes } from "@/lib/accounting-rules"
+import {
+  accountError,
+  accountTypes,
+  isSystemAccount,
+} from "@/lib/accounting-rules"
 import type { ActionResult } from "@/server/actions/define-action"
 import {
+  deleteAccount,
+  deleteCostCentre,
   postEarlier,
   saveAccount,
   saveCostCentre,
@@ -292,6 +299,14 @@ export function ChartOfAccounts({
                                 <Ban /> Switch off
                               </Button>
                             )}
+                            {!isSystemAccount(r.code) && (
+                              <DeleteButton
+                                size="icon"
+                                what="account"
+                                name={`${r.code} ${r.name}`}
+                                remove={() => deleteAccount({ code: r.code })}
+                              />
+                            )}
                           </div>
                         )}
                       </TableCell>
@@ -422,14 +437,22 @@ export function CostCentres({
                     </TableCell>
                     <TableCell>
                       {canEdit && (
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Edit ${c.code}`}
-                          onClick={() => setDraft({ ...c })}
-                        >
-                          <Pencil />
-                        </Button>
+                        <div className="flex gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Edit ${c.code}`}
+                            onClick={() => setDraft({ ...c })}
+                          >
+                            <Pencil />
+                          </Button>
+                          <DeleteButton
+                            size="icon"
+                            what="cost centre"
+                            name={`${c.code} ${c.name}`}
+                            remove={() => deleteCostCentre({ id: c.id })}
+                          />
+                        </div>
                       )}
                     </TableCell>
                   </TableRow>

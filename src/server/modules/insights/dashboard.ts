@@ -84,7 +84,7 @@ export async function financeApprovals(
     {
       label: "Refund requests",
       count: refunds,
-      href: "/admin/finance/refunds",
+      href: "/admin/finance/payments?tab=refunds",
     },
   ]
 }
@@ -114,7 +114,7 @@ export function dashboardAlerts(
       tone: "danger",
       title: `${overdue.students} ${overdue.students === 1 ? "student has" : "students have"} overdue fees`,
       detail: `PKR ${overdue.amount.toLocaleString("en-US")} past the due date`,
-      href: "/admin/finance/defaulters",
+      href: "/admin/finance/dues?tab=defaulters",
     })
   if (insights.attendance.low > 0)
     list.push({

@@ -1,5 +1,7 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
+import { PageTabs } from "@/components/shared/page-tabs"
+import { DefaultersTab } from "./defaulters-tab"
 import Link from "next/link"
 import { AlertTriangle, CalendarClock, Gavel, WalletCards } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
@@ -15,7 +17,7 @@ import { getContext } from "@/server/context/context"
 import { canDo } from "@/server/guards/guards"
 import { listDues, type DueRow } from "@/server/modules/fees/dues"
 
-export const metadata: Metadata = { title: "Dues & overdue" }
+export const metadata: Metadata = { title: "Dues & defaulters" }
 
 const pkr = (
   list: DueRow[],
@@ -120,15 +122,27 @@ async function Dues() {
   )
 }
 
-export default function DuesPage() {
+export default function DuesPage({
+  searchParams,
+}: PageProps<"/[tenant]/admin/finance/dues">) {
   return (
     <>
       <PageHeader
-        title="Dues & overdue"
-        description="Unpaid instalments by urgency, with late fees and reminder rules."
+        title="Dues & defaulters"
+        description="Unpaid instalments by urgency, late fees, and the students behind on fees."
       />
       <Suspense fallback={<DetailSkeleton />}>
-        <Dues />
+        <PageTabs
+          searchParams={searchParams}
+          tabs={[
+            { value: "dues", label: "Dues", content: <Dues /> },
+            {
+              value: "defaulters",
+              label: "Defaulters",
+              content: <DefaultersTab />,
+            },
+          ]}
+        />
       </Suspense>
     </>
   )

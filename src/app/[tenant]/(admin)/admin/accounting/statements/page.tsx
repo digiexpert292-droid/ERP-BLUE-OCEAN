@@ -1,5 +1,8 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
+import { PageTabs } from "@/components/shared/page-tabs"
+import { BudgetsTab } from "./budgets-tab"
+import { LedgerTab } from "./ledger-tab"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { FinancialStatements } from "@/components/accounting/financial-statements"
@@ -10,7 +13,7 @@ import { getContext } from "@/server/context/context"
 import { listFinancialYears } from "@/server/modules/accounting/accounts"
 import { ledgerScreenData } from "@/server/modules/accounting/ledger-data"
 
-export const metadata: Metadata = { title: "Financial statements" }
+export const metadata: Metadata = { title: "Statements & ledger" }
 
 async function Statements() {
   const ctx = await getContext()
@@ -38,15 +41,32 @@ async function Statements() {
   )
 }
 
-export default function StatementsPage() {
+export default function StatementsPage({
+  searchParams,
+}: PageProps<"/[tenant]/admin/accounting/statements">) {
   return (
     <>
       <PageHeader
-        title="Financial statements"
-        description="Trial balance, profit & loss and balance sheet, straight from the vouchers. Amounts are in PKR."
+        title="Statements & ledger"
+        description="Trial balance, profit & loss, balance sheet, any account's ledger, and budgets. Amounts are in PKR."
       />
       <Suspense fallback={<DetailSkeleton />}>
-        <Statements />
+        <PageTabs
+          searchParams={searchParams}
+          tabs={[
+            {
+              value: "statements",
+              label: "Statements",
+              content: <Statements />,
+            },
+            {
+              value: "ledger",
+              label: "General ledger",
+              content: <LedgerTab />,
+            },
+            { value: "budgets", label: "Budgets", content: <BudgetsTab /> },
+          ]}
+        />
       </Suspense>
     </>
   )

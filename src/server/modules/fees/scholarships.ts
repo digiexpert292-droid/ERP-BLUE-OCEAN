@@ -389,3 +389,40 @@ export async function scholarshipStudents(
     select: { id: true, studentNo: true, name: true },
   })
 }
+
+export const deleteScholarshipSchema = z.object({ id: z.string().min(1) })
+
+/**
+ * Deletes a scholarship. Discounts it already gave stay on the invoices;
+ * new invoices no longer get it.
+ */
+export function deleteScholarshipFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      input: deleteScholarshipSchema,
+      module: "fees",
+      permission: { module: "fees", level: "full" },
+      audit: (input) => ({
+        action: "delete",
+        module: "fees",
+        recordType: "scholarship",
+        recordId: input.id,
+        summary: "Scholarship deleted",
+      }),
+    },
+    async ({ tx }, { id }) => {
+      const found = await tx.scholarship.findFirst({
+        where: { id },
+        select: { id: true },
+      })
+      if (!found) throw new ActionError("This scholarship no longer exists.")
+      await tx.scholarship.delete({ where: { id } })
+      return { id }
+    },
+    raw,
+  )
+}

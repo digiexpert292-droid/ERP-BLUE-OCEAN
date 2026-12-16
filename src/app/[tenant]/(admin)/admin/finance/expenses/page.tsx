@@ -1,5 +1,7 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
+import { PageTabs } from "@/components/shared/page-tabs"
+import { BillsTab } from "./bills-tab"
 import { CalendarRange, Receipt, TrendingDown } from "lucide-react"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
@@ -12,7 +14,7 @@ import { getContext } from "@/server/context/context"
 import { canDo } from "@/server/guards/guards"
 import { listExpenses } from "@/server/modules/accounting/expenses"
 
-export const metadata: Metadata = { title: "Expenses" }
+export const metadata: Metadata = { title: "Expenses & bills" }
 
 const monthBefore = (month: string) => {
   const [y, m] = month.split("-").map(Number) as [number, number]
@@ -67,15 +69,27 @@ async function Expenses() {
   )
 }
 
-export default function ExpensesPage() {
+export default function ExpensesPage({
+  searchParams,
+}: PageProps<"/[tenant]/admin/finance/expenses">) {
   return (
     <>
       <PageHeader
-        title="Expenses"
-        description="Rent, utilities, awarding body fees, marketing and other running costs. Each one posts to the books."
+        title="Expenses & bills"
+        description="Running costs paid now, and vendor bills to pay later. Each one posts to the books."
       />
       <Suspense fallback={<DetailSkeleton />}>
-        <Expenses />
+        <PageTabs
+          searchParams={searchParams}
+          tabs={[
+            { value: "expenses", label: "Expenses", content: <Expenses /> },
+            {
+              value: "bills",
+              label: "Bills & vendors",
+              content: <BillsTab />,
+            },
+          ]}
+        />
       </Suspense>
     </>
   )

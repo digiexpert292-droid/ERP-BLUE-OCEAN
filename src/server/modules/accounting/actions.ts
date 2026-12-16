@@ -5,14 +5,27 @@ import { getContext } from "@/server/context/context"
 import {
   saveAccountFor,
   saveCostCentreFor,
+  deleteAccountFor,
+  deleteCostCentreFor,
   setUpStandardChartFor,
 } from "./accounts"
-import { disposeAssetFor, runDepreciationFor, saveAssetFor } from "./assets"
+import {
+  deleteAssetFor,
+  disposeAssetFor,
+  runDepreciationFor,
+  saveAssetFor,
+} from "./assets"
 import { importStatementFor, postBankChargesFor } from "./bank"
 import { saveBudgetsFor } from "./budgets"
 import { recordExpenseFor, voidExpenseFor } from "./expenses"
 import { postVoucherFor, reverseEntryFor } from "./journal"
-import { payBillFor, recordBillFor, saveVendorFor } from "./payables"
+import {
+  deleteBillFor,
+  deleteVendorFor,
+  payBillFor,
+  recordBillFor,
+  saveVendorFor,
+} from "./payables"
 import { closeYearFor } from "./year-close"
 import { postEarlierFor, type CatchUp } from "./postings"
 
@@ -120,4 +133,34 @@ export async function closeYear(
   raw: unknown,
 ): Promise<ActionResult<{ voucher: string; profit: number; next: string }>> {
   return closeYearFor(await getContext(), raw)
+}
+
+export async function deleteAccount(
+  raw: unknown,
+): Promise<ActionResult<{ code: string }>> {
+  return deleteAccountFor(await getContext(), raw)
+}
+
+export async function deleteCostCentre(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return deleteCostCentreFor(await getContext(), raw)
+}
+
+export async function deleteVendor(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return deleteVendorFor(await getContext(), raw)
+}
+
+export async function deleteBill(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return deleteBillFor(await getContext(), raw)
+}
+
+export async function deleteAsset(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return deleteAssetFor(await getContext(), raw)
 }

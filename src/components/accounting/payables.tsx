@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
-import { Banknote, Plus, UserPlus } from "lucide-react"
+import { Banknote, Pencil, Plus, UserPlus } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ChoiceField, InputField } from "@/components/shared/choice-field"
+import { DeleteButton } from "@/components/shared/delete-button"
 import { FormDialog } from "@/components/shared/form-dialog"
 import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
 import {
@@ -33,6 +34,8 @@ import {
 } from "@/lib/accounting-rules"
 import type { ActionResult } from "@/server/actions/define-action"
 import {
+  deleteBill,
+  deleteVendor,
   payBill,
   recordBill,
   saveVendor,
@@ -79,7 +82,7 @@ export function Payables({
   const router = useRouter()
   const [saving, start] = useTransition()
   const [adding, setAdding] = useState(false)
-  const [addingVendor, setAddingVendor] = useState(false)
+  const [vendorDraft, setVendorDraft] = useState<Vendor | "new" | null>(null)
   const [paying, setPaying] = useState<Bill | null>(null)
   const vendorName = (id: string) =>
     vendors.find((v) => v.id === id)?.name ?? id
@@ -133,7 +136,7 @@ export function Payables({
         </TabsList>
         {canEdit && (
           <div className="ms-auto flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => setAddingVendor(true)}>
+            <Button variant="outline" onClick={() => setVendorDraft("new")}>
               <UserPlus /> Add vendor
             </Button>
             <Button
@@ -193,13 +196,23 @@ export function Payables({
                       </TableCell>
                       <TableCell className="text-end">
                         {canEdit && status !== "Paid" && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setPaying(b)}
-                          >
-                            <Banknote /> Pay
-                          </Button>
+                          <div className="flex justify-end gap-1">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setPaying(b)}
+                            >
+                              <Banknote /> Pay
+                            </Button>
+                            {b.paid === 0 && (
+                              <DeleteButton
+                                size="icon"
+                                what="bill"
+                                name={`Bill ${b.number} from ${vendorName(b.vendorId)} (its posting is reversed in the books)`}
+                                remove={() => deleteBill({ id: b.id })}
+                              />
+                            )}
+                          </div>
                         )}
                       </TableCell>
                     </TableRow>
@@ -222,6 +235,7 @@ export function Payables({
                   <TableHead>NTN</TableHead>
                   <TableHead className="text-end">Open bills</TableHead>
                   <TableHead className="text-end">Outstanding</TableHead>
+                  {canEdit && <TableHead className="w-20" />}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -240,6 +254,26 @@ export function Payables({
                     <TableCell className="text-end">
                       <Amount value={totalOf(buckets)} />
                     </TableCell>
+                    {canEdit && (
+                      <TableCell>
+                        <div className="flex justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Edit ${vendor.name}`}
+                            onClick={() => setVendorDraft(vendor)}
+                          >
+                            <Pencil />
+                          </Button>
+                          <DeleteButton
+                            size="icon"
+                            what="vendor"
+                            name={vendor.name}
+                            remove={() => deleteVendor({ id: vendor.id })}
+                          />
+                        </div>
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))}
               </TableBody>
@@ -352,16 +386,17 @@ export function Payables({
           }
         />
       )}
-      {addingVendor && (
-        <AddVendorDialog
+      {vendorDraft && (
+        <VendorDialog
+          vendor={vendorDraft === "new" ? null : vendorDraft}
           saving={saving}
-          onClose={() => setAddingVendor(false)}
+          onClose={() => setVendorDraft(null)}
           onSave={(v) =>
             run(
               () => saveVendor(v),
               () => {
-                toast.success(`Vendor ${v.name} added`)
-                setAddingVendor(false)
+                toast.success(`Vendor ${v.name} ${v.id ? "updated" : "added"}`)
+                setVendorDraft(null)
               },
             )
           }
@@ -371,28 +406,37 @@ export function Payables({
   )
 }
 
-function AddVendorDialog({
+function VendorDialog({
+  vendor,
   saving,
   onClose,
   onSave,
 }: {
+  vendor: Vendor | null
   saving: boolean
   onClose: () => void
   onSave: (v: {
+    id: string
     name: string
     phone: string
     email: string
     ntn: string
   }) => void
 }) {
-  const [d, setD] = useState({ name: "", phone: "", email: "", ntn: "" })
+  const [d, setD] = useState({
+    id: vendor?.id ?? "",
+    name: vendor?.name ?? "",
+    phone: vendor?.phone ?? "",
+    email: vendor?.email ?? "",
+    ntn: vendor?.ntn ?? "",
+  })
   return (
     <FormDialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title="Add vendor"
+      title={vendor ? `Edit ${vendor.name}` : "Add vendor"}
       description="Bills from this vendor post to Accounts payable."
-      saveLabel={saving ? "Saving…" : "Add vendor"}
+      saveLabel={saving ? "Saving…" : vendor ? "Save changes" : "Add vendor"}
       onSave={() => d.name.trim().length >= 2 && onSave(d)}
     >
       <InputField

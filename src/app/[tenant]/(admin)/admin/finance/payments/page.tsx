@@ -1,5 +1,7 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
+import { PageTabs } from "@/components/shared/page-tabs"
+import { RefundsTab } from "./refunds-tab"
 import { Banknote, CalendarDays, Receipt, Smartphone } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
@@ -13,7 +15,7 @@ import { campusToday } from "@/lib/time"
 import { getContext } from "@/server/context/context"
 import { listPayments } from "@/server/modules/fees/payments"
 
-export const metadata: Metadata = { title: "Payments" }
+export const metadata: Metadata = { title: "Payments & refunds" }
 
 async function Payments() {
   const ctx = await getContext()
@@ -65,12 +67,14 @@ async function Payments() {
   )
 }
 
-export default function PaymentsPage() {
+export default function PaymentsPage({
+  searchParams,
+}: PageProps<"/[tenant]/admin/finance/payments">) {
   return (
     <>
       <PageHeader
-        title="Payments"
-        description="Every fee payment with its receipt. Click a receipt to view or print it."
+        title="Payments & refunds"
+        description="Every fee payment with its receipt, and refunds from request to payout."
         actions={
           <Suspense fallback={null}>
             <RecordPaymentAction />
@@ -78,7 +82,13 @@ export default function PaymentsPage() {
         }
       />
       <Suspense fallback={<DetailSkeleton />}>
-        <Payments />
+        <PageTabs
+          searchParams={searchParams}
+          tabs={[
+            { value: "payments", label: "Payments", content: <Payments /> },
+            { value: "refunds", label: "Refunds", content: <RefundsTab /> },
+          ]}
+        />
       </Suspense>
     </>
   )

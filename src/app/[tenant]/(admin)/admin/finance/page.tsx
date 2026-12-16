@@ -61,12 +61,12 @@ async function Overview() {
     },
     {
       label: "Refund requests",
-      href: "/admin/finance/refunds",
+      href: "/admin/finance/payments?tab=refunds",
       count: f.pending.refunds,
     },
     {
       label: "Refunds to pay out",
-      href: "/admin/finance/refunds",
+      href: "/admin/finance/payments?tab=refunds",
       count: f.pending.refundsToPay,
     },
   ]

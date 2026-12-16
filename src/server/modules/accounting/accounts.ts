@@ -5,6 +5,7 @@ import {
   accountTypes,
   balanceOf,
   financialYearFor,
+  isSystemAccount,
   standardChart,
   standardCostCentres,
   type AccountType,
@@ -342,6 +343,103 @@ export function saveCostCentreFor(
         data: { tenantId: ctx.tenantId, ...data },
         select: { id: true },
       })
+    },
+    raw,
+  )
+}
+
+export const deleteAccountSchema = z.object({ code: z.string().min(1) })
+
+/**
+ * Deletes an account nothing has used yet (a typo, a duplicate). An account
+ * with postings, a budget or a bank statement keeps its history: switch it
+ * off instead. The app's own accounts are never deleted.
+ */
+export function deleteAccountFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ code: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: deleteAccountSchema,
+      audit: (input) => ({
+        action: "delete",
+        module: "accounting",
+        recordType: "ledger_account",
+        recordId: input.code,
+        summary: `Account ${input.code} deleted`,
+      }),
+    },
+    async ({ tx }, { code }) => {
+      const account = await tx.ledgerAccount.findFirst({
+        where: { code },
+        select: { id: true },
+      })
+      if (!account) throw new ActionError("This account no longer exists.")
+      if (isSystemAccount(code))
+        throw new ActionError(
+          "The app posts to this account by itself, so it can't be deleted. Mark it inactive instead.",
+        )
+      const [lines, budgets, statement, heads] = await Promise.all([
+        tx.journalLine.count({
+          where: { accountCode: code, entry: { tenantId: ctx.tenantId } },
+        }),
+        tx.budget.count({ where: { accountCode: code } }),
+        tx.bankStatementLine.count({ where: { accountCode: code } }),
+        tx.feeHead.count({ where: { accountCode: code } }),
+      ])
+      if (lines + budgets + statement + heads > 0)
+        throw new ActionError(
+          "This account is already used in the books. Mark it inactive instead.",
+        )
+      await tx.ledgerAccount.delete({ where: { id: account.id } })
+      return { code }
+    },
+    raw,
+  )
+}
+
+export const deleteCostCentreSchema = z.object({ id: z.string().min(1) })
+
+/** Deletes a cost centre that no voucher, asset or budget uses. */
+export function deleteCostCentreFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: deleteCostCentreSchema,
+      audit: (input) => ({
+        action: "delete",
+        module: "accounting",
+        recordType: "cost_centre",
+        recordId: input.id,
+        summary: "Cost centre deleted",
+      }),
+    },
+    async ({ tx }, { id }) => {
+      const centre = await tx.costCentre.findFirst({
+        where: { id },
+        select: { id: true },
+      })
+      if (!centre) throw new ActionError("This cost centre no longer exists.")
+      const [lines, assets, budgets] = await Promise.all([
+        tx.journalLine.count({
+          where: { costCentreId: id, entry: { tenantId: ctx.tenantId } },
+        }),
+        tx.fixedAsset.count({ where: { costCentreId: id } }),
+        tx.budget.count({ where: { costCentreId: id } }),
+      ])
+      if (lines + assets + budgets > 0)
+        throw new ActionError(
+          "Vouchers, assets or budgets use this cost centre, so it can't be deleted.",
+        )
+      await tx.costCentre.delete({ where: { id } })
+      return { id }
     },
     raw,
   )

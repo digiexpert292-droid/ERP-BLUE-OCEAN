@@ -34,7 +34,8 @@ export function DeleteButton({
   remove: () => Promise<ActionResult<unknown>>
   /** Where to go once deleted; stays on the page (refreshed) when left out. */
   after?: string
-  size?: "default" | "sm"
+  /** "icon" shows only the bin, for a table row. */
+  size?: "default" | "sm" | "icon"
   label?: string
 }) {
   const router = useRouter()
@@ -56,14 +57,26 @@ export function DeleteButton({
 
   return (
     <>
-      <Button
-        variant="outline"
-        size={size}
-        className="text-destructive hover:text-destructive"
-        onClick={() => setOpen(true)}
-      >
-        <Trash2 /> {label}
-      </Button>
+      {size === "icon" ? (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`${label} ${name}`}
+          className="text-destructive hover:text-destructive"
+          onClick={() => setOpen(true)}
+        >
+          <Trash2 />
+        </Button>
+      ) : (
+        <Button
+          variant="outline"
+          size={size}
+          className="text-destructive hover:text-destructive"
+          onClick={() => setOpen(true)}
+        >
+          <Trash2 /> {label}
+        </Button>
+      )}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>

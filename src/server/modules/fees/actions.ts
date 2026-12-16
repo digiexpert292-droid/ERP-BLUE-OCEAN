@@ -23,10 +23,11 @@ import { recordPaymentFor, voidReceiptFor } from "./payments"
 import {
   previewPolicyDiscounts,
   saveScholarshipFor,
+  deleteScholarshipFor,
   saveSiblingPolicyFor,
   type PolicyDiscount,
 } from "./scholarships"
-import { createFeePlanFor, updateFeePlanFor } from "./plans"
+import { createFeePlanFor, deleteFeePlanFor, updateFeePlanFor } from "./plans"
 
 export async function createFeePlan(
   raw: unknown,
@@ -141,4 +142,16 @@ export async function closeDay(
   raw: unknown,
 ): Promise<ActionResult<{ id: string; total: number; variance: number }>> {
   return closeDayFor(await getContext(), raw)
+}
+
+export async function deleteFeePlan(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return deleteFeePlanFor(await getContext(), raw)
+}
+
+export async function deleteScholarship(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return deleteScholarshipFor(await getContext(), raw)
 }

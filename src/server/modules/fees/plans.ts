@@ -298,3 +298,40 @@ export function updateFeePlanFor(
     raw,
   )
 }
+
+export const deleteFeePlanSchema = z.object({ id: z.string().min(1) })
+
+/** Deletes a fee plan no invoice uses; a used plan can only be switched off. */
+export function deleteFeePlanFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: deleteFeePlanSchema,
+      audit: (input) => ({
+        action: "delete",
+        module: "fees",
+        recordType: "fee_plan",
+        recordId: input.id,
+        summary: "Fee plan deleted",
+      }),
+    },
+    async ({ tx }, { id }) => {
+      const plan = await tx.feePlan.findFirst({
+        where: { id },
+        select: { id: true, _count: { select: { invoices: true } } },
+      })
+      if (!plan) throw new ActionError("This fee plan no longer exists.")
+      if (plan._count.invoices)
+        throw new ActionError(
+          "Invoices already use this fee plan. Switch it off instead, so no new student gets it.",
+        )
+      await tx.feePlan.delete({ where: { id } })
+      return { id }
+    },
+    raw,
+  )
+}
