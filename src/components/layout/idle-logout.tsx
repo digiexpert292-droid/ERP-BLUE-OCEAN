@@ -13,6 +13,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { authClient } from "@/lib/auth-client"
+import {
+  IDLE_STAMP_KEY,
+  idleState,
+  parseStamp,
+  secondsLeft,
+} from "@/lib/idle-rules"
 
 const ACTIVITY_EVENTS = [
   "mousemove",
@@ -29,61 +35,98 @@ type IdleLogoutProps = {
   warningSeconds?: number
 }
 
-/** Plan security rule: automatic logout after inactivity, with a short warning first. */
+function readStamp(): number | null {
+  try {
+    return parseStamp(localStorage.getItem(IDLE_STAMP_KEY))
+  } catch {
+    return null
+  }
+}
+
+function writeStamp(at: number) {
+  try {
+    localStorage.setItem(IDLE_STAMP_KEY, String(at))
+  } catch {
+    // Storage blocked (private mode): this tab keeps its own clock.
+  }
+}
+
+/**
+ * Plan security rule: automatic logout after inactivity, with a short warning
+ * first. The clock is shared by every open tab (see idle-rules), and it runs
+ * on real time, so a sleeping laptop or a throttled background tab still
+ * counts correctly.
+ */
 export function IdleLogout({
   idleMinutes = 15,
   warningSeconds = 60,
 }: IdleLogoutProps) {
   const router = useRouter()
+  const idleMs = idleMinutes * 60_000
+  const warningMs = warningSeconds * 1000
   const [warning, setWarning] = useState(false)
-  const [secondsLeft, setSecondsLeft] = useState(warningSeconds)
-  const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const [left, setLeft] = useState(warningSeconds)
+  const lastActivity = useRef(0)
+  const signingOut = useRef(false)
+
+  const touch = useCallback(() => {
+    const now = Date.now()
+    lastActivity.current = now
+    writeStamp(now)
+  }, [])
 
   const signOut = useCallback(() => {
-    void authClient.signOut().then(() => router.push("/login?reason=idle"))
+    if (signingOut.current) return
+    signingOut.current = true
+    void authClient
+      .signOut()
+      .catch(() => undefined)
+      .finally(() => router.replace("/login?reason=idle"))
   }, [router])
 
-  const restart = useCallback(() => {
-    clearTimeout(idleTimer.current)
-    idleTimer.current = setTimeout(() => {
-      setSecondsLeft(warningSeconds)
-      setWarning(true)
-    }, idleMinutes * 60_000)
-  }, [idleMinutes, warningSeconds])
+  // Opening a page counts as activity, so a fresh sign-in starts a fresh clock.
+  useEffect(() => {
+    touch()
+  }, [touch])
 
-  // Any activity restarts the idle clock while the warning is not showing.
+  // Activity restarts the clock while the warning is not showing.
   useEffect(() => {
     if (warning) return
-    restart()
     let last = 0
     const onActivity = () => {
       const now = performance.now()
       if (now - last > 1000) {
         last = now
-        restart()
+        touch()
       }
     }
     ACTIVITY_EVENTS.forEach((e) =>
       window.addEventListener(e, onActivity, { passive: true }),
     )
-    return () => {
-      clearTimeout(idleTimer.current)
+    return () =>
       ACTIVITY_EVENTS.forEach((e) => window.removeEventListener(e, onActivity))
-    }
-  }, [warning, restart])
+  }, [warning, touch])
 
+  // Checks the shared clock every second; another tab's activity hides the warning.
   useEffect(() => {
-    if (!warning) return
-    if (secondsLeft <= 0) {
-      signOut()
-      return
+    const tick = () => {
+      const stamp = readStamp() ?? lastActivity.current
+      const now = Date.now()
+      const state = idleState(stamp, now, idleMs, warningMs)
+      if (state === "expired") signOut()
+      setWarning(state !== "active")
+      setLeft(secondsLeft(stamp, now, idleMs, warningMs))
     }
-    const t = setTimeout(() => setSecondsLeft((s) => s - 1), 1000)
-    return () => clearTimeout(t)
-  }, [warning, secondsLeft, signOut])
+    const t = setInterval(tick, 1000)
+    document.addEventListener("visibilitychange", tick)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener("visibilitychange", tick)
+    }
+  }, [idleMs, warningMs, signOut])
 
   return (
-    <Dialog open={warning} onOpenChange={(open) => !open && setWarning(false)}>
+    <Dialog open={warning} onOpenChange={(open) => !open && touch()}>
       <DialogContent showCloseButton={false} className="sm:max-w-sm">
         <DialogHeader>
           <span className="mb-2 grid size-10 place-items-center rounded-xl bg-warning/10 text-warning">
@@ -93,7 +136,7 @@ export function IdleLogout({
           <DialogDescription>
             For security you will be signed out in{" "}
             <span className="font-semibold text-foreground tabular-nums">
-              {secondsLeft}s
+              {left}s
             </span>{" "}
             because of inactivity.
           </DialogDescription>
@@ -102,7 +145,14 @@ export function IdleLogout({
           <Button variant="outline" onClick={signOut}>
             Sign out now
           </Button>
-          <Button onClick={() => setWarning(false)}>Stay signed in</Button>
+          <Button
+            onClick={() => {
+              touch()
+              setWarning(false)
+            }}
+          >
+            Stay signed in
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

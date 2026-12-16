@@ -31,7 +31,13 @@ export function LoginForm() {
   const router = useRouter()
   const params = useSearchParams()
   const next = safeNext(params.get("next"))
-  const signedOutIdle = params.get("reason") === "idle"
+  const reason = params.get("reason")
+  const signedOutNotice =
+    reason === "idle"
+      ? "You were signed out after a period of inactivity."
+      : reason === "expired"
+        ? "Your session ended. Please sign in again."
+        : null
   const [error, setError] = useState<string | null>(null)
   const form = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
@@ -78,12 +84,10 @@ export function LoginForm() {
 
   return (
     <form onSubmit={form.handleSubmit(onSubmit)} noValidate>
-      {signedOutIdle && !error && (
+      {signedOutNotice && !error && (
         <Alert className="mb-5">
           <Clock />
-          <AlertDescription>
-            You were signed out after a period of inactivity.
-          </AlertDescription>
+          <AlertDescription>{signedOutNotice}</AlertDescription>
         </Alert>
       )}
       {error && (

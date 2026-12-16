@@ -1,5 +1,5 @@
 import "server-only"
-import { forbidden } from "next/navigation"
+import { forbidden, redirect } from "next/navigation"
 import type { ModuleId } from "@/lib/modules"
 import {
   levelAllows,
@@ -32,7 +32,13 @@ export class AccessError extends Error {
 
 /** The signed-in member, or an AccessError (signed out / not a member). */
 export function requireViewer(ctx: Context): Viewer {
-  if (!ctx.authUserId) throw new AccessError("SIGN_IN")
+  if (!ctx.authUserId) {
+    // The proxy only sees that a session cookie exists; an expired or
+    // signed-out session reaches here. A page sends the person to sign in
+    // instead of showing the error page; an action returns the message.
+    if (!inAction()) redirect("/login?reason=expired")
+    throw new AccessError("SIGN_IN")
+  }
   if (!ctx.viewer) throw new AccessError("NOT_MEMBER")
   return ctx.viewer
 }
