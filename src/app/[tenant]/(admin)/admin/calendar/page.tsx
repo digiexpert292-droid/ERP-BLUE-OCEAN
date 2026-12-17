@@ -46,7 +46,7 @@ async function Calendar() {
         id: `hol-${h.id}`,
         date: h.date,
         title: h.name,
-        sub: "Holiday · campus closed",
+        sub: "Holiday · institute closed",
         type: "holiday" as const,
       })),
       ...events.map((e) => ({

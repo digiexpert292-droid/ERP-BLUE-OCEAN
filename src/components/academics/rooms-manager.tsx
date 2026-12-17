@@ -135,7 +135,7 @@ export function RoomsManager({ initial }: { initial: RoomView[] }) {
     <>
       <PageHeader
         title="Rooms"
-        description="Classrooms on campus and online rooms with Zoom or Google Meet links."
+        description="Classrooms at the institute and online rooms with Zoom or Google Meet links."
         actions={
           <div className="flex items-center gap-2">
             {rooms.length > 0 && <ViewToggle view={view} onChange={setView} />}
@@ -170,7 +170,7 @@ export function RoomsManager({ initial }: { initial: RoomView[] }) {
                 <TableRow key={r.id}>
                   <TableCell className="font-medium">{r.name}</TableCell>
                   <TableCell>
-                    {r.type === "Online" ? "Online" : "On campus"}
+                    {r.type === "Online" ? "Online" : "In person"}
                   </TableCell>
                   <TableCell className="text-muted-foreground">
                     {r.location}
@@ -196,7 +196,7 @@ export function RoomsManager({ initial }: { initial: RoomView[] }) {
           .map((type) => (
             <section key={type} className="mb-6">
               <h2 className="mb-3 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
-                {type === "Physical" ? "On campus" : "Online"}
+                {type === "Physical" ? "In person" : "Online"}
               </h2>
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 {rooms

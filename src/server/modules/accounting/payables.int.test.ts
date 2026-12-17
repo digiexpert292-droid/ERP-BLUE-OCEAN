@@ -6,7 +6,7 @@ import { buildContext, type Context } from "@/server/context/context"
 import { prisma } from "@/server/db/prisma"
 import { resetDb } from "@/test/db-reset"
 import { listAccounts, setUpStandardChartFor } from "./accounts"
-import { listEntries } from "./journal"
+import { listEntries, postVoucherFor } from "./journal"
 import { listBills, payBillFor, recordBillFor, saveVendorFor } from "./payables"
 
 const today = campusToday()
@@ -90,6 +90,15 @@ describe("payables", () => {
     )
     expect(buckets["31–60"]).toBe(28000)
 
+    await postVoucherFor(admin, {
+      kind: "CRV",
+      date: today,
+      narration: "Opening cash",
+      lines: [
+        { account: accountCodes.cash, debit: 28000, credit: 0 },
+        { account: accountCodes.capital, debit: 0, credit: 28000 },
+      ],
+    })
     expect(
       await payBillFor(admin, {
         billId: b.data.id,

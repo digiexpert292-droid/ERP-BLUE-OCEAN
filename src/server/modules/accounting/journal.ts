@@ -22,8 +22,9 @@ import { closedUpTo, requireBooks, requireChart, write } from "./accounts"
 
 // The journal. `postEntry` is the only way an entry is written: it checks the
 // voucher balances and is not in a closed year, that every account exists and
-// is active, numbers it per voucher kind and stores it. Entries are never
-// edited; a mistake is undone with a reversing entry.
+// is active, that it does not pay out more cash than the office holds, numbers
+// it per voucher kind and stores it. Entries are never edited; a mistake is
+// undone with a reversing entry.
 
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 const num = (v: unknown) => Number(v)
@@ -47,14 +48,47 @@ export type NewEntry = Omit<JournalEntry, "id" | "number"> & {
   sourceId?: string | null
 }
 
+const rupees = (n: number) => `Rs ${Math.round(n).toLocaleString("en-PK")}`
+
+/**
+ * Refuses an entry that would take a cash account below zero: the office
+ * cannot pay out more cash than it holds. Bank accounts may go overdrawn.
+ */
+async function requireCashOnHand(
+  tx: TenantTx,
+  tenantId: string,
+  entry: NewEntry,
+  cashAccounts: { code: string; name: string }[],
+) {
+  for (const account of cashAccounts) {
+    const change = entry.lines
+      .filter((l) => l.account === account.code)
+      .reduce((n, l) => n + l.debit - l.credit, 0)
+    if (change >= 0) continue
+    const sum = await tx.journalLine.aggregate({
+      where: { accountCode: account.code, entry: { tenantId } },
+      _sum: { debit: true, credit: true },
+    })
+    const onHand = num(sum._sum.debit ?? 0) - num(sum._sum.credit ?? 0)
+    if (onHand + change < 0)
+      throw new ActionError(
+        `Not enough cash: ${account.name} has ${rupees(Math.max(onHand, 0))}, ` +
+          `this pays out ${rupees(-change)}. Record the cash coming in first ` +
+          `(for cash already in hand, post a journal voucher: debit ${account.name}, credit Owner's capital).`,
+      )
+  }
+}
+
 /**
  * Posts one journal entry inside the caller's transaction. Lines carry
- * account codes and cost-centre codes, as in the accounting rules.
+ * account codes and cost-centre codes, as in the accounting rules. A
+ * reversal skips the cash check, so a wrong receipt can always be cancelled.
  */
 export async function postEntry(
   tx: TenantTx,
   ctx: Context,
   entry: NewEntry,
+  options: { reversal?: boolean } = {},
 ): Promise<{ id: string; number: string }> {
   await requireChart(tx)
   const problem = voucherError(entry, await closedUpTo(tx))
@@ -62,7 +96,7 @@ export async function postEntry(
   const codes = [...new Set(entry.lines.map((l) => l.account))]
   const accounts = await tx.ledgerAccount.findMany({
     where: { code: { in: codes } },
-    select: { code: true, active: true },
+    select: { code: true, name: true, active: true, isCash: true },
   })
   for (const code of codes) {
     const a = accounts.find((x) => x.code === code)
@@ -70,6 +104,13 @@ export async function postEntry(
       throw new ActionError(`Account ${code} is not in the chart of accounts.`)
     if (!a.active) throw new ActionError(`Account ${code} is switched off.`)
   }
+  if (!options.reversal)
+    await requireCashOnHand(
+      tx,
+      ctx.tenantId,
+      entry,
+      accounts.filter((a) => a.isCash),
+    )
   const centreCodes = [
     ...new Set(
       entry.lines.flatMap((l) => (l.costCentre ? [l.costCentre] : [])),
@@ -145,14 +186,19 @@ export async function reverseEntryTx(
     )
   const centres = await centreCodes(tx)
   const reversal = reverseEntry(toEntry(original, centres), date)
-  const posted = await postEntry(tx, ctx, {
-    kind: reversal.kind,
-    date: reversal.date,
-    narration: `${reversal.narration} (${reason})`.slice(0, 300),
-    lines: reversal.lines,
-    source: sourceLabel[original.source],
-    sourceId: original.sourceId,
-  })
+  const posted = await postEntry(
+    tx,
+    ctx,
+    {
+      kind: reversal.kind,
+      date: reversal.date,
+      narration: `${reversal.narration} (${reason})`.slice(0, 300),
+      lines: reversal.lines,
+      source: sourceLabel[original.source],
+      sourceId: original.sourceId,
+    },
+    { reversal: true },
+  )
   await tx.journalEntry.update({
     where: { id: original.id },
     data: { reversedById: posted.id },

@@ -25,13 +25,11 @@ import {
 } from "@/server/modules/schedule/actions"
 import type { HolidayRow } from "@/server/modules/schedule/holidays"
 
-/** Public and campus holidays; classes are not scheduled on them. */
+/** Public and institute holidays; classes are not scheduled on them. */
 export function HolidaysManager({
   holidays,
-  campus,
 }: {
   holidays: HolidayRow[]
-  campus: string
 }) {
   const router = useRouter()
   const [view, setView] = useState<RecordView>("list")
@@ -157,7 +155,6 @@ export function HolidaysManager({
           title={(h) => h.name}
           fields={[
             { label: "Date", cell: (h) => h.label },
-            { label: "Campus", cell: () => campus },
             {
               label: "Status",
               cell: (h) => (

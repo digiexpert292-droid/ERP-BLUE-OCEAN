@@ -153,7 +153,7 @@ describe("financial statements", () => {
       category: "Rent & utilities",
       description: "Electricity",
       amount: 12000,
-      method: "Cash",
+      method: "Bank transfer",
       spentOn: today,
     })
     await postVoucherFor(admin, {

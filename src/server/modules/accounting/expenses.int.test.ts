@@ -13,7 +13,7 @@ import {
   spentInMonth,
   voidExpenseFor,
 } from "./expenses"
-import { listEntries } from "./journal"
+import { listEntries, postVoucherFor } from "./journal"
 import { postEarlierFor } from "./postings"
 
 const today = campusToday()
@@ -47,18 +47,35 @@ describe("expenses", () => {
       ok: true,
       data: { number: `EXP-${yy}-00001`, posted: true },
     })
-    await recordExpenseFor(
-      admin,
-      rent({ category: "Office & stationery", amount: 3000, method: "Cash" }),
+    const stationery = rent({
+      category: "Office & stationery",
+      amount: 3000,
+      method: "Cash",
+    })
+    const noCash = await recordExpenseFor(admin, stationery)
+    expect(!noCash.ok && noCash.error).toContain("Not enough cash")
+    await postVoucherFor(admin, {
+      kind: "CRV",
+      date: today,
+      narration: "Opening cash",
+      lines: [
+        { account: accountCodes.cash, debit: 3000, credit: 0 },
+        { account: accountCodes.capital, debit: 0, credit: 3000 },
+      ],
+    })
+    expect(await recordExpenseFor(admin, stationery)).toMatchObject({
+      ok: true,
+    })
+    const [first, second] = (await listEntries(admin)).filter(
+      (e) => e.source === "Expenses",
     )
-    const [first, second] = await listEntries(admin)
     expect(first?.kind).toBe("BPV")
     expect(first?.lines.map((l) => [l.account, l.debit, l.credit])).toEqual([
       [accountCodes.expenseFor("Rent & utilities"), 45000, 0],
       [accountCodes.bank, 0, 45000],
     ])
     expect(second?.kind).toBe("CPV")
-    expect(await balance(accountCodes.cash)).toBe(-3000)
+    expect(await balance(accountCodes.cash)).toBe(0)
     expect(await spentInMonth(admin, today.slice(0, 7))).toBe(48000)
   })
 

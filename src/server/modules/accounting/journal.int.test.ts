@@ -155,6 +155,45 @@ describe("journal and vouchers", () => {
     ).toMatchObject({ ok: false, error: `JV-${yy}-00001 is already reversed.` })
   })
 
+  it("refuses paying out more cash than is in hand, but allows reversing a receipt", async () => {
+    await setUpStandardChartFor(admin)
+    const pay = (amount: number) =>
+      postVoucherFor(admin, {
+        kind: "CPV",
+        date: today,
+        narration: "Tea and snacks",
+        lines: [
+          { account: accountCodes.cash, debit: 0, credit: amount },
+          { account: accountCodes.generalExpenses, debit: amount, credit: 0 },
+        ],
+      })
+    const refused = await pay(2000)
+    expect(refused.ok).toBe(false)
+    expect(!refused.ok && refused.error).toContain("Not enough cash")
+
+    const received = await postVoucherFor(admin, {
+      kind: "CRV",
+      date: today,
+      narration: "Opening cash",
+      lines: [
+        { account: accountCodes.cash, debit: 5000, credit: 0 },
+        { account: accountCodes.capital, debit: 0, credit: 5000 },
+      ],
+    })
+    if (!received.ok) throw new Error(received.error)
+    expect(await pay(5000)).toMatchObject({ ok: true })
+    expect((await pay(1)).ok).toBe(false)
+
+    // Cash is now 0; cancelling the wrong receipt must still go through.
+    expect(
+      await reverseEntryFor(admin, {
+        entryId: received.data.id,
+        date: today,
+        reason: "Wrong receipt",
+      }),
+    ).toMatchObject({ ok: true })
+  })
+
   it("lets HR read vouchers but not post", async () => {
     await setUpStandardChartFor(admin)
     const hr = await buildContext({ authUserId: await makeMember("hr") })

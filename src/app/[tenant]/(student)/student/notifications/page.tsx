@@ -18,7 +18,7 @@ export default function NotificationsPage() {
     <>
       <PageHeader
         title="Notifications"
-        description="Classes, work, results and campus news."
+        description="Classes, work, results and institute news."
       />
       <Suspense fallback={<DetailSkeleton />}>
         <Content />

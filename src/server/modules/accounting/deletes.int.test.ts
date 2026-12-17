@@ -111,7 +111,7 @@ describe("deleting accounting records", () => {
     await payBillFor(admin, {
       billId: b.data.id,
       amount: 5000,
-      method: "Cash",
+      method: "Cheque",
       date: today,
     })
     const r = await deleteBillFor(admin, { id: b.data.id })

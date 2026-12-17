@@ -15,7 +15,6 @@ import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { AssistantPanel } from "@/components/ai/assistant-panel"
 import { ApprovalsMenu } from "@/components/layout/approvals-menu"
-import { CampusSwitcher } from "@/components/layout/campus-switcher"
 import { CommandPalette } from "@/components/layout/command-palette"
 import { NotificationsMenu } from "@/components/layout/notifications-menu"
 import { ThemeToggle } from "@/components/layout/theme-toggle"
@@ -75,7 +74,6 @@ export function AppTopbar({
         {(portal === "admin" || portal === "trainer") && (
           <AssistantPanel screen={trail.at(-1)?.title ?? meta.label} />
         )}
-        <CampusSwitcher />
         <ThemeToggle />
         {portal === "admin" && <ApprovalsMenu />}
         <NotificationsMenu

@@ -39,7 +39,7 @@ describe("year close", () => {
         },
       })
     ).id
-    // 100,000 fees by bank and 30,000 rent in cash: 70,000 profit.
+    // 100,000 fees and 30,000 rent, both by bank: 70,000 profit.
     for (const v of [
       {
         kind: "BRV",
@@ -51,7 +51,7 @@ describe("year close", () => {
         ],
       },
       {
-        kind: "CPV",
+        kind: "BPV",
         date: inLast,
         narration: "Rent",
         lines: [
@@ -60,7 +60,7 @@ describe("year close", () => {
             debit: 30000,
             credit: 0,
           },
-          { account: accountCodes.cash, debit: 0, credit: 30000 },
+          { account: accountCodes.bank, debit: 0, credit: 30000 },
         ],
       },
     ]) {
