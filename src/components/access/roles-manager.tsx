@@ -22,6 +22,8 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PageHeader } from "@/components/shared/page-header"
+import { RecordsView } from "@/components/shared/records-view"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import {
   AccessBadge,
   AccessLevelSelect,
@@ -63,6 +65,7 @@ export function RolesManager({
   const roles = initial.roles
   // Unsaved cells only; the rest shows what is saved, so a refresh after
   // adding or deleting a role keeps the matrix in step.
+  const [layout, setLayout] = useState<RecordView>("grid")
   const [edits, setEdits] = useState<Edits>({})
   const [saving, startSaving] = useTransition()
   const levelOf = (r: RoleCard, m: ModuleKey) =>
@@ -122,67 +125,109 @@ export function RolesManager({
         </TabsList>
 
         <TabsContent value="roles">
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {roles.map((role) => {
-              const Icon = role.custom
-                ? UserPlus
-                : roleIcons[role.key as RoleKey]
-              const count = role.users
-              const person = builtInRoles.find(
-                (r) => r.key === role.key,
-              )?.person
-              const fullCount = modules.filter(
-                (m) => levelOf(role, m.key) === "full",
-              ).length
-              const anyCount = modules.filter(
-                (m) => levelOf(role, m.key) !== "none",
-              ).length
-              return (
-                <Card key={role.key} className="gap-0 p-5">
-                  <div className="flex items-start gap-3">
-                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-wave-100 text-navy-700 dark:bg-wave-400/15 dark:text-wave-400">
-                      <Icon className="size-5" />
-                    </span>
-                    <div className="min-w-0">
-                      <h3 className="font-semibold">{role.label}</h3>
-                      <p className="text-xs text-muted-foreground">
-                        {role.custom
-                          ? `Custom · started from ${role.baseLabel}`
-                          : person}{" "}
-                        · {role.portal} portal
-                      </p>
-                    </div>
-                    <span className="ml-auto rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums">
-                      {count} {count === 1 ? "user" : "users"}
-                    </span>
-                  </div>
-                  <p className="mt-3 text-sm text-muted-foreground">
-                    {role.description || "No description yet."}
-                  </p>
-                  <div className="mt-4 flex items-center gap-3 border-t pt-3 text-xs text-muted-foreground">
-                    <span>
-                      <span className="font-semibold text-foreground">
-                        {anyCount}
-                      </span>{" "}
-                      of {modules.length} modules
-                    </span>
-                    <span>·</span>
-                    <span>
-                      <span className="font-semibold text-foreground">
-                        {fullCount}
-                      </span>{" "}
-                      full
-                    </span>
-                  </div>
-                  {role.custom && canEdit && (
-                    <div className="mt-3">
-                      <RoleActions role={role} />
-                    </div>
-                  )}
-                </Card>
-              )
-            })}
+          <div className="mb-3 flex justify-end">
+            <ViewToggle view={layout} onChange={setLayout} />
           </div>
+          {layout === "list" ? (
+            <RecordsView
+              view="list"
+              items={roles}
+              rowKey={(r) => r.key}
+              titleLabel="Role"
+              title={(r) => r.label}
+              fields={[
+                {
+                  label: "Who",
+                  cell: (r) =>
+                    r.custom
+                      ? `Custom · from ${r.baseLabel}`
+                      : (builtInRoles.find((b) => b.key === r.key)?.person ??
+                        "—"),
+                },
+                { label: "Portal", cell: (r) => r.portal },
+                { label: "Users", numeric: true, cell: (r) => r.users },
+                {
+                  label: "Modules",
+                  numeric: true,
+                  cell: (r) =>
+                    `${modules.filter((m) => levelOf(r, m.key) !== "none").length} of ${modules.length}`,
+                },
+                {
+                  label: "Full",
+                  numeric: true,
+                  cell: (r) =>
+                    modules.filter((m) => levelOf(r, m.key) === "full").length,
+                },
+              ]}
+              actions={
+                canEdit
+                  ? (r) => (r.custom ? <RoleActions role={r} /> : null)
+                  : undefined
+              }
+            />
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {roles.map((role) => {
+                const Icon = role.custom
+                  ? UserPlus
+                  : roleIcons[role.key as RoleKey]
+                const count = role.users
+                const person = builtInRoles.find(
+                  (r) => r.key === role.key,
+                )?.person
+                const fullCount = modules.filter(
+                  (m) => levelOf(role, m.key) === "full",
+                ).length
+                const anyCount = modules.filter(
+                  (m) => levelOf(role, m.key) !== "none",
+                ).length
+                return (
+                  <Card key={role.key} className="gap-0 p-5">
+                    <div className="flex items-start gap-3">
+                      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-wave-100 text-navy-700 dark:bg-wave-400/15 dark:text-wave-400">
+                        <Icon className="size-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className="font-semibold">{role.label}</h3>
+                        <p className="text-xs text-muted-foreground">
+                          {role.custom
+                            ? `Custom · started from ${role.baseLabel}`
+                            : person}{" "}
+                          · {role.portal} portal
+                        </p>
+                      </div>
+                      <span className="ml-auto rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums">
+                        {count} {count === 1 ? "user" : "users"}
+                      </span>
+                    </div>
+                    <p className="mt-3 text-sm text-muted-foreground">
+                      {role.description || "No description yet."}
+                    </p>
+                    <div className="mt-4 flex items-center gap-3 border-t pt-3 text-xs text-muted-foreground">
+                      <span>
+                        <span className="font-semibold text-foreground">
+                          {anyCount}
+                        </span>{" "}
+                        of {modules.length} modules
+                      </span>
+                      <span>·</span>
+                      <span>
+                        <span className="font-semibold text-foreground">
+                          {fullCount}
+                        </span>{" "}
+                        full
+                      </span>
+                    </div>
+                    {role.custom && canEdit && (
+                      <div className="mt-3">
+                        <RoleActions role={role} />
+                      </div>
+                    )}
+                  </Card>
+                )
+              })}
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="matrix">

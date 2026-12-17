@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useTransition } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import type { ColumnDef } from "@tanstack/react-table"
 import { Eye, Plus, Undo2 } from "lucide-react"
@@ -20,22 +21,14 @@ import { DataTable, SortableHeader } from "@/components/shared/data-table"
 import { PrintButton } from "@/components/shared/print-button"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { Amount, sourceTone } from "@/components/accounting/shared"
-import {
-  VoucherEditor,
-  type CentreOption,
-} from "@/components/accounting/voucher-editor"
 import { VoucherPrint } from "@/components/accounting/voucher-print"
 import {
   voucherKinds,
   type Account,
   type EntrySource,
-  type JournalEntry,
 } from "@/lib/accounting-rules"
 import { formatDate } from "@/lib/time"
-import {
-  postVoucher,
-  reverseVoucher,
-} from "@/server/modules/accounting/actions"
+import { reverseVoucher } from "@/server/modules/accounting/actions"
 import type { EntryView } from "@/server/modules/accounting/journal"
 
 type VoucherRow = EntryView & {
@@ -65,16 +58,12 @@ const sources: EntrySource[] = [
 export function VouchersTable({
   entries,
   accounts,
-  costCentres,
-  closedUpTo,
   today,
   canEdit,
 }: {
   entries: EntryView[]
-  /** Active accounts a new voucher can post to. */
+  /** Accounts, for the names on a printed voucher. */
   accounts: Account[]
-  costCentres: CentreOption[]
-  closedUpTo: string
   today: string
   canEdit: boolean
 }) {
@@ -87,26 +76,8 @@ export function VouchersTable({
         b.date.localeCompare(a.date) || b.number.localeCompare(a.number),
     )
   const [viewing, setViewing] = useState<VoucherRow | null>(null)
-  const [editing, setEditing] = useState(false)
   const [reason, setReason] = useState("")
   const months = [...new Set(rows.map((r) => r.month))].sort().reverse()
-
-  const post = (e: JournalEntry) =>
-    start(async () => {
-      const result = await postVoucher({
-        kind: e.kind,
-        date: e.date,
-        narration: e.narration,
-        lines: e.lines,
-      })
-      if (!result.ok) {
-        toast.error(result.error)
-        return
-      }
-      toast.success(`${result.data.number} posted`)
-      setEditing(false)
-      router.refresh()
-    })
 
   const reverse = (row: VoucherRow) =>
     start(async () => {
@@ -193,8 +164,8 @@ export function VouchersTable({
         {canEdit && (
           <div className="mb-3 flex justify-end">
             <Button
-              disabled={!accounts.length}
-              onClick={() => setEditing(true)}
+              nativeButton={false}
+              render={<Link href="/admin/accounting/vouchers/new" />}
             >
               <Plus /> New voucher
             </Button>
@@ -264,22 +235,6 @@ export function VouchersTable({
                 <PrintButton targetId="voucher-print" />
               </SheetFooter>
             </>
-          )}
-        </SheetContent>
-      </Sheet>
-
-      <Sheet open={editing} onOpenChange={setEditing}>
-        <SheetContent className="w-full gap-0 sm:max-w-xl">
-          {editing && (
-            <VoucherEditor
-              accounts={accounts}
-              costCentres={costCentres}
-              closedUpTo={closedUpTo}
-              today={today}
-              saving={saving}
-              onCancel={() => setEditing(false)}
-              onPost={post}
-            />
           )}
         </SheetContent>
       </Sheet>

@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation"
 import { Briefcase, Loader2, Pencil, Plus, UserPlus } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
@@ -17,17 +16,11 @@ import {
 } from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Label } from "@/components/ui/label"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
 import { ChoiceField, InputField } from "@/components/shared/choice-field"
 import { EmptyState } from "@/components/shared/empty-state"
+import { RecordsView } from "@/components/shared/records-view"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import { SectionTitle } from "@/components/shared/info-list"
 import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
 import { nextStage, type ApplicantStage } from "@/lib/hr-rules"
@@ -373,6 +366,7 @@ export function RecruitmentBoard({
   view: RecruitmentView
   canEdit: boolean
 }) {
+  const [layout, setLayout] = useState<RecordView>("list")
   const [editing, setEditing] = useState<JobRow | "new" | null>(null)
   const [adding, setAdding] = useState(false)
   const [moving, setMoving] = useState<ApplicantRow | null>(null)
@@ -389,75 +383,83 @@ export function RecruitmentBoard({
         <SectionTitle
           title="Job posts"
           action={
-            canEdit && (
-              <Button onClick={() => setEditing("new")}>
-                <Plus /> New job post
-              </Button>
-            )
+            <div className="flex gap-2">
+              {(view.jobs.length > 0 || view.applicants.length > 0) && (
+                <ViewToggle view={layout} onChange={setLayout} />
+              )}
+              {canEdit && (
+                <Button onClick={() => setEditing("new")}>
+                  <Plus /> New job post
+                </Button>
+              )}
+            </div>
           }
         />
         {view.jobs.length ? (
-          <Card className="gap-0 py-0">
-            <Table>
-              <TableHeader className="bg-muted/50">
-                <TableRow>
-                  <TableHead>Title</TableHead>
-                  <TableHead>Department</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Closes</TableHead>
-                  <TableHead className="text-right">Applicants</TableHead>
-                  <TableHead>Status</TableHead>
-                  {canEdit && <TableHead className="w-12" />}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {view.jobs.map((j) => (
-                  <TableRow key={j.id}>
-                    <TableCell className="font-medium">{j.title}</TableCell>
-                    <TableCell>{j.department}</TableCell>
-                    <TableCell>{j.type}</TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {j.closes}
-                      {j.overdue && (
-                        <StatusBadge
-                          status="Past date"
-                          tone="warning"
-                          className="ml-2"
-                        />
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {j.applicants}
-                      {j.hired > 0 && (
-                        <span className="text-muted-foreground">
-                          {" "}
-                          · {j.hired} hired
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell>
+          <RecordsView
+            view={layout}
+            items={view.jobs}
+            rowKey={(j) => j.id}
+            titleLabel="Title"
+            title={(j) => j.title}
+            fields={[
+              { label: "Department", cell: (j) => j.department },
+              { label: "Type", cell: (j) => j.type },
+              {
+                label: "Closes",
+                cell: (j) => (
+                  <span className="whitespace-nowrap">
+                    {j.closes}
+                    {j.overdue && (
                       <StatusBadge
-                        status={j.status}
-                        tone={j.status === "Open" ? "success" : "neutral"}
+                        status="Past date"
+                        tone="warning"
+                        className="ml-2"
                       />
-                    </TableCell>
-                    {canEdit && (
-                      <TableCell>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          aria-label={`Edit ${j.title}`}
-                          onClick={() => setEditing(j)}
-                        >
-                          <Pencil />
-                        </Button>
-                      </TableCell>
                     )}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
+                  </span>
+                ),
+              },
+              {
+                label: "Applicants",
+                numeric: true,
+                cell: (j) => (
+                  <>
+                    {j.applicants}
+                    {j.hired > 0 && (
+                      <span className="text-muted-foreground">
+                        {" "}
+                        · {j.hired} hired
+                      </span>
+                    )}
+                  </>
+                ),
+              },
+              {
+                label: "Status",
+                cell: (j) => (
+                  <StatusBadge
+                    status={j.status}
+                    tone={j.status === "Open" ? "success" : "neutral"}
+                  />
+                ),
+              },
+            ]}
+            actions={
+              canEdit
+                ? (j) => (
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={`Edit ${j.title}`}
+                      onClick={() => setEditing(j)}
+                    >
+                      <Pencil />
+                    </Button>
+                  )
+                : undefined
+            }
+          />
         ) : (
           <EmptyState
             icon={Briefcase}
@@ -493,48 +495,36 @@ export function RecruitmentBoard({
           </div>
         </div>
         {shown.length ? (
-          <Card className="gap-0 py-0">
-            <Table>
-              <TableHeader className="bg-muted/50">
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Job</TableHead>
-                  <TableHead>Phone</TableHead>
-                  <TableHead>Applied</TableHead>
-                  <TableHead>Stage</TableHead>
-                  <TableHead className="text-right" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {shown.map((a) => (
-                  <TableRow key={a.id}>
-                    <TableCell>
-                      <p className="font-medium">{a.name}</p>
-                      <p className="text-xs text-muted-foreground">{a.email}</p>
-                    </TableCell>
-                    <TableCell>{a.job}</TableCell>
-                    <TableCell className="tabular-nums">{a.phone}</TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {a.applied}
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge status={a.stage} tone={stageTone[a.stage]} />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setMoving(a)}
-                      >
-                        {canEdit && nextStage(a.stage) ? "Review" : "Notes"}
-                        {a.notes.length > 0 && ` (${a.notes.length})`}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
+          <RecordsView
+            view={layout}
+            items={shown}
+            rowKey={(a) => a.id}
+            title={(a) => (
+              <>
+                <p className="font-medium">{a.name}</p>
+                <p className="text-xs font-normal text-muted-foreground">
+                  {a.email}
+                </p>
+              </>
+            )}
+            fields={[
+              { label: "Job", cell: (a) => a.job },
+              { label: "Phone", cell: (a) => a.phone },
+              { label: "Applied", cell: (a) => a.applied },
+              {
+                label: "Stage",
+                cell: (a) => (
+                  <StatusBadge status={a.stage} tone={stageTone[a.stage]} />
+                ),
+              },
+            ]}
+            actions={(a) => (
+              <Button size="sm" variant="outline" onClick={() => setMoving(a)}>
+                {canEdit && nextStage(a.stage) ? "Review" : "Notes"}
+                {a.notes.length > 0 && ` (${a.notes.length})`}
+              </Button>
+            )}
+          />
         ) : (
           <EmptyState
             icon={UserPlus}

@@ -1,15 +1,7 @@
 "use client"
 
 import { useState, useTransition } from "react"
-import {
-  DoorOpen,
-  LayoutGrid,
-  List,
-  Monitor,
-  Pencil,
-  Plus,
-  Users,
-} from "lucide-react"
+import { DoorOpen, Monitor, Pencil, Plus, Users } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -39,6 +31,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { DeleteButton } from "@/components/shared/delete-button"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
 import {
@@ -69,7 +62,7 @@ const emptyDraft: Draft = {
 
 export function RoomsManager({ initial }: { initial: RoomView[] }) {
   const [rooms, setRooms] = useState(initial)
-  const [view, setView] = useState<"grid" | "list">("grid")
+  const [view, setView] = useState<RecordView>("grid")
   const [open, setOpen] = useState(false)
   const [saving, startSaving] = useTransition()
   const [draft, setDraft] = useState<Draft>(emptyDraft)
@@ -145,28 +138,7 @@ export function RoomsManager({ initial }: { initial: RoomView[] }) {
         description="Classrooms on campus and online rooms with Zoom or Google Meet links."
         actions={
           <div className="flex items-center gap-2">
-            {rooms.length > 0 && (
-              <div className="flex rounded-lg border p-0.5">
-                <Button
-                  variant={view === "grid" ? "secondary" : "ghost"}
-                  size="icon-sm"
-                  aria-label="Grid view"
-                  aria-pressed={view === "grid"}
-                  onClick={() => setView("grid")}
-                >
-                  <LayoutGrid />
-                </Button>
-                <Button
-                  variant={view === "list" ? "secondary" : "ghost"}
-                  size="icon-sm"
-                  aria-label="List view"
-                  aria-pressed={view === "list"}
-                  onClick={() => setView("list")}
-                >
-                  <List />
-                </Button>
-              </div>
-            )}
+            {rooms.length > 0 && <ViewToggle view={view} onChange={setView} />}
             <Button onClick={startAdd}>
               <Plus /> Add room
             </Button>

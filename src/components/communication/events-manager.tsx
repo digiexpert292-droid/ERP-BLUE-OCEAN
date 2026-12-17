@@ -27,6 +27,8 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { EmptyState } from "@/components/shared/empty-state"
+import { RecordsView } from "@/components/shared/records-view"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { ZonedRange } from "@/components/schedule/zoned-time"
 import {
@@ -56,6 +58,7 @@ export function EventsManager({
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const events = initial
+  const [view, setView] = useState<RecordView>("grid")
   const [open, setOpen] = useState(false)
   const blank = {
     id: undefined as string | undefined,
@@ -144,69 +147,123 @@ export function EventsManager({
     })
   }
 
-  const list = (items: EventCard[]) => (
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      {items.map((e) => (
-        <div key={e.id} className="relative">
-          {canEdit && e.date >= today && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="absolute top-3 right-3 z-10"
-              aria-label={`Edit ${e.title}`}
-              onClick={() => startEdit(e)}
-            >
-              <Pencil />
-            </Button>
-          )}
-          <Link href={`/admin/events/${e.id}`} className="group">
-            <Card className="h-full gap-3 p-5 transition-shadow group-hover:shadow-md">
-              <div className="flex items-start gap-3">
-                <div className="grid w-12 shrink-0 place-items-center rounded-xl bg-wave-100 py-1.5 text-navy-800 dark:bg-wave-400/15 dark:text-wave-200">
-                  <span className="text-[10px] font-semibold uppercase">
-                    {formatDate(e.date, { month: "short" })}
-                  </span>
-                  <span className="text-lg leading-none font-bold">
-                    {Number(e.date.slice(8))}
-                  </span>
-                </div>
-                <div className="min-w-0 pr-8">
-                  <p className="font-semibold group-hover:text-ocean-500">
-                    {e.title}
-                  </p>
-                  <StatusBadge status={e.kind} tone="info" />
-                </div>
-              </div>
-              <ul className="grid gap-1 text-xs text-muted-foreground">
-                <li className="flex items-center gap-1.5">
-                  <CalendarDays className="size-3.5" />{" "}
-                  <ZonedRange date={e.date} start={e.start} end={e.end} />
-                </li>
-                <li className="flex items-center gap-1.5">
-                  <MapPin className="size-3.5" /> {e.location}
-                </li>
-                <li className="flex items-center gap-1.5">
-                  <Users className="size-3.5" /> {e.audience}
-                  {e.rsvp &&
-                    ` · ${e.going} going${e.capacity ? ` of ${e.capacity}` : ""}`}
-                </li>
-              </ul>
-            </Card>
+  const list = (items: EventCard[]) =>
+    view === "list" ? (
+      <RecordsView
+        view="list"
+        items={items}
+        rowKey={(e) => e.id}
+        titleLabel="Event"
+        title={(e) => (
+          <Link
+            href={`/admin/events/${e.id}`}
+            className="hover:text-ocean-500 dark:hover:text-wave-400"
+          >
+            {e.title}
           </Link>
-        </div>
-      ))}
-    </div>
-  )
+        )}
+        fields={[
+          {
+            label: "Type",
+            cell: (e) => <StatusBadge status={e.kind} tone="info" />,
+          },
+          {
+            label: "When",
+            cell: (e) => (
+              <ZonedRange date={e.date} start={e.start} end={e.end} />
+            ),
+          },
+          { label: "Where", cell: (e) => e.location },
+          { label: "For", cell: (e) => e.audience },
+          {
+            label: "Going",
+            numeric: true,
+            cell: (e) =>
+              e.rsvp
+                ? `${e.going}${e.capacity ? ` / ${e.capacity}` : ""}`
+                : "—",
+          },
+        ]}
+        actions={
+          canEdit
+            ? (e) =>
+                e.date >= today ? (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Edit ${e.title}`}
+                    onClick={() => startEdit(e)}
+                  >
+                    <Pencil />
+                  </Button>
+                ) : null
+            : undefined
+        }
+      />
+    ) : (
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {items.map((e) => (
+          <div key={e.id} className="relative">
+            {canEdit && e.date >= today && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="absolute top-3 right-3 z-10"
+                aria-label={`Edit ${e.title}`}
+                onClick={() => startEdit(e)}
+              >
+                <Pencil />
+              </Button>
+            )}
+            <Link href={`/admin/events/${e.id}`} className="group">
+              <Card className="h-full gap-3 p-5 transition-shadow group-hover:shadow-md">
+                <div className="flex items-start gap-3">
+                  <div className="grid w-12 shrink-0 place-items-center rounded-xl bg-wave-100 py-1.5 text-navy-800 dark:bg-wave-400/15 dark:text-wave-200">
+                    <span className="text-[10px] font-semibold uppercase">
+                      {formatDate(e.date, { month: "short" })}
+                    </span>
+                    <span className="text-lg leading-none font-bold">
+                      {Number(e.date.slice(8))}
+                    </span>
+                  </div>
+                  <div className="min-w-0 pr-8">
+                    <p className="font-semibold group-hover:text-ocean-500">
+                      {e.title}
+                    </p>
+                    <StatusBadge status={e.kind} tone="info" />
+                  </div>
+                </div>
+                <ul className="grid gap-1 text-xs text-muted-foreground">
+                  <li className="flex items-center gap-1.5">
+                    <CalendarDays className="size-3.5" />{" "}
+                    <ZonedRange date={e.date} start={e.start} end={e.end} />
+                  </li>
+                  <li className="flex items-center gap-1.5">
+                    <MapPin className="size-3.5" /> {e.location}
+                  </li>
+                  <li className="flex items-center gap-1.5">
+                    <Users className="size-3.5" /> {e.audience}
+                    {e.rsvp &&
+                      ` · ${e.going} going${e.capacity ? ` of ${e.capacity}` : ""}`}
+                  </li>
+                </ul>
+              </Card>
+            </Link>
+          </div>
+        ))}
+      </div>
+    )
 
   return (
     <>
-      {canEdit && (
-        <div className="mb-4 flex justify-end">
+      <div className="mb-4 flex justify-end gap-2">
+        {events.length > 0 && <ViewToggle view={view} onChange={setView} />}
+        {canEdit && (
           <Button onClick={startNew}>
             <Plus /> New event
           </Button>
-        </div>
-      )}
+        )}
+      </div>
       <h2 className="mb-3 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
         Upcoming
       </h2>

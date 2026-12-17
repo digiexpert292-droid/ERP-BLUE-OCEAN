@@ -10,6 +10,7 @@ import {
   useReactTable,
   type Column,
   type ColumnDef,
+  type Row,
   type ColumnFiltersState,
   type SortingState,
   type VisibilityState,
@@ -24,6 +25,7 @@ import {
   Search,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import {
@@ -42,6 +44,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { cn } from "@/lib/utils"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 
 const ALL = "__all__"
 
@@ -65,6 +68,8 @@ type DataTableProps<TData> = {
   toolbar?: boolean
   /** Columns to hide but keep searchable and in the CSV export, e.g. `{ id: false }`. */
   columnVisibility?: VisibilityState
+  /** How records show first; people can switch between list and grid. */
+  defaultView?: RecordView
 }
 
 /**
@@ -102,7 +107,9 @@ function DataTableInner<TData>({
   emptyMessage = "No records found.",
   toolbar = true,
   columnVisibility,
+  defaultView = "list",
 }: DataTableProps<TData>) {
+  const [view, setView] = useState<RecordView>(defaultView)
   const [sorting, setSorting] = useState<SortingState>([])
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const [globalFilter, setGlobalFilter] = useState("")
@@ -170,66 +177,69 @@ function DataTableInner<TData>({
               />
             ))}
           </div>
-          {exportFileName && (
-            <Button
-              variant="outline"
-              className="sm:ml-auto"
-              onClick={exportCsv}
-            >
-              <Download /> Export
-            </Button>
-          )}
+          <div className="flex items-center gap-2 sm:ml-auto">
+            {exportFileName && (
+              <Button variant="outline" onClick={exportCsv}>
+                <Download /> Export
+              </Button>
+            )}
+            <ViewToggle view={view} onChange={setView} />
+          </div>
         </div>
       )}
 
-      <div className="overflow-hidden rounded-xl border bg-card">
-        <Table>
-          <TableHeader className="bg-muted/50">
-            {table.getHeaderGroups().map((hg) => (
-              <TableRow key={hg.id} className="hover:bg-transparent">
-                {hg.headers.map((header) => (
-                  <TableHead
-                    key={header.id}
-                    className="h-10 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
-                  >
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(
-                          header.column.columnDef.header,
-                          header.getContext(),
-                        )}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {rows.length ? (
-              rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id} className="py-3">
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext(),
-                      )}
-                    </TableCell>
+      {view === "grid" ? (
+        <RecordGrid rows={rows} emptyMessage={emptyMessage} />
+      ) : (
+        <div className="overflow-hidden rounded-xl border bg-card">
+          <Table>
+            <TableHeader className="bg-muted/50">
+              {table.getHeaderGroups().map((hg) => (
+                <TableRow key={hg.id} className="hover:bg-transparent">
+                  {hg.headers.map((header) => (
+                    <TableHead
+                      key={header.id}
+                      className="h-10 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+                    >
+                      {header.isPlaceholder
+                        ? null
+                        : flexRender(
+                            header.column.columnDef.header,
+                            header.getContext(),
+                          )}
+                    </TableHead>
                   ))}
                 </TableRow>
-              ))
-            ) : (
-              <TableRow className="hover:bg-transparent">
-                <TableCell
-                  colSpan={table.getVisibleLeafColumns().length}
-                  className="h-28 text-center text-muted-foreground"
-                >
-                  {emptyMessage}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
+              ))}
+            </TableHeader>
+            <TableBody>
+              {rows.length ? (
+                rows.map((row) => (
+                  <TableRow key={row.id}>
+                    {row.getVisibleCells().map((cell) => (
+                      <TableCell key={cell.id} className="py-3">
+                        {flexRender(
+                          cell.column.columnDef.cell,
+                          cell.getContext(),
+                        )}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              ) : (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell
+                    colSpan={table.getVisibleLeafColumns().length}
+                    className="h-28 text-center text-muted-foreground"
+                  >
+                    {emptyMessage}
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      )}
 
       {filteredCount > pageSize && (
         <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
@@ -261,6 +271,73 @@ function DataTableInner<TData>({
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * Grid view: one card per record. The first column is the card's heading,
+ * columns with data become label–value lines, and the rest (buttons, links)
+ * sit at the bottom.
+ */
+function RecordGrid<TData>({
+  rows,
+  emptyMessage,
+}: {
+  rows: Row<TData>[]
+  emptyMessage: string
+}) {
+  if (!rows.length)
+    return (
+      <div className="grid h-28 place-items-center rounded-xl border bg-card text-sm text-muted-foreground">
+        {emptyMessage}
+      </div>
+    )
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {rows.map((row) => {
+        const [first, ...rest] = row.getVisibleCells()
+        const fields = rest.filter((c) => c.column.accessorFn !== undefined)
+        const actions = rest.filter((c) => c.column.accessorFn === undefined)
+        return (
+          <Card key={row.id} className="gap-3 p-4">
+            {first && (
+              <div className="min-w-0 font-medium">
+                {flexRender(first.column.columnDef.cell, first.getContext())}
+              </div>
+            )}
+            {fields.length > 0 && (
+              <dl className="grid gap-1.5 text-sm">
+                {fields.map((cell) => (
+                  <div
+                    key={cell.id}
+                    className="flex items-start justify-between gap-3"
+                  >
+                    <dt className="shrink-0 text-xs text-muted-foreground">
+                      {headerText(cell.column)}
+                    </dt>
+                    <dd className="min-w-0 text-right">
+                      {flexRender(
+                        cell.column.columnDef.cell,
+                        cell.getContext(),
+                      )}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {actions.length > 0 && (
+              <div className="mt-auto flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+                {actions.map((cell) => (
+                  <div key={cell.id}>
+                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        )
+      })}
     </div>
   )
 }
@@ -333,7 +410,18 @@ function headerText<TData>(column: Column<TData, unknown>) {
   const header = column.columnDef.header
   return typeof header === "string"
     ? header
-    : ((column.columnDef.meta as { label?: string })?.label ?? column.id)
+    : ((column.columnDef.meta as { label?: string })?.label ??
+        humanize(column.id))
+}
+
+/** "dueDate" / "due_date" → "Due date". */
+function humanize(id: string) {
+  const words = id
+    .replace(/[_-]+/g, " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 function csvCell(value: unknown) {

@@ -28,6 +28,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import { leaveTone } from "@/components/hr/hr-tones"
 import {
   LEAVE_TYPES,
@@ -78,6 +79,7 @@ export function LeaveManager({
   const router = useRouter()
   const [busy, start] = useTransition()
   const [view, setView] = useState<View>(self || !canDecide ? "All" : "Pending")
+  const [layout, setLayout] = useState<RecordView>("list")
   const [open, setOpen] = useState(false)
   const [deciding, setDeciding] = useState<{
     row: LeaveRow
@@ -180,20 +182,39 @@ export function LeaveManager({
             ))}
           </TabsList>
         </Tabs>
-        {balances && (
-          <Button onClick={() => setOpen(true)}>
-            <CalendarPlus /> Request leave
-          </Button>
-        )}
+        <div className="flex gap-2">
+          {rows.length > 0 && <ViewToggle view={layout} onChange={setLayout} />}
+          {balances && (
+            <Button onClick={() => setOpen(true)}>
+              <CalendarPlus /> Request leave
+            </Button>
+          )}
+        </div>
       </div>
       {shown.length ? (
-        <ul className="divide-y">
+        <ul
+          className={
+            layout === "grid"
+              ? "grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3"
+              : "divide-y"
+          }
+        >
           {shown.map((r) => (
             <li
               key={r.id}
-              className="grid gap-3 p-4 sm:grid-cols-[1fr_auto] sm:items-center"
+              className={
+                layout === "grid"
+                  ? "grid content-between gap-3 rounded-xl border p-4"
+                  : "grid gap-3 p-4 sm:grid-cols-[1fr_auto] sm:items-center"
+              }
             >
-              <div className="grid gap-2 sm:grid-cols-[220px_1fr] sm:items-start">
+              <div
+                className={
+                  layout === "grid"
+                    ? "grid gap-2"
+                    : "grid gap-2 sm:grid-cols-[220px_1fr] sm:items-start"
+                }
+              >
                 {self ? (
                   <p className="font-medium">{range(r.from, r.to)}</p>
                 ) : (

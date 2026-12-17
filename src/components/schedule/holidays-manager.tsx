@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation"
 import { CalendarOff, Pencil, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -15,6 +14,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { EmptyState } from "@/components/shared/empty-state"
+import { RecordsView } from "@/components/shared/records-view"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { TextField } from "@/components/settings/settings-forms"
 import {
@@ -33,6 +34,7 @@ export function HolidaysManager({
   campus: string
 }) {
   const router = useRouter()
+  const [view, setView] = useState<RecordView>("list")
   const [open, setOpen] = useState(false)
   const [editId, setEditId] = useState<string | null>(null)
   const [date, setDate] = useState("")
@@ -98,7 +100,8 @@ export function HolidaysManager({
 
   return (
     <div className="grid gap-4">
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        {holidays.length > 0 && <ViewToggle view={view} onChange={setView} />}
         <Dialog open={open} onOpenChange={setOpen}>
           <Button onClick={startAdd}>
             <Plus /> Add holiday
@@ -146,49 +149,49 @@ export function HolidaysManager({
         </Dialog>
       </div>
       {holidays.length ? (
-        <Card className="gap-0 py-0">
-          <CardContent className="px-0">
-            <ul className="divide-y">
-              {holidays.map((h) => (
-                <li
-                  key={h.id}
-                  className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm"
+        <RecordsView
+          view={view}
+          items={holidays}
+          rowKey={(h) => h.id}
+          titleLabel="Holiday"
+          title={(h) => h.name}
+          fields={[
+            { label: "Date", cell: (h) => h.label },
+            { label: "Campus", cell: () => campus },
+            {
+              label: "Status",
+              cell: (h) => (
+                <StatusBadge
+                  status={h.past ? "Past" : "Upcoming"}
+                  tone={h.past ? "neutral" : "info"}
+                />
+              ),
+            },
+          ]}
+          actions={(h) =>
+            h.past ? null : (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Edit ${h.name}`}
+                  onClick={() => startEdit(h)}
                 >
-                  <span className="w-36 font-medium">{h.label}</span>
-                  <span className="min-w-0 flex-1">{h.name}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {campus}
-                  </span>
-                  <StatusBadge
-                    status={h.past ? "Past" : "Upcoming"}
-                    tone={h.past ? "neutral" : "info"}
-                  />
-                  {!h.past && (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Edit ${h.name}`}
-                      onClick={() => startEdit(h)}
-                    >
-                      <Pencil />
-                    </Button>
-                  )}
-                  {!h.past && (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Remove ${h.name}`}
-                      disabled={removing}
-                      onClick={() => remove(h)}
-                    >
-                      <Trash2 />
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
+                  <Pencil />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Remove ${h.name}`}
+                  disabled={removing}
+                  onClick={() => remove(h)}
+                >
+                  <Trash2 />
+                </Button>
+              </>
+            )
+          }
+        />
       ) : (
         <EmptyState
           icon={CalendarOff}

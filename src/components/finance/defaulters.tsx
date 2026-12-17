@@ -4,17 +4,11 @@ import { useMemo, useState } from "react"
 import { Download, Info } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { EmptyState } from "@/components/shared/empty-state"
 import { InputField } from "@/components/shared/choice-field"
 import { PersonCell } from "@/components/shared/person-cell"
+import { RecordsView } from "@/components/shared/records-view"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import { downloadCsvRows } from "@/lib/excel"
 import { toPkr } from "@/lib/finance-rules"
 import { isDefaulter, type DefaulterRule } from "@/lib/fees-rules"
@@ -35,6 +29,7 @@ export function Defaulters({
   today: string
   initialRule: DefaulterRule
 }) {
+  const [layout, setLayout] = useState<RecordView>("list")
   const [rule, setRule] = useState(initialRule)
   const rows = useMemo(
     () =>
@@ -88,7 +83,8 @@ export function Defaulters({
           {students} student{students === 1 ? "" : "s"} · {formatMoney(total)}{" "}
           outstanding
         </p>
-        <div className="ms-auto">
+        <div className="ms-auto flex gap-2">
+          <ViewToggle view={layout} onChange={setLayout} />
           <Button variant="outline" onClick={exportCsv} disabled={!rows.length}>
             <Download /> CSV
           </Button>
@@ -101,47 +97,49 @@ export function Defaulters({
       </Card>
       <Card className="gap-0 py-0">
         {rows.length ? (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Student</TableHead>
-                <TableHead>Instalment</TableHead>
-                <TableHead>Phone</TableHead>
-                <TableHead>Due</TableHead>
-                <TableHead className="text-end">Days late</TableHead>
-                <TableHead className="text-end">Outstanding</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((r) => (
-                <TableRow key={r.key}>
-                  <TableCell>
-                    <PersonCell
-                      name={r.student}
-                      sub={`${r.studentNo} · ${r.batch}`}
-                      href={`/admin/students/${r.studentId}`}
-                    />
-                  </TableCell>
-                  <TableCell>
+          <RecordsView
+            view={layout}
+            className={layout === "list" ? "rounded-none border-0" : "p-4"}
+            items={rows}
+            rowKey={(r) => r.key}
+            titleLabel="Student"
+            title={(r) => (
+              <PersonCell
+                name={r.student}
+                sub={`${r.studentNo} · ${r.batch}`}
+                href={`/admin/students/${r.studentId}`}
+              />
+            )}
+            fields={[
+              {
+                label: "Instalment",
+                cell: (r) => (
+                  <>
                     <p>{r.label}</p>
                     <p className="font-mono text-xs text-muted-foreground">
                       {r.invoiceNumber}
                     </p>
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">{r.phone}</TableCell>
-                  <TableCell>
-                    {formatDate(r.due, { day: "numeric", month: "short" })}
-                  </TableCell>
-                  <TableCell className="text-end tabular-nums">
-                    {r.daysOverdue}
-                  </TableCell>
-                  <TableCell className="text-end font-medium tabular-nums">
+                  </>
+                ),
+              },
+              { label: "Phone", cell: (r) => r.phone },
+              {
+                label: "Due",
+                cell: (r) =>
+                  formatDate(r.due, { day: "numeric", month: "short" }),
+              },
+              { label: "Days late", numeric: true, cell: (r) => r.daysOverdue },
+              {
+                label: "Outstanding",
+                numeric: true,
+                cell: (r) => (
+                  <span className="font-medium">
                     {formatMoney(r.outstanding, r.currency)}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                  </span>
+                ),
+              },
+            ]}
+          />
         ) : (
           <div className="p-4">
             <EmptyState

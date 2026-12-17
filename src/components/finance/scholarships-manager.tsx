@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { Award, Pencil, Plus } from "lucide-react"
 import { DeleteButton } from "@/components/shared/delete-button"
+import { RecordsView } from "@/components/shared/records-view"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { ChoiceField, InputField } from "@/components/shared/choice-field"
@@ -70,6 +72,7 @@ export function ScholarshipsManager({
   canEdit: boolean
 }) {
   const router = useRouter()
+  const [view, setView] = useState<RecordView>("grid")
   const [draft, setDraft] = useState<Draft | null>(null)
   const [touched, setTouched] = useState(false)
   const [saving, startSaving] = useTransition()
@@ -118,12 +121,72 @@ export function ScholarshipsManager({
 
   return (
     <div className="grid gap-4">
-      {canEdit && (
-        <Button className="justify-self-end" onClick={() => open(blank)}>
-          <Plus /> Add scholarship
-        </Button>
-      )}
-      {rows.length ? (
+      <div className="flex justify-end gap-2">
+        {rows.length > 0 && <ViewToggle view={view} onChange={setView} />}
+        {canEdit && (
+          <Button onClick={() => open(blank)}>
+            <Plus /> Add scholarship
+          </Button>
+        )}
+      </div>
+      {rows.length && view === "list" ? (
+        <RecordsView
+          view="list"
+          items={rows}
+          rowKey={(s) => s.id}
+          titleLabel="Scholarship"
+          title={(s) => s.name}
+          fields={[
+            {
+              label: "Off",
+              cell: (s) => (
+                <StatusBadge
+                  status={
+                    s.amount
+                      ? `${formatMoney(s.amount)} off`
+                      : `${s.percent}% off`
+                  }
+                  tone={s.expired ? "neutral" : "success"}
+                />
+              ),
+            },
+            { label: "Type", cell: (s) => s.kind },
+            {
+              label: "Student",
+              cell: (s) => (s.student ? `${s.student} (${s.studentNo})` : "—"),
+            },
+            {
+              label: "Valid until",
+              cell: (s) =>
+                s.validUntil
+                  ? `${formatDate(s.validUntil)}${s.expired ? " (expired)" : ""}`
+                  : "—",
+            },
+          ]}
+          actions={
+            canEdit
+              ? (s) => (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Edit ${s.name}`}
+                      onClick={() => open(toDraft(s))}
+                    >
+                      <Pencil />
+                    </Button>
+                    <DeleteButton
+                      size="icon"
+                      what="scholarship"
+                      name={s.name}
+                      remove={() => deleteScholarship({ id: s.id })}
+                    />
+                  </>
+                )
+              : undefined
+          }
+        />
+      ) : rows.length ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {rows.map((s) => (
             <Card key={s.id} className="gap-2 p-4 text-sm">

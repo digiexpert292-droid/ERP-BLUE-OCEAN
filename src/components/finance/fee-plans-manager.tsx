@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation"
 import { Pencil, Plus, Wallet } from "lucide-react"
 import { toast } from "sonner"
 import { DeleteButton } from "@/components/shared/delete-button"
+import { RecordsView } from "@/components/shared/records-view"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import {
@@ -26,14 +28,6 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { EmptyState } from "@/components/shared/empty-state"
 import {
   buildInstalments,
@@ -84,6 +78,7 @@ export function FeePlansManager({
 }) {
   const router = useRouter()
   const homeCurrency = useTenant().settings.currency
+  const [view, setView] = useState<RecordView>("list")
   const [draft, setDraft] = useState<Draft | null>(null)
   const [saving, startSaving] = useTransition()
 
@@ -175,6 +170,7 @@ export function FeePlansManager({
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+        {byCourse.length > 0 && <ViewToggle view={view} onChange={setView} />}
         {canEdit && courses.length > 0 && (
           <Button onClick={() => setDraft(blank(courses[0]!.id, homeCurrency))}>
             <Plus /> Add fee plan
@@ -208,79 +204,82 @@ export function FeePlansManager({
                 {course.code}
               </span>
             </div>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Plan</TableHead>
-                  <TableHead className="text-right">Admission</TableHead>
-                  <TableHead className="text-right">Tuition</TableHead>
-                  <TableHead className="text-right">Exam</TableHead>
-                  <TableHead className="text-right">Total</TableHead>
-                  <TableHead>Schedule</TableHead>
-                  <TableHead>Late fee</TableHead>
-                  <TableHead>Active</TableHead>
-                  <TableHead className="w-10" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {list.map((p) => {
-                  const m = (n: number) => formatMoney(n, p.currency)
-                  return (
-                    <TableRow key={p.id}>
-                      <TableCell>
-                        <p className="font-medium">{p.name}</p>
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {m(p.admission)}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {m(p.tuition)}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {m(p.exam)}
-                      </TableCell>
-                      <TableCell className="text-right font-semibold tabular-nums">
-                        {m(planTotal(p))}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {scheduleById(p.scheduleId).label}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-muted-foreground">
-                        {m(p.lateFee)} after {p.graceDays} d
-                      </TableCell>
-                      <TableCell>
-                        <Switch
-                          checked={p.active}
-                          onCheckedChange={() => toggle(p)}
-                          disabled={!canEdit || saving}
-                          aria-label={`${p.name} active`}
+            <RecordsView
+              view={view}
+              className={view === "list" ? "rounded-none border-0" : "p-4"}
+              items={list}
+              rowKey={(p) => p.id}
+              titleLabel="Plan"
+              title={(p) => p.name}
+              fields={[
+                {
+                  label: "Admission",
+                  numeric: true,
+                  cell: (p) => formatMoney(p.admission, p.currency),
+                },
+                {
+                  label: "Tuition",
+                  numeric: true,
+                  cell: (p) => formatMoney(p.tuition, p.currency),
+                },
+                {
+                  label: "Exam",
+                  numeric: true,
+                  cell: (p) => formatMoney(p.exam, p.currency),
+                },
+                {
+                  label: "Total",
+                  numeric: true,
+                  cell: (p) => (
+                    <span className="font-semibold">
+                      {formatMoney(planTotal(p), p.currency)}
+                    </span>
+                  ),
+                },
+                {
+                  label: "Schedule",
+                  cell: (p) => scheduleById(p.scheduleId).label,
+                },
+                {
+                  label: "Late fee",
+                  cell: (p) =>
+                    `${formatMoney(p.lateFee, p.currency)} after ${p.graceDays} d`,
+                },
+                {
+                  label: "Active",
+                  cell: (p) => (
+                    <Switch
+                      checked={p.active}
+                      onCheckedChange={() => toggle(p)}
+                      disabled={!canEdit || saving}
+                      aria-label={`${p.name} active`}
+                    />
+                  ),
+                },
+              ]}
+              actions={
+                canEdit
+                  ? (p) => (
+                      <>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`Edit ${p.name}`}
+                          onClick={() => setDraft(p)}
+                        >
+                          <Pencil />
+                        </Button>
+                        <DeleteButton
+                          size="icon"
+                          what="fee plan"
+                          name={p.name}
+                          remove={() => deleteFeePlan({ id: p.id })}
                         />
-                      </TableCell>
-                      <TableCell>
-                        {canEdit && (
-                          <div className="flex gap-1">
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Edit ${p.name}`}
-                              onClick={() => setDraft(p)}
-                            >
-                              <Pencil />
-                            </Button>
-                            <DeleteButton
-                              size="icon"
-                              what="fee plan"
-                              name={p.name}
-                              remove={() => deleteFeePlan({ id: p.id })}
-                            />
-                          </div>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
+                      </>
+                    )
+                  : undefined
+              }
+            />
           </Card>
         ))}
       </div>

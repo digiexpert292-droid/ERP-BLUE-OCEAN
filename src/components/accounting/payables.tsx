@@ -18,6 +18,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ChoiceField, InputField } from "@/components/shared/choice-field"
 import { DeleteButton } from "@/components/shared/delete-button"
+import { RecordsView } from "@/components/shared/records-view"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import { FormDialog } from "@/components/shared/form-dialog"
 import { StatusBadge, type StatusTone } from "@/components/shared/status-badge"
 import {
@@ -81,6 +83,7 @@ export function Payables({
 }) {
   const router = useRouter()
   const [saving, start] = useTransition()
+  const [view, setView] = useState<RecordView>("list")
   const [adding, setAdding] = useState(false)
   const [vendorDraft, setVendorDraft] = useState<Vendor | "new" | null>(null)
   const [paying, setPaying] = useState<Bill | null>(null)
@@ -134,152 +137,136 @@ export function Payables({
             Ageing
           </TabsTrigger>
         </TabsList>
-        {canEdit && (
-          <div className="ms-auto flex flex-wrap gap-2">
+        <div className="ms-auto flex flex-wrap gap-2">
+          <ViewToggle view={view} onChange={setView} />
+          {canEdit && (
             <Button variant="outline" onClick={() => setVendorDraft("new")}>
               <UserPlus /> Add vendor
             </Button>
+          )}
+          {canEdit && (
             <Button
               disabled={!vendors.length || !expenseAccounts.length}
               onClick={() => setAdding(true)}
             >
               <Plus /> Add bill
             </Button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       <TabsContent value="bills">
-        <Card className="gap-0 py-0">
-          <CardContent className="p-4">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Bill</TableHead>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Due</TableHead>
-                  <TableHead className="text-end">Total</TableHead>
-                  <TableHead className="text-end">Outstanding</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {bills.map((b) => {
-                  const status = statusOf(b, today)
-                  return (
-                    <TableRow key={b.id}>
-                      <TableCell>
-                        <p className="font-medium">{vendorName(b.vendorId)}</p>
-                        <p className="text-xs text-muted-foreground">
-                          <span className="font-mono">{b.number}</span> ·{" "}
-                          {b.description}
-                        </p>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {formatDate(b.date)}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {formatDate(b.due)}
-                      </TableCell>
-                      <TableCell className="text-end">
-                        <Amount value={b.total} />
-                      </TableCell>
-                      <TableCell className="text-end">
-                        <Amount value={outstanding(b)} strong />
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge
-                          status={status}
-                          tone={statusTone[status]}
+        <RecordsView
+          view={view}
+          items={bills}
+          rowKey={(b) => b.id}
+          titleLabel="Bill"
+          title={(b) => (
+            <>
+              <p className="font-medium">{vendorName(b.vendorId)}</p>
+              <p className="text-xs font-normal text-muted-foreground">
+                <span className="font-mono">{b.number}</span> · {b.description}
+              </p>
+            </>
+          )}
+          fields={[
+            { label: "Date", cell: (b) => formatDate(b.date) },
+            { label: "Due", cell: (b) => formatDate(b.due) },
+            {
+              label: "Total",
+              numeric: true,
+              cell: (b) => <Amount value={b.total} />,
+            },
+            {
+              label: "Outstanding",
+              numeric: true,
+              cell: (b) => <Amount value={outstanding(b)} strong />,
+            },
+            {
+              label: "Status",
+              cell: (b) => {
+                const status = statusOf(b, today)
+                return <StatusBadge status={status} tone={statusTone[status]} />
+              },
+            },
+          ]}
+          actions={
+            canEdit
+              ? (b) =>
+                  statusOf(b, today) === "Paid" ? null : (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setPaying(b)}
+                      >
+                        <Banknote /> Pay
+                      </Button>
+                      {b.paid === 0 && (
+                        <DeleteButton
+                          size="icon"
+                          what="bill"
+                          name={`Bill ${b.number} from ${vendorName(b.vendorId)} (its posting is reversed in the books)`}
+                          remove={() => deleteBill({ id: b.id })}
                         />
-                      </TableCell>
-                      <TableCell className="text-end">
-                        {canEdit && status !== "Paid" && (
-                          <div className="flex justify-end gap-1">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setPaying(b)}
-                            >
-                              <Banknote /> Pay
-                            </Button>
-                            {b.paid === 0 && (
-                              <DeleteButton
-                                size="icon"
-                                what="bill"
-                                name={`Bill ${b.number} from ${vendorName(b.vendorId)} (its posting is reversed in the books)`}
-                                remove={() => deleteBill({ id: b.id })}
-                              />
-                            )}
-                          </div>
-                        )}
-                      </TableCell>
-                    </TableRow>
+                      )}
+                    </>
                   )
-                })}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+              : undefined
+          }
+        />
       </TabsContent>
 
       <TabsContent value="vendors">
-        <Card className="gap-0 py-0">
-          <CardContent className="p-4">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Vendor</TableHead>
-                  <TableHead>Phone</TableHead>
-                  <TableHead>NTN</TableHead>
-                  <TableHead className="text-end">Open bills</TableHead>
-                  <TableHead className="text-end">Outstanding</TableHead>
-                  {canEdit && <TableHead className="w-20" />}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {byVendor.map(({ vendor, buckets }) => (
-                  <TableRow key={vendor.id}>
-                    <TableCell className="font-medium">{vendor.name}</TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {vendor.phone}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {vendor.ntn ?? "—"}
-                    </TableCell>
-                    <TableCell className="text-end tabular-nums">
-                      {open.filter((b) => b.vendorId === vendor.id).length}
-                    </TableCell>
-                    <TableCell className="text-end">
-                      <Amount value={totalOf(buckets)} />
-                    </TableCell>
-                    {canEdit && (
-                      <TableCell>
-                        <div className="flex justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`Edit ${vendor.name}`}
-                            onClick={() => setVendorDraft(vendor)}
-                          >
-                            <Pencil />
-                          </Button>
-                          <DeleteButton
-                            size="icon"
-                            what="vendor"
-                            name={vendor.name}
-                            remove={() => deleteVendor({ id: vendor.id })}
-                          />
-                        </div>
-                      </TableCell>
-                    )}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+        <RecordsView
+          view={view}
+          items={byVendor}
+          rowKey={({ vendor }) => vendor.id}
+          titleLabel="Vendor"
+          title={({ vendor }) => vendor.name}
+          fields={[
+            { label: "Phone", cell: ({ vendor }) => vendor.phone },
+            {
+              label: "NTN",
+              cell: ({ vendor }) => (
+                <span className="font-mono text-xs">{vendor.ntn ?? "—"}</span>
+              ),
+            },
+            {
+              label: "Open bills",
+              numeric: true,
+              cell: ({ vendor }) =>
+                open.filter((b) => b.vendorId === vendor.id).length,
+            },
+            {
+              label: "Outstanding",
+              numeric: true,
+              cell: ({ buckets }) => <Amount value={totalOf(buckets)} />,
+            },
+          ]}
+          actions={
+            canEdit
+              ? ({ vendor }) => (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Edit ${vendor.name}`}
+                      onClick={() => setVendorDraft(vendor)}
+                    >
+                      <Pencil />
+                    </Button>
+                    <DeleteButton
+                      size="icon"
+                      what="vendor"
+                      name={vendor.name}
+                      remove={() => deleteVendor({ id: vendor.id })}
+                    />
+                  </>
+                )
+              : undefined
+          }
+        />
       </TabsContent>
 
       <TabsContent value="ageing">

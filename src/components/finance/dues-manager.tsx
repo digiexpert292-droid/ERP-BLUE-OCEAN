@@ -8,17 +8,11 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
+import { RecordsView } from "@/components/shared/records-view"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import { formatMoney } from "@/lib/format"
 import { addDays, formatDate } from "@/lib/time"
 import { chargeLateFees } from "@/server/modules/fees/actions"
@@ -47,6 +41,7 @@ export function DuesManager({
 }) {
   const router = useRouter()
   const [view, setView] = useState<View>("overdue")
+  const [layout, setLayout] = useState<RecordView>("list")
   const [charging, startCharging] = useTransition()
   const soonLimit = addDays(today, 30)
   const shown = rows.filter((r) => inView(r, view, soonLimit))
@@ -82,44 +77,43 @@ export function DuesManager({
             <TabsTrigger value="all">All open ({count("all")})</TabsTrigger>
           </TabsList>
         </Tabs>
-        {canCharge && (
-          <Button
-            size="sm"
-            disabled={!pending.length || charging}
-            onClick={charge}
-          >
-            <Gavel /> Charge late fees
-            {pending.length > 0 && ` (${pending.length})`}
-          </Button>
-        )}
+        <div className="flex gap-2">
+          <ViewToggle view={layout} onChange={setLayout} />
+          {canCharge && (
+            <Button
+              size="sm"
+              disabled={!pending.length || charging}
+              onClick={charge}
+            >
+              <Gavel /> Charge late fees
+              {pending.length > 0 && ` (${pending.length})`}
+            </Button>
+          )}
+        </div>
       </div>
       <p className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
         <Info className="size-3.5 shrink-0" />
         Fee reminders by email, SMS and WhatsApp start once messaging is set up.
       </p>
       {shown.length ? (
-        <Table>
-          <TableHeader className="bg-muted/50">
-            <TableRow>
-              <TableHead>Student</TableHead>
-              <TableHead>Instalment</TableHead>
-              <TableHead>Due</TableHead>
-              <TableHead className="text-right">Outstanding</TableHead>
-              <TableHead>Last reminder</TableHead>
-              <TableHead>Status</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {shown.map((r) => (
-              <TableRow key={r.key}>
-                <TableCell>
-                  <PersonCell
-                    name={r.student}
-                    sub={`${r.studentNo} · ${r.batch}`}
-                    href={`/admin/students/${r.studentId}`}
-                  />
-                </TableCell>
-                <TableCell>
+        <RecordsView
+          view={layout}
+          className={layout === "list" ? "rounded-none border-0" : "p-4"}
+          items={shown}
+          rowKey={(r) => r.key}
+          titleLabel="Student"
+          title={(r) => (
+            <PersonCell
+              name={r.student}
+              sub={`${r.studentNo} · ${r.batch}`}
+              href={`/admin/students/${r.studentId}`}
+            />
+          )}
+          fields={[
+            {
+              label: "Instalment",
+              cell: (r) => (
+                <>
                   <p>{r.label}</p>
                   <Link
                     href={`/admin/finance/invoices/${r.invoiceId}`}
@@ -127,16 +121,27 @@ export function DuesManager({
                   >
                     {r.invoiceNumber}
                   </Link>
-                </TableCell>
-                <TableCell className="whitespace-nowrap">
+                </>
+              ),
+            },
+            {
+              label: "Due",
+              cell: (r) => (
+                <div className="whitespace-nowrap">
                   <p>{formatDate(r.due)}</p>
                   {r.daysOverdue > 0 && (
                     <p className="text-xs text-destructive">
                       {r.daysOverdue} days late
                     </p>
                   )}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
+                </div>
+              ),
+            },
+            {
+              label: "Outstanding",
+              numeric: true,
+              cell: (r) => (
+                <>
                   <p className="font-medium">
                     {formatMoney(r.outstanding, r.currency)}
                   </p>
@@ -151,24 +156,24 @@ export function DuesManager({
                       charge
                     </p>
                   )}
-                </TableCell>
-                <TableCell className="whitespace-nowrap text-muted-foreground">
-                  {r.remindedOn ? (
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="size-3.5" />
-                      {formatDate(r.remindedOn)}
-                    </span>
-                  ) : (
-                    "—"
-                  )}
-                </TableCell>
-                <TableCell>
-                  <StatusBadge status={r.status} />
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+                </>
+              ),
+            },
+            {
+              label: "Last reminder",
+              cell: (r) =>
+                r.remindedOn ? (
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap text-muted-foreground">
+                    <Clock className="size-3.5" />
+                    {formatDate(r.remindedOn)}
+                  </span>
+                ) : (
+                  "—"
+                ),
+            },
+            { label: "Status", cell: (r) => <StatusBadge status={r.status} /> },
+          ]}
+        />
       ) : (
         <div className="p-4">
           <EmptyState

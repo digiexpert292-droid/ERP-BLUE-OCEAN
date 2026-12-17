@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation"
 import { CalendarClock, ListTree, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { DeleteButton } from "@/components/shared/delete-button"
+import { RecordsView } from "@/components/shared/records-view"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -84,6 +86,7 @@ export function FixedAssets({
   const router = useRouter()
   const [saving, start] = useTransition()
   const rows: Row[] = initial
+  const [view, setView] = useState<RecordView>("list")
   const [viewing, setViewing] = useState<Row | null>(null)
   const [adding, setAdding] = useState(false)
   const [running, setRunning] = useState(false)
@@ -131,127 +134,196 @@ export function FixedAssets({
 
   return (
     <div className="grid gap-4">
-      {canEdit && (
-        <div className="flex flex-wrap justify-end gap-2">
-          {runMonth && (
-            <Button
-              variant="outline"
-              disabled={!run || saving}
-              onClick={() => setRunning(true)}
-            >
-              <CalendarClock /> Run depreciation for {runLabel}
-            </Button>
-          )}
+      <div className="flex flex-wrap justify-end gap-2">
+        {canEdit && runMonth && (
+          <Button
+            variant="outline"
+            disabled={!run || saving}
+            onClick={() => setRunning(true)}
+          >
+            <CalendarClock /> Run depreciation for {runLabel}
+          </Button>
+        )}
+        {canEdit && (
           <Button disabled={!categories.length} onClick={() => setAdding(true)}>
             <Plus /> Add asset
           </Button>
-        </div>
-      )}
+        )}
+        {rows.length > 0 && <ViewToggle view={view} onChange={setView} />}
+      </div>
 
-      <Card className="gap-0 py-0">
-        <CardContent className="p-4">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Asset</TableHead>
-                <TableHead>Method</TableHead>
-                <TableHead className="text-end">Cost</TableHead>
-                <TableHead className="text-end">Depreciation to date</TableHead>
-                <TableHead className="text-end">Book value</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((a) => {
-                const v = valueOf(a)
-                return (
-                  <TableRow
-                    key={a.tag}
-                    className={a.disposedOn ? "opacity-50" : undefined}
-                  >
-                    <TableCell>
-                      <p className="font-medium">{a.name}</p>
-                      <p className="text-xs text-muted-foreground">
-                        <span className="font-mono">{a.tag}</span> ·{" "}
-                        {a.category} ·{" "}
-                        {costCentres.find((c) => c.code === a.costCentre)
-                          ?.name ?? a.costCentre}{" "}
-                        · bought {formatDate(a.purchasedOn)}
-                      </p>
-                    </TableCell>
-                    <TableCell className="text-sm whitespace-nowrap">
-                      {a.method === "Straight line"
-                        ? `Straight line, ${a.lifeMonths} months`
-                        : `Reducing ${a.ratePercent}% a year`}
-                    </TableCell>
-                    <TableCell className="text-end">
-                      <Amount value={a.cost} />
-                    </TableCell>
-                    <TableCell className="text-end">
-                      <Amount value={v.accumulated} />
-                    </TableCell>
-                    <TableCell className="text-end">
-                      <Amount value={v.bookValue} strong />
-                    </TableCell>
-                    <TableCell className="text-end whitespace-nowrap">
-                      {a.disposedOn ? (
-                        <StatusBadge
-                          status={`Disposed ${formatDate(a.disposedOn)}`}
-                          tone="neutral"
-                        />
-                      ) : (
-                        <>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setViewing(a)}
-                          >
-                            <ListTree /> Schedule
-                          </Button>
-                          {canEdit && (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setDisposing(a)}
-                              >
-                                <Trash2 /> Dispose
-                              </Button>
-                              <DeleteButton
-                                size="icon"
-                                what="asset"
-                                name={`${a.tag} ${a.name} (only before any depreciation; its purchase posting is reversed)`}
-                                remove={() => deleteAsset({ id: a.id })}
-                              />
-                            </>
-                          )}
-                        </>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-            <TableFooter>
-              <TableRow>
-                <TableCell colSpan={2} className="font-semibold">
-                  Total in use
-                </TableCell>
-                <TableCell className="text-end">
-                  <Amount value={totals.cost} strong />
-                </TableCell>
-                <TableCell className="text-end">
-                  <Amount value={totals.accumulated} strong />
-                </TableCell>
-                <TableCell className="text-end">
-                  <Amount value={totals.bookValue} strong />
-                </TableCell>
-                <TableCell />
-              </TableRow>
-            </TableFooter>
-          </Table>
-        </CardContent>
-      </Card>
+      {view === "grid" ? (
+        <RecordsView
+          view="grid"
+          items={rows}
+          rowKey={(a) => a.tag}
+          title={(a) => (
+            <div className={a.disposedOn ? "opacity-50" : undefined}>
+              <p className="font-medium">{a.name}</p>
+              <p className="text-xs font-normal text-muted-foreground">
+                <span className="font-mono">{a.tag}</span> · {a.category}
+              </p>
+            </div>
+          )}
+          fields={[
+            { label: "Bought", cell: (a) => formatDate(a.purchasedOn) },
+            {
+              label: "Method",
+              cell: (a) =>
+                a.method === "Straight line"
+                  ? `Straight line, ${a.lifeMonths} months`
+                  : `Reducing ${a.ratePercent}% a year`,
+            },
+            { label: "Cost", cell: (a) => <Amount value={a.cost} /> },
+            {
+              label: "Depreciation",
+              cell: (a) => <Amount value={valueOf(a).accumulated} />,
+            },
+            {
+              label: "Book value",
+              cell: (a) => <Amount value={valueOf(a).bookValue} strong />,
+            },
+          ]}
+          actions={(a) =>
+            a.disposedOn ? (
+              <StatusBadge
+                status={`Disposed ${formatDate(a.disposedOn)}`}
+                tone="neutral"
+              />
+            ) : (
+              <>
+                <Button variant="ghost" size="sm" onClick={() => setViewing(a)}>
+                  <ListTree /> Schedule
+                </Button>
+                {canEdit && (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setDisposing(a)}
+                    >
+                      <Trash2 /> Dispose
+                    </Button>
+                    <DeleteButton
+                      size="icon"
+                      what="asset"
+                      name={`${a.tag} ${a.name} (only before any depreciation; its purchase posting is reversed)`}
+                      remove={() => deleteAsset({ id: a.id })}
+                    />
+                  </>
+                )}
+              </>
+            )
+          }
+        />
+      ) : (
+        <Card className="gap-0 py-0">
+          <CardContent className="p-4">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Asset</TableHead>
+                  <TableHead>Method</TableHead>
+                  <TableHead className="text-end">Cost</TableHead>
+                  <TableHead className="text-end">
+                    Depreciation to date
+                  </TableHead>
+                  <TableHead className="text-end">Book value</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((a) => {
+                  const v = valueOf(a)
+                  return (
+                    <TableRow
+                      key={a.tag}
+                      className={a.disposedOn ? "opacity-50" : undefined}
+                    >
+                      <TableCell>
+                        <p className="font-medium">{a.name}</p>
+                        <p className="text-xs text-muted-foreground">
+                          <span className="font-mono">{a.tag}</span> ·{" "}
+                          {a.category} ·{" "}
+                          {costCentres.find((c) => c.code === a.costCentre)
+                            ?.name ?? a.costCentre}{" "}
+                          · bought {formatDate(a.purchasedOn)}
+                        </p>
+                      </TableCell>
+                      <TableCell className="text-sm whitespace-nowrap">
+                        {a.method === "Straight line"
+                          ? `Straight line, ${a.lifeMonths} months`
+                          : `Reducing ${a.ratePercent}% a year`}
+                      </TableCell>
+                      <TableCell className="text-end">
+                        <Amount value={a.cost} />
+                      </TableCell>
+                      <TableCell className="text-end">
+                        <Amount value={v.accumulated} />
+                      </TableCell>
+                      <TableCell className="text-end">
+                        <Amount value={v.bookValue} strong />
+                      </TableCell>
+                      <TableCell className="text-end whitespace-nowrap">
+                        {a.disposedOn ? (
+                          <StatusBadge
+                            status={`Disposed ${formatDate(a.disposedOn)}`}
+                            tone="neutral"
+                          />
+                        ) : (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setViewing(a)}
+                            >
+                              <ListTree /> Schedule
+                            </Button>
+                            {canEdit && (
+                              <>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => setDisposing(a)}
+                                >
+                                  <Trash2 /> Dispose
+                                </Button>
+                                <DeleteButton
+                                  size="icon"
+                                  what="asset"
+                                  name={`${a.tag} ${a.name} (only before any depreciation; its purchase posting is reversed)`}
+                                  remove={() => deleteAsset({ id: a.id })}
+                                />
+                              </>
+                            )}
+                          </>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+              <TableFooter>
+                <TableRow>
+                  <TableCell colSpan={2} className="font-semibold">
+                    Total in use
+                  </TableCell>
+                  <TableCell className="text-end">
+                    <Amount value={totals.cost} strong />
+                  </TableCell>
+                  <TableCell className="text-end">
+                    <Amount value={totals.accumulated} strong />
+                  </TableCell>
+                  <TableCell className="text-end">
+                    <Amount value={totals.bookValue} strong />
+                  </TableCell>
+                  <TableCell />
+                </TableRow>
+              </TableFooter>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
 
       <Sheet open={!!viewing} onOpenChange={(o) => !o && setViewing(null)}>
         <SheetContent className="w-full gap-0 sm:max-w-lg">

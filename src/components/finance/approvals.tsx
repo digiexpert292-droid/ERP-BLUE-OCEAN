@@ -21,6 +21,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
+import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
 import {
   RequestDiscountDialog,
   RequestRefundDialog,
@@ -40,6 +41,20 @@ import type {
 } from "@/server/modules/fees/adjustments"
 
 type Kind = "discount" | "waiver" | "refund"
+
+/** Class names for the request lists in list and grid view. */
+const layoutList: Record<RecordView, string> = {
+  list: "divide-y",
+  grid: "grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3",
+}
+const layoutItem: Record<RecordView, string> = {
+  list: "grid gap-3 p-4 sm:grid-cols-[1fr_auto] sm:items-center",
+  grid: "grid content-between gap-3 rounded-xl border p-4",
+}
+const layoutBody: Record<RecordView, string> = {
+  list: "grid gap-2 sm:grid-cols-[220px_1fr] sm:items-start",
+  grid: "grid gap-2",
+}
 
 function InvoiceLink({ id, number }: { id: string; number: string }) {
   return (
@@ -243,6 +258,7 @@ export function DiscountsManager({
   canDecide: boolean
 }) {
   const [view, setView] = useState<ApprovalLabel | "All">("Pending")
+  const [layout, setLayout] = useState<RecordView>("list")
   const { ask, dialog } = useDecision("discount")
   const shown = rows.filter((r) => view === "All" || r.status === view)
 
@@ -259,16 +275,16 @@ export function DiscountsManager({
               : rows.filter((r) => r.status === v).length
           }
         />
-        <RequestDiscountDialog options={invoices} />
+        <div className="flex gap-2">
+          <ViewToggle view={layout} onChange={setLayout} />
+          <RequestDiscountDialog options={invoices} />
+        </div>
       </div>
       {shown.length ? (
-        <ul className="divide-y">
+        <ul className={layoutList[layout]}>
           {shown.map((d) => (
-            <li
-              key={d.id}
-              className="grid gap-3 p-4 sm:grid-cols-[1fr_auto] sm:items-center"
-            >
-              <div className="grid gap-2 sm:grid-cols-[220px_1fr] sm:items-start">
+            <li key={d.id} className={layoutItem[layout]}>
+              <div className={layoutBody[layout]}>
                 <Who row={d} />
                 <div className="min-w-0 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
@@ -330,6 +346,7 @@ export function WaiversManager({
   canDecide: boolean
 }) {
   const [view, setView] = useState<ApprovalLabel | "All">("Pending")
+  const [layout, setLayout] = useState<RecordView>("list")
   const { ask, dialog } = useDecision("waiver")
   const shown = rows.filter((r) => view === "All" || r.status === view)
 
@@ -346,16 +363,16 @@ export function WaiversManager({
               : rows.filter((r) => r.status === v).length
           }
         />
-        <RequestWaiverDialog options={invoices} />
+        <div className="flex gap-2">
+          <ViewToggle view={layout} onChange={setLayout} />
+          <RequestWaiverDialog options={invoices} />
+        </div>
       </div>
       {shown.length ? (
-        <ul className="divide-y">
+        <ul className={layoutList[layout]}>
           {shown.map((w) => (
-            <li
-              key={w.id}
-              className="grid gap-3 p-4 sm:grid-cols-[1fr_auto] sm:items-center"
-            >
-              <div className="grid gap-2 sm:grid-cols-[220px_1fr] sm:items-start">
+            <li key={w.id} className={layoutItem[layout]}>
+              <div className={layoutBody[layout]}>
                 <Who row={w} />
                 <div className="min-w-0 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
@@ -418,6 +435,7 @@ export function RefundsManager({
 }) {
   const router = useRouter()
   const [view, setView] = useState<RefundLabel | "All">("Pending")
+  const [layout, setLayout] = useState<RecordView>("list")
   const { ask, dialog } = useDecision("refund")
   const [paying, startPaying] = useTransition()
   const shown = rows.filter((r) => view === "All" || r.status === view)
@@ -452,16 +470,16 @@ export function RefundsManager({
               : rows.filter((r) => r.status === v).length
           }
         />
-        <RequestRefundDialog options={invoices} />
+        <div className="flex gap-2">
+          <ViewToggle view={layout} onChange={setLayout} />
+          <RequestRefundDialog options={invoices} />
+        </div>
       </div>
       {shown.length ? (
-        <ul className="divide-y">
+        <ul className={layoutList[layout]}>
           {shown.map((r) => (
-            <li
-              key={r.id}
-              className="grid gap-3 p-4 sm:grid-cols-[1fr_auto] sm:items-center"
-            >
-              <div className="grid gap-2 sm:grid-cols-[220px_1fr] sm:items-start">
+            <li key={r.id} className={layoutItem[layout]}>
+              <div className={layoutBody[layout]}>
                 <Who row={r} />
                 <div className="min-w-0 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
