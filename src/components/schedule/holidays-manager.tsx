@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
-import { CalendarOff, Plus, Trash2 } from "lucide-react"
+import { CalendarOff, Pencil, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -13,12 +13,15 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog"
 import { EmptyState } from "@/components/shared/empty-state"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { TextField } from "@/components/settings/settings-forms"
-import { addHoliday, deleteHoliday } from "@/server/modules/schedule/actions"
+import {
+  addHoliday,
+  deleteHoliday,
+  updateHoliday,
+} from "@/server/modules/schedule/actions"
 import type { HolidayRow } from "@/server/modules/schedule/holidays"
 
 /** Public and campus holidays; classes are not scheduled on them. */
@@ -31,6 +34,7 @@ export function HolidaysManager({
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
+  const [editId, setEditId] = useState<string | null>(null)
   const [date, setDate] = useState("")
   const [name, setName] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -38,10 +42,27 @@ export function HolidaysManager({
   const [removing, startRemoving] = useTransition()
   const valid = !!date && name.trim().length >= 3
 
+  const startAdd = () => {
+    setEditId(null)
+    setDate("")
+    setName("")
+    setError(null)
+    setOpen(true)
+  }
+  const startEdit = (h: HolidayRow) => {
+    setEditId(h.id)
+    setDate(h.date)
+    setName(h.name)
+    setError(null)
+    setOpen(true)
+  }
+
   const add = () =>
     startSaving(async () => {
       setError(null)
-      const result = await addHoliday({ date, name })
+      const result = editId
+        ? await updateHoliday({ id: editId, date, name })
+        : await addHoliday({ date, name })
       if (!result.ok) {
         setError(
           Object.values(result.fieldErrors ?? {})[0]?.[0] ?? result.error,
@@ -49,10 +70,12 @@ export function HolidaysManager({
         return
       }
       const n = result.data.cancelled
-      toast.success(`${name.trim()} added`, {
+      toast.success(`${name.trim()} ${editId ? "updated" : "added"}`, {
         description: n
           ? `${n} class${n === 1 ? "" : "es"} on that day cancelled.`
-          : "No classes were scheduled that day.",
+          : editId
+            ? undefined
+            : "No classes were scheduled that day.",
       })
       setOpen(false)
       setDate("")
@@ -77,14 +100,18 @@ export function HolidaysManager({
     <div className="grid gap-4">
       <div className="flex justify-end">
         <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger render={<Button />}>
+          <Button onClick={startAdd}>
             <Plus /> Add holiday
-          </DialogTrigger>
+          </Button>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
-              <DialogTitle>Add holiday</DialogTitle>
+              <DialogTitle>
+                {editId ? "Edit holiday" : "Add holiday"}
+              </DialogTitle>
               <DialogDescription>
                 Classes scheduled on this day are cancelled.
+                {editId &&
+                  " Moving it does not bring back classes already cancelled."}
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-4">
@@ -112,7 +139,7 @@ export function HolidaysManager({
                 Cancel
               </Button>
               <Button disabled={!valid || saving} onClick={add}>
-                {saving ? "Saving…" : "Add holiday"}
+                {saving ? "Saving…" : editId ? "Save changes" : "Add holiday"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -136,6 +163,16 @@ export function HolidaysManager({
                     status={h.past ? "Past" : "Upcoming"}
                     tone={h.past ? "neutral" : "info"}
                   />
+                  {!h.past && (
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Edit ${h.name}`}
+                      onClick={() => startEdit(h)}
+                    >
+                      <Pencil />
+                    </Button>
+                  )}
                   {!h.past && (
                     <Button
                       variant="ghost"

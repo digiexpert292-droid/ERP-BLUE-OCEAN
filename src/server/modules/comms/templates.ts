@@ -102,3 +102,32 @@ export function saveTemplateFor(ctx: Context, raw: unknown) {
     raw,
   )
 }
+
+/** Deletes a template; automatic notifications that used it fall back to their built-in wording. */
+export function deleteTemplateFor(ctx: Context, raw: unknown) {
+  return runAction(
+    ctx,
+    {
+      input: z.object({ id: z.string().min(1) }),
+      module: "communication",
+      permission: { module: "settings", level: "full" },
+      audit: (_input, r: { id: string; name: string }) => ({
+        action: "delete",
+        module: "settings",
+        recordType: "message_template",
+        recordId: r.id,
+        summary: `Deleted template “${r.name}”`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const found = await tx.messageTemplate.findFirst({
+        where: { id: input.id },
+        select: { id: true, name: true },
+      })
+      if (!found) throw new ActionError("This template no longer exists.")
+      await tx.messageTemplate.delete({ where: { id: found.id } })
+      return found
+    },
+    raw,
+  )
+}

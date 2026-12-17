@@ -11,7 +11,7 @@ import {
 import { markEventAttendanceFor, rsvpFor, saveEventFor } from "./events"
 import { readThreadFor, sendMessageFor } from "./messages"
 import { markReadFor, saveRuleFor } from "./notifications"
-import { saveTemplateFor } from "./templates"
+import { deleteTemplateFor, saveTemplateFor } from "./templates"
 import { raiseTicketFor, replyTicketFor, updateTicketFor } from "./tickets"
 
 // ---------- Notifications ----------
@@ -34,6 +34,10 @@ export async function saveTemplate(
   raw: unknown,
 ): Promise<ActionResult<{ id: string; created: boolean }>> {
   return saveTemplateFor(await getContext(), raw)
+}
+
+export async function deleteTemplate(raw: unknown) {
+  return deleteTemplateFor(await getContext(), raw)
 }
 
 // ---------- Announcements ----------

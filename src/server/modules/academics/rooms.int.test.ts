@@ -5,7 +5,12 @@ import { buildContext, type Context } from "@/server/context/context"
 import { prisma } from "@/server/db/prisma"
 import { resetDb } from "@/test/db-reset"
 import { makeMember } from "@/test/factories"
-import { createRoomFor, listRooms } from "./rooms"
+import {
+  createRoomFor,
+  deleteRoomFor,
+  listRooms,
+  updateRoomFor,
+} from "./rooms"
 
 const room = {
   name: "Room 5",
@@ -59,5 +64,28 @@ describe("rooms", () => {
       "capacity",
       "name",
     ])
+  })
+
+  it("edits a room and deletes an unused one", async () => {
+    const res = await createRoomFor(admin, room)
+    if (!res.ok) throw new Error(res.error)
+    const id = res.data.id
+
+    const edited = await updateRoomFor(admin, {
+      ...room,
+      id,
+      name: "Lab 1",
+      capacity: 24,
+    })
+    expect(edited).toMatchObject({ ok: true, data: { name: "Lab 1" } })
+    expect(await listRooms(admin)).toMatchObject([
+      { name: "Lab 1", capacity: 24 },
+    ])
+
+    expect(await deleteRoomFor(admin, { id })).toEqual({
+      ok: true,
+      data: { id, name: "Lab 1" },
+    })
+    expect(await listRooms(admin)).toEqual([])
   })
 })

@@ -6,7 +6,7 @@ describe("permissionForPath", () => {
     expect(permissionForPath("/admin/finance/challans")).toBe("fees")
     expect(permissionForPath("/admin/finance/payroll")).toBe("expenses")
     expect(permissionForPath("/admin/settings/grading")).toBe("exams")
-    expect(permissionForPath("/admin/settings/branding")).toBe("settings")
+    expect(permissionForPath("/admin/settings/templates")).toBe("settings")
   })
 
   it("matches whole path parts only", () => {

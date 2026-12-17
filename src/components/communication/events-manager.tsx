@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { CalendarDays, MapPin, Plus, Users } from "lucide-react"
+import { CalendarDays, MapPin, Pencil, Plus, Users } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -15,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -57,7 +57,8 @@ export function EventsManager({
   const [pending, startTransition] = useTransition()
   const events = initial
   const [open, setOpen] = useState(false)
-  const [d, setD] = useState({
+  const blank = {
+    id: undefined as string | undefined,
     title: "",
     kind: "Workshop" as CampusEvent["kind"],
     date: today,
@@ -68,7 +69,36 @@ export function EventsManager({
     description: "",
     rsvp: true,
     capacity: "",
-  })
+  }
+  const [d, setD] = useState(blank)
+  const editing = !!d.id
+
+  function startNew() {
+    setD(blank)
+    setOpen(true)
+  }
+
+  function startEdit(e: EventCard) {
+    setD({
+      id: e.id,
+      title: e.title,
+      kind: e.kind,
+      date: e.date,
+      start: e.start,
+      end: e.end,
+      location: e.location,
+      audience:
+        e.audienceRef &&
+        (e.audienceKind === "Course" || e.audienceKind === "Batch")
+          ? `${e.audienceKind}:${e.audienceRef}`
+          : e.audienceKind,
+      description: e.description,
+      rsvp: e.rsvp,
+      capacity: e.capacity ? String(e.capacity) : "",
+    })
+    setOpen(true)
+  }
+
   const valid =
     d.title.trim().length >= 3 &&
     d.date >= today &&
@@ -89,6 +119,7 @@ export function EventsManager({
       : [d.audience, undefined]
     startTransition(async () => {
       const r = await saveEvent({
+        id: d.id,
         title: d.title.trim(),
         kind: d.kind,
         date: d.date,
@@ -105,8 +136,8 @@ export function EventsManager({
         toast.error(r.error)
         return
       }
-      toast.success("Event created", {
-        description: "Its audience was notified.",
+      toast.success(editing ? "Event updated" : "Event created", {
+        description: editing ? undefined : "Its audience was notified.",
       })
       setOpen(false)
       router.refresh()
@@ -116,40 +147,53 @@ export function EventsManager({
   const list = (items: EventCard[]) => (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
       {items.map((e) => (
-        <Link key={e.id} href={`/admin/events/${e.id}`} className="group">
-          <Card className="h-full gap-3 p-5 transition-shadow group-hover:shadow-md">
-            <div className="flex items-start gap-3">
-              <div className="grid w-12 shrink-0 place-items-center rounded-xl bg-wave-100 py-1.5 text-navy-800 dark:bg-wave-400/15 dark:text-wave-200">
-                <span className="text-[10px] font-semibold uppercase">
-                  {formatDate(e.date, { month: "short" })}
-                </span>
-                <span className="text-lg leading-none font-bold">
-                  {Number(e.date.slice(8))}
-                </span>
+        <div key={e.id} className="relative">
+          {canEdit && e.date >= today && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="absolute top-3 right-3 z-10"
+              aria-label={`Edit ${e.title}`}
+              onClick={() => startEdit(e)}
+            >
+              <Pencil />
+            </Button>
+          )}
+          <Link href={`/admin/events/${e.id}`} className="group">
+            <Card className="h-full gap-3 p-5 transition-shadow group-hover:shadow-md">
+              <div className="flex items-start gap-3">
+                <div className="grid w-12 shrink-0 place-items-center rounded-xl bg-wave-100 py-1.5 text-navy-800 dark:bg-wave-400/15 dark:text-wave-200">
+                  <span className="text-[10px] font-semibold uppercase">
+                    {formatDate(e.date, { month: "short" })}
+                  </span>
+                  <span className="text-lg leading-none font-bold">
+                    {Number(e.date.slice(8))}
+                  </span>
+                </div>
+                <div className="min-w-0 pr-8">
+                  <p className="font-semibold group-hover:text-ocean-500">
+                    {e.title}
+                  </p>
+                  <StatusBadge status={e.kind} tone="info" />
+                </div>
               </div>
-              <div className="min-w-0">
-                <p className="font-semibold group-hover:text-ocean-500">
-                  {e.title}
-                </p>
-                <StatusBadge status={e.kind} tone="info" />
-              </div>
-            </div>
-            <ul className="grid gap-1 text-xs text-muted-foreground">
-              <li className="flex items-center gap-1.5">
-                <CalendarDays className="size-3.5" />{" "}
-                <ZonedRange date={e.date} start={e.start} end={e.end} />
-              </li>
-              <li className="flex items-center gap-1.5">
-                <MapPin className="size-3.5" /> {e.location}
-              </li>
-              <li className="flex items-center gap-1.5">
-                <Users className="size-3.5" /> {e.audience}
-                {e.rsvp &&
-                  ` · ${e.going} going${e.capacity ? ` of ${e.capacity}` : ""}`}
-              </li>
-            </ul>
-          </Card>
-        </Link>
+              <ul className="grid gap-1 text-xs text-muted-foreground">
+                <li className="flex items-center gap-1.5">
+                  <CalendarDays className="size-3.5" />{" "}
+                  <ZonedRange date={e.date} start={e.start} end={e.end} />
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <MapPin className="size-3.5" /> {e.location}
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <Users className="size-3.5" /> {e.audience}
+                  {e.rsvp &&
+                    ` · ${e.going} going${e.capacity ? ` of ${e.capacity}` : ""}`}
+                </li>
+              </ul>
+            </Card>
+          </Link>
+        </div>
       ))}
     </div>
   )
@@ -158,7 +202,7 @@ export function EventsManager({
     <>
       {canEdit && (
         <div className="mb-4 flex justify-end">
-          <Button onClick={() => setOpen(true)}>
+          <Button onClick={startNew}>
             <Plus /> New event
           </Button>
         </div>
@@ -187,7 +231,7 @@ export function EventsManager({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>New event</DialogTitle>
+            <DialogTitle>{editing ? "Edit event" : "New event"}</DialogTitle>
             <DialogDescription>
               Orientation, workshop, seminar, graduation or parent meeting.
             </DialogDescription>
@@ -290,14 +334,19 @@ export function EventsManager({
               />
             </Field>
             <label className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
-              <span className="font-medium">Ask for RSVP</span>
+              <span>
+                <span className="block font-medium">Ask who is coming</span>
+                <span className="block text-xs text-muted-foreground">
+                  RSVP: people reply Going, Maybe or Not going.
+                </span>
+              </span>
               <Switch
                 checked={d.rsvp}
                 onCheckedChange={(on) => setD({ ...d, rsvp: on })}
               />
             </label>
             <Field>
-              <FieldLabel htmlFor="ev-cap">Capacity (optional)</FieldLabel>
+              <FieldLabel htmlFor="ev-cap">Seats (optional)</FieldLabel>
               <Input
                 id="ev-cap"
                 inputMode="numeric"
@@ -306,6 +355,9 @@ export function EventsManager({
                   setD({ ...d, capacity: e.target.value.replace(/\D/g, "") })
                 }
               />
+              <FieldDescription>
+                Replies stop once this many are going.
+              </FieldDescription>
             </Field>
           </div>
           <DialogFooter>
@@ -313,7 +365,7 @@ export function EventsManager({
               Cancel
             </Button>
             <Button disabled={!valid || pending} onClick={create}>
-              Create event
+              {editing ? "Save changes" : "Create event"}
             </Button>
           </DialogFooter>
         </DialogContent>

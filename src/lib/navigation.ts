@@ -269,7 +269,6 @@ const adminNav: NavGroup[] = [
         icon: Settings,
         items: [
           { title: "Institute", href: "/admin/settings" },
-          { title: "Branding", href: "/admin/settings/branding" },
           { title: "Grading", href: "/admin/settings/grading" },
           { title: "Templates", href: "/admin/settings/templates" },
           { title: "AI", href: "/admin/settings/ai" },

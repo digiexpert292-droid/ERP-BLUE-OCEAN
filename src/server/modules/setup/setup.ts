@@ -41,7 +41,7 @@ export async function setupDone(ctx: Context): Promise<SetupStepId[]> {
   const branding = tenant.branding as TenantBranding
   const facts: Record<SetupStepId, boolean> = {
     profile: !!(settings.address && settings.phone && settings.supportEmail),
-    branding: !!branding.wordmark?.trim(),
+    branding: branding.logo?.startsWith("/api/brand/") ?? false,
     structure: programmes > 0,
     sessions: intakes > 0,
     courses: courses > 0,

@@ -17,9 +17,10 @@ async function InstituteSettingsPageContent({
     <>
       <PageHeader
         title="Institute"
-        description="Name, contact details, student ID prefix and office hours."
+        description="Logo, name, contact details, student ID prefix and office hours."
       />
       <InstituteForm
+        logo={branding.logo}
         initial={{
           name: branding.displayName,
           legalName: branding.legalName,

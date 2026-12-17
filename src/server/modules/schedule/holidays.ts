@@ -106,6 +106,67 @@ export function addHolidayFor(
   )
 }
 
+const editHolidaySchema = holidaySchema.extend({ id: z.string().min(1) })
+
+/**
+ * Renames a holiday or moves it to another day. Classes on a new day are
+ * cancelled; classes cancelled for the old day stay cancelled, as on delete.
+ */
+export function updateHolidayFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string; cancelled: number }>> {
+  return runAction(
+    ctx,
+    {
+      ...write,
+      input: editHolidaySchema,
+      audit: (input, r) => ({
+        action: "update",
+        module: "timetable",
+        recordType: "holiday",
+        recordId: input.id,
+        summary: `Holiday edited: ${input.name} (${input.date})${r.cancelled ? `, ${r.cancelled} classes cancelled` : ""}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const holiday = await tx.holiday.findFirst({
+        where: { id: input.id },
+        select: { id: true, date: true },
+      })
+      if (!holiday) throw new ActionError("This holiday no longer exists.")
+      const moved = isoDay(holiday.date) !== input.date
+      if (moved) {
+        const taken = await tx.holiday.findFirst({
+          where: { date: new Date(input.date), id: { not: holiday.id } },
+          select: { id: true },
+        })
+        if (taken)
+          throw new ActionError("This date is already a holiday.", {
+            date: ["This date is already a holiday."],
+          })
+      }
+      await tx.holiday.update({
+        where: { id: holiday.id },
+        data: { date: new Date(input.date), name: input.name },
+      })
+      if (!moved) return { id: holiday.id, cancelled: 0 }
+      const { count } = await tx.classSession.updateMany({
+        where: {
+          status: "SCHEDULED",
+          startsAt: {
+            gte: campusInstant(input.date, "00:00"),
+            lt: campusInstant(input.date, "24:00"),
+          },
+        },
+        data: { status: "CANCELLED", cancelReason: `Holiday: ${input.name}` },
+      })
+      return { id: holiday.id, cancelled: count }
+    },
+    raw,
+  )
+}
+
 export const deleteHolidaySchema = z.object({ id: z.string().min(1) })
 
 export function deleteHolidayFor(

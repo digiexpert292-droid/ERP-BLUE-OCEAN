@@ -9,6 +9,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { SectionTitle } from "@/components/shared/info-list"
+import { LogoField } from "@/components/settings/logo-field"
 
 /**
  * Save button for a settings form. Forms that save to the server pass
@@ -81,8 +82,15 @@ export type InstituteSettings = {
   graceMinutes: string
 }
 
-export function InstituteForm({ initial }: { initial: InstituteSettings }) {
+export function InstituteForm({
+  initial,
+  logo: initialLogo,
+}: {
+  initial: InstituteSettings
+  logo: string
+}) {
   const [d, setD] = useState(initial)
+  const [logo, setLogo] = useState(initialLogo)
   const [saving, startSaving] = useTransition()
   const save = () =>
     startSaving(async () => {
@@ -98,6 +106,15 @@ export function InstituteForm({ initial }: { initial: InstituteSettings }) {
     setD({ ...d, [k]: v })
   return (
     <div className="grid gap-6">
+      <Card>
+        <CardContent className="grid gap-4">
+          <SectionTitle
+            title="Logo"
+            description="Saves as soon as you upload it."
+          />
+          <LogoField logo={logo} onChange={setLogo} />
+        </CardContent>
+      </Card>
       <Card>
         <CardContent className="grid gap-4">
           <SectionTitle

@@ -27,10 +27,10 @@ export const setupSteps: {
   },
   {
     id: "branding",
-    title: "Branding",
-    description: "Logo, wordmark and accent colour.",
+    title: "Logo",
+    description: "Upload your institute's logo.",
     optional: false,
-    href: "/admin/settings/branding",
+    href: "/admin/settings",
   },
   {
     id: "structure",

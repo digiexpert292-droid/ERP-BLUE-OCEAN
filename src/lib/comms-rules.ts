@@ -234,6 +234,50 @@ export const sampleValues: Record<string, string> = {
 
 export const templateVariables = Object.keys(sampleValues)
 
+/** Plain names for the variables, grouped the way people look for them. */
+export const variableGroups: {
+  title: string
+  variables: { key: string; label: string }[]
+}[] = [
+  {
+    title: "Student & course",
+    variables: [
+      { key: "student_name", label: "Student name" },
+      { key: "course_name", label: "Course" },
+      { key: "batch_code", label: "Batch" },
+      { key: "login_link", label: "Login link" },
+    ],
+  },
+  {
+    title: "Fees",
+    variables: [
+      { key: "amount", label: "Amount" },
+      { key: "due_date", label: "Due date" },
+    ],
+  },
+  {
+    title: "Classes",
+    variables: [
+      { key: "first_class", label: "First class" },
+      { key: "old_time", label: "Old time" },
+      { key: "new_time", label: "New time" },
+      { key: "change", label: "Change" },
+      { key: "reason", label: "Reason" },
+      { key: "attendance", label: "Attendance %" },
+    ],
+  },
+  {
+    title: "Results",
+    variables: [
+      { key: "unit", label: "Unit" },
+      { key: "assignment", label: "Assignment" },
+      { key: "exam", label: "Exam" },
+      { key: "score", label: "Score" },
+      { key: "grade", label: "Grade" },
+    ],
+  },
+]
+
 /** The `{{variables}}` a text uses. */
 export const variablesIn = (text: string) => [
   ...new Set([...text.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1])),

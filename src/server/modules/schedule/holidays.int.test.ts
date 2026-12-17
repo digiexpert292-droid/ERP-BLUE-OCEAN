@@ -13,7 +13,12 @@ import {
 } from "@/server/modules/academics/courses"
 import { resetDb } from "@/test/db-reset"
 import { makeMember } from "@/test/factories"
-import { addHolidayFor, deleteHolidayFor, listHolidays } from "./holidays"
+import {
+  addHolidayFor,
+  deleteHolidayFor,
+  listHolidays,
+  updateHolidayFor,
+} from "./holidays"
 import { createSlotFor } from "./slots"
 
 const START = "2090-09-21"
@@ -101,6 +106,29 @@ describe("holidays", () => {
         name: "Quaid Day",
         past: false,
       }),
+    ])
+  })
+
+  it("renames a holiday and moves it, cancelling the new day's class", async () => {
+    await createSlotFor(admin, slot())
+    const added = await addHolidayFor(admin, { date: mondays[2], name: "Eid" })
+    if (!added.ok) throw new Error(added.error)
+
+    const renamed = await updateHolidayFor(admin, {
+      id: added.data.id,
+      date: mondays[2],
+      name: "Eid ul Fitr",
+    })
+    expect(renamed).toMatchObject({ ok: true, data: { cancelled: 0 } })
+
+    const moved = await updateHolidayFor(admin, {
+      id: added.data.id,
+      date: mondays[3],
+      name: "Eid ul Fitr",
+    })
+    expect(moved).toMatchObject({ ok: true, data: { cancelled: 1 } })
+    expect(await listHolidays(admin)).toEqual([
+      expect.objectContaining({ date: mondays[3], name: "Eid ul Fitr" }),
     ])
   })
 

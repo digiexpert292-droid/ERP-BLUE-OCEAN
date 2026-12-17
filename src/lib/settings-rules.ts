@@ -1,4 +1,4 @@
-import type { InstituteType, TenantBranding } from "@/lib/tenancy"
+import type { InstituteType } from "@/lib/tenancy"
 import type { TermKey, Terms } from "@/lib/terms"
 
 // Rules behind the institute settings pages: renamed terms, academic levels,
@@ -121,13 +121,3 @@ export function formatId(
     .replaceAll("{CAMPUS}", v.campus)
     .replaceAll("{SEQ}", String(v.seq).padStart(v.pad ?? 1, "0"))
 }
-
-/** The fixed accent palette institutes pick from (the design itself stays). */
-export const brandAccents: { id: TenantBranding["accent"]; swatch: string }[] =
-  [
-    { id: "navy", swatch: "bg-navy-700" },
-    { id: "ocean", swatch: "bg-ocean-500" },
-    { id: "teal", swatch: "bg-teal-500" },
-    { id: "emerald", swatch: "bg-emerald-500" },
-    { id: "violet", swatch: "bg-violet-500" },
-  ]

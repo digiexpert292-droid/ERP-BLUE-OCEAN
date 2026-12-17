@@ -18,12 +18,27 @@ import {
   updateCourseFor,
   updateProgrammeFor,
 } from "./courses"
-import { createRoomFor, type RoomView } from "./rooms"
+import {
+  createRoomFor,
+  deleteRoomFor,
+  updateRoomFor,
+  type RoomView,
+} from "./rooms"
 
 export async function createRoom(
   raw: unknown,
 ): Promise<ActionResult<RoomView>> {
   return createRoomFor(await getContext(), raw)
+}
+
+export async function updateRoom(
+  raw: unknown,
+): Promise<ActionResult<RoomView>> {
+  return updateRoomFor(await getContext(), raw)
+}
+
+export async function deleteRoom(raw: unknown) {
+  return deleteRoomFor(await getContext(), raw)
 }
 
 export async function createProgramme(

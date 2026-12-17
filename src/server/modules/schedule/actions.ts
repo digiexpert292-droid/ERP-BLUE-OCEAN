@@ -3,7 +3,7 @@
 import type { ActionResult } from "@/server/actions/define-action"
 import { getContext } from "@/server/context/context"
 import { saveAttendanceFor } from "./attendance"
-import { addHolidayFor, deleteHolidayFor } from "./holidays"
+import { addHolidayFor, deleteHolidayFor, updateHolidayFor } from "./holidays"
 import {
   cancelSessionFor,
   rescheduleSessionFor,
@@ -27,6 +27,12 @@ export async function addHoliday(
   raw: unknown,
 ): Promise<ActionResult<{ id: string; cancelled: number }>> {
   return addHolidayFor(await getContext(), raw)
+}
+
+export async function updateHoliday(
+  raw: unknown,
+): Promise<ActionResult<{ id: string; cancelled: number }>> {
+  return updateHolidayFor(await getContext(), raw)
 }
 
 export async function deleteHoliday(
