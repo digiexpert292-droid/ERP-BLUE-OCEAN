@@ -14,7 +14,13 @@ import {
 } from "@/components/ui/dialog"
 import { ReceiptView, type ReceiptData } from "@/components/finance/shared"
 
-export function ReceiptDialog({ data }: { data: ReceiptData }) {
+export function ReceiptDialog({
+  data,
+  voided = false,
+}: {
+  data: ReceiptData
+  voided?: boolean
+}) {
   return (
     <Dialog>
       <DialogTrigger render={<Button variant="ghost" size="sm" />}>
@@ -26,7 +32,7 @@ export function ReceiptDialog({ data }: { data: ReceiptData }) {
           <DialogDescription>Print or save it as PDF.</DialogDescription>
         </DialogHeader>
         <div className="print-area max-h-[65vh] overflow-y-auto">
-          <ReceiptView data={data} />
+          <ReceiptView data={data} voided={voided} />
         </div>
         <DialogFooter>
           <Button onClick={() => window.print()}>

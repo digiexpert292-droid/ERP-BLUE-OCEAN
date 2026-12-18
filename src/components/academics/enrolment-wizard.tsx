@@ -170,6 +170,11 @@ export function EnrolmentWizard({
   }))
 
   function next() {
+    // A course with a single fee plan: pick it, so Next is never a dead end.
+    if (step === 2 && !plan && coursePlans.length === 1) {
+      setFeePlanId(coursePlans[0]!.id)
+      setScheduleId(coursePlans[0]!.scheduleId)
+    }
     // Entering Review with a plan: fetch the student's standing discounts first.
     if (step === 3 && plan && studentId)
       return startLoading(async () => {
@@ -350,6 +355,13 @@ export function EnrolmentWizard({
                       </Choice>
                     ))}
                   </div>
+                  {!plan && (
+                    <p className="flex gap-2 text-sm text-muted-foreground">
+                      <Info className="mt-0.5 size-4 shrink-0" />
+                      Every enrolment in this course needs a fee plan. Choose
+                      one to continue.
+                    </p>
+                  )}
                   {plan && (
                     <div className="grid max-w-xs gap-1.5 text-sm">
                       <label htmlFor="enrol-schedule" className="font-medium">

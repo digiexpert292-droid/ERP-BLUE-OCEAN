@@ -171,7 +171,7 @@ export function StudentFeesView({
                     {formatDate(p.date)} · {p.method}
                   </p>
                 </div>
-                {p.data && <ReceiptDialog data={p.data} />}
+                {p.data && <ReceiptDialog data={p.data} voided={p.voided} />}
               </li>
             ))}
           </ul>

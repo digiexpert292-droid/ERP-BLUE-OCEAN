@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest"
+import { buildContext } from "@/server/context/context"
 import { prisma } from "@/server/db/prisma"
 import { makeMember } from "@/test/factories"
 import {
@@ -110,6 +111,31 @@ describe("announcements", () => {
     const receipts = await readReceipts(world.admin, r.data.id)
     expect(receipts.filter((x) => x.readAt)).toHaveLength(1)
     await expect(readReceipts(s1.ctx, r.data.id)).rejects.toThrow()
+  })
+
+  it("shows earlier announcements to a parent whose login came later", async () => {
+    const s1 = await signInStudent(world, 1)
+    const r = await saveAnnouncementFor(
+      world.admin,
+      post({ audience: { kind: "Batch", value: world.batchId } }),
+    )
+    if (!r.ok) throw new Error(r.error)
+    const everyone = await saveAnnouncementFor(world.admin, post())
+    if (!everyone.ok) throw new Error(everyone.error)
+    const userId = await parentOf(s1.id)
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } })
+    const parent = await buildContext({ authUserId: user.authUserId! })
+    const seen = await listAnnouncements(parent)
+    expect(seen.map((a) => a.id).sort()).toEqual(
+      [r.data.id, everyone.data.id].sort(),
+    )
+    expect((await markAnnouncementReadFor(parent, { id: r.data.id })).ok).toBe(
+      true,
+    )
+    const s2 = await signInStudent(world, 2, world.otherBatchId)
+    expect((await listAnnouncements(s2.ctx)).map((a) => a.id)).toEqual([
+      everyone.data.id,
+    ])
   })
 
   it("sends a scheduled announcement once even when the job runs twice", async () => {

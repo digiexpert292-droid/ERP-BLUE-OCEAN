@@ -105,10 +105,27 @@ export function amountInWords(amount: number, currency: Currency) {
 }
 
 /** Printable receipt; wrap the page or dialog body in `.print-area` to print only this. */
-export function ReceiptView({ data }: { data: ReceiptData }) {
+/** A printable receipt. A voided one carries a VOID stamp, on screen and on paper. */
+export function ReceiptView({
+  data,
+  voided = false,
+}: {
+  data: ReceiptData
+  voided?: boolean
+}) {
   const money = (n: number) => formatMoney(n, data.currency)
   return (
-    <div className="receipt mx-auto w-full max-w-2xl overflow-hidden rounded-xl bg-white text-sm text-navy-900 shadow-sm ring-1 ring-black/10">
+    <div className="receipt relative mx-auto w-full max-w-2xl overflow-hidden rounded-xl bg-white text-sm text-navy-900 shadow-sm ring-1 ring-black/10">
+      {voided && (
+        <div
+          aria-label="Voided receipt"
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
+        >
+          <span className="-rotate-[24deg] rounded-xl border-[6px] border-red-600/60 px-8 py-1 text-7xl font-black tracking-[0.2em] text-red-600/50 print:text-red-600/60">
+            VOID
+          </span>
+        </div>
+      )}
       <div className="flex items-center gap-3 bg-gradient-to-r from-navy-900 to-navy-700 px-5 py-4 text-white">
         <TenantLogo size={40} className="size-10 rounded-lg bg-white p-1" />
         <div className="min-w-0 leading-tight">

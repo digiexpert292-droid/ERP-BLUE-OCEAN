@@ -52,7 +52,7 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
         </p>
       )}
       <div id="receipt">
-        <ReceiptView data={r.data} />
+        <ReceiptView data={r.data} voided={!!r.voidedOn} />
       </div>
     </>
   )

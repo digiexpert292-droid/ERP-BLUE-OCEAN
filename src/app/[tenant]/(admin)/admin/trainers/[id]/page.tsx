@@ -32,7 +32,10 @@ import { formatMoney } from "@/lib/format"
 import { getContext } from "@/server/context/context"
 import { canDo } from "@/server/guards/guards"
 import { personHr } from "@/server/modules/hr/person"
-import { getTrainer } from "@/server/modules/trainers/trainers"
+import {
+  assignableBatches,
+  getTrainer,
+} from "@/server/modules/trainers/trainers"
 
 export const metadata: Metadata = { title: "Trainer" }
 
@@ -47,10 +50,15 @@ async function TrainerProfilePageContent({
   const ctx = await getContext()
   const t = await getTrainer(ctx, id)
   if (!t) notFound()
-  const [hr, canInvite] = await Promise.all([
+  const [hr, canInvite, canAssign] = await Promise.all([
     personHr(ctx, t.userId),
     canDo(ctx, "users", "full"),
+    canDo(ctx, "staff", "full"),
   ])
+  const taught = new Set(t.batches.map((b) => b.id))
+  const assignable = canAssign
+    ? (await assignableBatches(ctx)).filter((b) => !taught.has(b.id))
+    : []
   const notOnHr = (
     <EmptyState
       icon={UserRoundX}
@@ -189,7 +197,12 @@ async function TrainerProfilePageContent({
         </TabsContent>
 
         <TabsContent value="batches">
-          <TrainerBatches trainerId={t.id} batches={t.batches} />
+          <TrainerBatches
+            trainerId={t.id}
+            batches={t.batches}
+            assignable={assignable}
+            canEdit={canAssign}
+          />
         </TabsContent>
 
         <TabsContent value="timetable">

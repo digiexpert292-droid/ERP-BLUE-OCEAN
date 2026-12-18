@@ -245,6 +245,60 @@ async function receivedIds(ctx: Context): Promise<string[]> {
   return rows.map((r) => r.link!.split("#a=")[1]!).filter(Boolean)
 }
 
+/** Role audience a viewer belongs to, as stored on the announcement. */
+const audienceRoleFor = (role: RoleKey) =>
+  role === "student"
+    ? "Students"
+    : role === "parent"
+      ? "Parents"
+      : role === "trainer"
+        ? "Trainers"
+        : "Staff"
+
+/**
+ * Sent announcements whose audience covers the viewer today. Recipients are
+ * fixed at send time, so without this a parent or student whose login came
+ * later would never see earlier notices meant for them.
+ */
+async function audienceMatch(ctx: Context) {
+  const viewer = ctx.viewer!
+  const seat = { status: { not: "CANCELLED" as const } }
+  const places =
+    viewer.role === "student"
+      ? await ctx.db.enrolment.findMany({
+          where: { ...seat, student: { userId: viewer.membershipId } },
+          select: { batchId: true, batch: { select: { courseId: true } } },
+        })
+      : viewer.role === "parent"
+        ? await ctx.db.enrolment.findMany({
+            where: {
+              ...seat,
+              student: {
+                guardians: {
+                  some: {
+                    portalAccess: true,
+                    guardian: { userId: viewer.membershipId },
+                  },
+                },
+              },
+            },
+            select: { batchId: true, batch: { select: { courseId: true } } },
+          })
+        : []
+  return [
+    { audience: "EVERYONE" as const },
+    { audience: "ROLE" as const, audienceRef: audienceRoleFor(viewer.role) },
+    {
+      audience: "BATCH" as const,
+      audienceRef: { in: places.map((p) => p.batchId) },
+    },
+    {
+      audience: "COURSE" as const,
+      audienceRef: { in: places.map((p) => p.batch.courseId) },
+    },
+  ]
+}
+
 /**
  * The desk sees every announcement; anyone else sees those they wrote plus
  * Sent ones addressed to them. Pinned first, newest first.
@@ -258,6 +312,7 @@ export async function listAnnouncements(ctx: Context): Promise<Announcement[]> {
         OR: [
           { authorId: ctx.viewer.membershipId },
           { id: { in: await receivedIds(ctx) }, status: "SENT" as const },
+          { status: "SENT" as const, OR: await audienceMatch(ctx) },
         ],
       }
   const rows = await ctx.db.announcement.findMany({
@@ -582,7 +637,17 @@ export function markAnnouncementReadFor(ctx: Context, raw: unknown) {
         where: { userId: me, link: { endsWith: marker(input.id) } },
         select: { id: true },
       })
-      if (!got) throw new ActionError("This announcement was not sent to you.")
+      const covered =
+        !got &&
+        (await tx.announcement.count({
+          where: {
+            id: input.id,
+            status: "SENT",
+            OR: await audienceMatch(ctx),
+          },
+        }))
+      if (!got && !covered)
+        throw new ActionError("This announcement was not sent to you.")
       await tx.notification.updateMany({
         where: {
           userId: me,

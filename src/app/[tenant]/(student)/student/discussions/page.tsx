@@ -1,27 +1,7 @@
-import type { Metadata } from "next"
-import { Suspense } from "react"
-import { DetailSkeleton } from "@/components/shared/detail-skeleton"
-import { PageHeader } from "@/components/shared/page-header"
-import { DiscussionBoard } from "@/components/lms/discussion-board"
-import { getContext } from "@/server/context/context"
-import { discussionBoard } from "@/server/modules/engagement/discussions"
+import { permanentRedirect } from "next/navigation"
 
-export const metadata: Metadata = { title: "Discussions" }
-
-async function Board() {
-  return <DiscussionBoard {...await discussionBoard(await getContext())} />
-}
-
-export default function StudentDiscussionsPage() {
-  return (
-    <>
-      <PageHeader
-        title="Discussions"
-        description="Ask your trainer and classmates. Answers marked by your trainer show first."
-      />
-      <Suspense fallback={<DetailSkeleton />}>
-        <Board />
-      </Suspense>
-    </>
-  )
+// Discussions is switched off for now: the menu no longer shows it and an old
+// link lands on the home page. The forum code and data are kept.
+export default function DiscussionsPage() {
+  permanentRedirect("/student")
 }

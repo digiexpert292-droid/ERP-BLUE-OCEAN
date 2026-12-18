@@ -150,10 +150,9 @@ const adminNav: NavGroup[] = [
       },
       {
         title: "Engagement",
-        href: "/admin/discussions",
+        href: "/admin/live-classes",
         icon: MessagesSquare,
         items: [
-          { title: "Discussions", href: "/admin/discussions" },
           { title: "Live classes", href: "/admin/live-classes" },
           { title: "Media library", href: "/admin/library" },
           { title: "Syllabus coverage", href: "/admin/syllabus" },
@@ -297,11 +296,6 @@ const trainerNav: NavGroup[] = [
         icon: ListChecks,
       },
       { title: "Live classes", href: "/trainer/live-classes", icon: Video },
-      {
-        title: "Discussions",
-        href: "/trainer/discussions",
-        icon: MessagesSquare,
-      },
     ],
   },
   {
@@ -330,11 +324,6 @@ const studentNav: NavGroup[] = [
       { title: "Results", href: "/student/results", icon: FileText },
       { title: "Attendance", href: "/student/attendance", icon: CalendarCheck },
       { title: "Recordings", href: "/student/recordings", icon: Video },
-      {
-        title: "Discussions",
-        href: "/student/discussions",
-        icon: MessagesSquare,
-      },
       { title: "Surveys", href: "/student/surveys", icon: ClipboardList },
     ],
   },
