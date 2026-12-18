@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server"
 import { getSessionCookie } from "better-auth/cookies"
 import { guardRedirect } from "@/lib/guard"
 import { lockedModuleFor } from "@/lib/modules"
+import { VISIBLE_PATH_HEADER } from "@/lib/nav-permissions"
 import { resolveTenantSlug, tenantRewrite } from "@/lib/tenancy"
 import { enabledModulesFor } from "@/server/tenants/modules-cache"
 
@@ -13,7 +14,9 @@ const portals = new Set(["admin", "trainer", "student", "parent", "platform"])
 // 2. Module locks: a path whose module is switched off for the institute is
 //    rewritten to the locked screen, so that page never renders or sends data.
 // 3. The institute is added as the first path segment (`/admin` →
-//    `/blue-ocean/admin`), so visible URLs never change.
+//    `/blue-ocean/admin`), so visible URLs never change. The visible path is
+//    passed on in a header so the staff portal can refuse a screen the
+//    person's role has no access to, even when the URL is typed.
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl
   const portal = pathname.split("/")[1] ?? ""
@@ -39,7 +42,9 @@ export async function proxy(request: NextRequest) {
   const locked = enabled ? lockedModuleFor(pathname, enabled) : null
   if (locked) url.pathname = `/${slug}/locked/${locked}`
 
-  return NextResponse.rewrite(url)
+  const headers = new Headers(request.headers)
+  headers.set(VISIBLE_PATH_HEADER, pathname)
+  return NextResponse.rewrite(url, { request: { headers } })
 }
 
 export const config = {

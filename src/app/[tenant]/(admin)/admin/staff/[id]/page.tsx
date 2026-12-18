@@ -13,6 +13,7 @@ import {
   EditStaffButton,
   GiveStaffLoginButton,
 } from "@/components/people/staff-forms"
+import { InviteLinkButton } from "@/components/access/invite-link-button"
 import { PayslipsList } from "@/components/hr/payslips-list"
 import { AttendanceTab, LeaveTab } from "@/components/hr/profile-tabs"
 import { formatMoney } from "@/lib/format"
@@ -74,6 +75,9 @@ async function StaffProfilePageContent({
           <>
             {s.noLogin && canGiveLogin && s.status !== "Inactive" && (
               <GiveStaffLoginButton staffId={s.id} name={s.name} />
+            )}
+            {s.status === "Invited" && canGiveLogin && s.userId && (
+              <InviteLinkButton userId={s.userId} />
             )}
             <EditStaffButton
               member={{

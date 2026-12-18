@@ -28,8 +28,11 @@ import type { HolidayRow } from "@/server/modules/schedule/holidays"
 /** Public and institute holidays; classes are not scheduled on them. */
 export function HolidaysManager({
   holidays,
+  canEdit,
 }: {
   holidays: HolidayRow[]
+  /** Add, edit and remove; off for view-only roles. */
+  canEdit: boolean
 }) {
   const router = useRouter()
   const [view, setView] = useState<RecordView>("list")
@@ -101,9 +104,11 @@ export function HolidaysManager({
       <div className="flex justify-end gap-2">
         {holidays.length > 0 && <ViewToggle view={view} onChange={setView} />}
         <Dialog open={open} onOpenChange={setOpen}>
-          <Button onClick={startAdd}>
-            <Plus /> Add holiday
-          </Button>
+          {canEdit && (
+            <Button onClick={startAdd}>
+              <Plus /> Add holiday
+            </Button>
+          )}
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
               <DialogTitle>
@@ -166,7 +171,7 @@ export function HolidaysManager({
             },
           ]}
           actions={(h) =>
-            h.past ? null : (
+            h.past || !canEdit ? null : (
               <>
                 <Button
                   variant="ghost"

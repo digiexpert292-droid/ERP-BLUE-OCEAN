@@ -93,6 +93,10 @@ export function voucherError(
     )
   )
     return "Amounts must be whole rupees."
+  const debited = new Set(e.lines.filter((l) => l.debit).map((l) => l.account))
+  const twoSided = e.lines.find((l) => l.credit && debited.has(l.account))
+  if (twoSided)
+    return `Account ${twoSided.account} is on both the debit and the credit side. Use it once, on one side.`
   const diff = sum(e.lines, (l) => l.debit) - sum(e.lines, (l) => l.credit)
   if (diff !== 0)
     return `Debits and credits don't balance (difference ${Math.abs(diff).toLocaleString("en-PK")}).`

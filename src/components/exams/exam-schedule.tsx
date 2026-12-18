@@ -190,14 +190,13 @@ export function ExamSchedule({
 
   return (
     <>
-      <div className="mb-3 flex justify-end">
-        <Button
-          disabled={!canEdit || !batches.length}
-          onClick={() => setOpen(true)}
-        >
-          <CalendarPlus /> Schedule exam
-        </Button>
-      </div>
+      {canEdit && (
+        <div className="mb-3 flex justify-end">
+          <Button disabled={!batches.length} onClick={() => setOpen(true)}>
+            <CalendarPlus /> Schedule exam
+          </Button>
+        </div>
+      )}
       <DataTable
         columns={columns}
         data={rows}

@@ -99,7 +99,7 @@ describe("fee plans", () => {
     })
     expect(res).toMatchObject({
       ok: false,
-      fieldErrors: { tuition: ["The plan needs a price."] },
+      fieldErrors: { tuition: ["Enter the tuition fee (more than 0)."] },
     })
   })
 

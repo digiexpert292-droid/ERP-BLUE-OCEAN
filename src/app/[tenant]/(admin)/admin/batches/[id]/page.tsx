@@ -82,7 +82,7 @@ async function BatchPageContent({
           <>
             <Button
               nativeButton={false}
-              render={<Link href="/admin/enrolments/new" />}
+              render={<Link href={`/admin/enrolments/new?batch=${b.id}`} />}
             >
               <UserPlus /> Enrol student
             </Button>

@@ -110,11 +110,23 @@ export function AssignmentsManager({
   return (
     <>
       {canCreate && (
-        <div className="mb-4 flex justify-end">
+        <div className="mb-4 flex flex-wrap items-center justify-end gap-3">
+          {!batches.length && (
+            <p className="text-sm text-muted-foreground">
+              No open batch is assigned to you yet, so there is nothing to set
+              work for. The office adds trainers to batches.
+            </p>
+          )}
           <Button disabled={!batches.length} onClick={() => setOpen(true)}>
             <Plus /> New assignment
           </Button>
         </div>
+      )}
+      {!canCreate && hrefBase.startsWith("/trainer") && (
+        <p className="mb-4 text-sm text-muted-foreground">
+          Creating assignments is switched off for your login. The office can
+          turn on &ldquo;Create assignments&rdquo; in your trainer permissions.
+        </p>
       )}
       <Card className="gap-0 py-0">
         <CardContent className="p-4">

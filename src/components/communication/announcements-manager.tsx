@@ -40,8 +40,10 @@ import type {
 } from "@/lib/comms-rules"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import { DeleteButton } from "@/components/shared/delete-button"
 import {
   announcementReceipts,
+  deleteAnnouncement,
   saveAnnouncement,
 } from "@/server/modules/comms/actions"
 
@@ -180,16 +182,28 @@ export function AnnouncementsManager({
                   {a.status === "Scheduled" && a.sendAt.slice(11)}
                 </span>
                 {a.status !== "Sent" && (canEditAll || a.authorId === me) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditing(a)
-                      setComposing(true)
-                    }}
-                    className="ml-auto inline-flex items-center gap-1 font-medium text-ocean-500 hover:underline dark:text-wave-400"
-                  >
-                    <Pencil className="size-3.5" /> Edit
-                  </button>
+                  <span className="ml-auto inline-flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditing(a)
+                        setComposing(true)
+                      }}
+                      className="inline-flex items-center gap-1 font-medium text-ocean-500 hover:underline dark:text-wave-400"
+                    >
+                      <Pencil className="size-3.5" /> Edit
+                    </button>
+                    <DeleteButton
+                      what={
+                        a.status === "Draft"
+                          ? "draft"
+                          : "scheduled announcement"
+                      }
+                      name={a.title}
+                      size="icon"
+                      remove={() => deleteAnnouncement({ id: a.id })}
+                    />
+                  </span>
                 )}
                 {a.status === "Sent" && (canEditAll || a.authorId === me) && (
                   <button

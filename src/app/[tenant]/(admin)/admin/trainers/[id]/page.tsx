@@ -25,10 +25,12 @@ import {
   EditTrainerButton,
   TrainerBatches,
 } from "@/components/people/trainer-profile-actions"
+import { InviteLinkButton } from "@/components/access/invite-link-button"
 import { PayslipsList } from "@/components/hr/payslips-list"
 import { HoursTaughtTab, LeaveTab } from "@/components/hr/profile-tabs"
 import { formatMoney } from "@/lib/format"
 import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
 import { personHr } from "@/server/modules/hr/person"
 import { getTrainer } from "@/server/modules/trainers/trainers"
 
@@ -45,7 +47,10 @@ async function TrainerProfilePageContent({
   const ctx = await getContext()
   const t = await getTrainer(ctx, id)
   if (!t) notFound()
-  const hr = await personHr(ctx, t.userId)
+  const [hr, canInvite] = await Promise.all([
+    personHr(ctx, t.userId),
+    canDo(ctx, "users", "full"),
+  ])
   const notOnHr = (
     <EmptyState
       icon={UserRoundX}
@@ -79,21 +84,26 @@ async function TrainerProfilePageContent({
           { icon: Briefcase, label: `Since ${t.joined}` },
         ]}
         actions={
-          <EditTrainerButton
-            trainer={{
-              id: t.id,
-              name: t.name,
-              email: t.email,
-              phone: t.phone,
-              type: t.type,
-              qualification: t.qualification,
-              subjects: t.subjects,
-              ratePerHour: String(t.ratePerHour),
-              monthlySalary: t.monthlySalary ? String(t.monthlySalary) : "",
-              city: t.city,
-              status: t.employment,
-            }}
-          />
+          <>
+            {t.status === "Invited" && canInvite && t.userId && (
+              <InviteLinkButton userId={t.userId} />
+            )}
+            <EditTrainerButton
+              trainer={{
+                id: t.id,
+                name: t.name,
+                email: t.email,
+                phone: t.phone,
+                type: t.type,
+                qualification: t.qualification,
+                subjects: t.subjects,
+                ratePerHour: String(t.ratePerHour),
+                monthlySalary: t.monthlySalary ? String(t.monthlySalary) : "",
+                city: t.city,
+                status: t.employment,
+              }}
+            />
+          </>
         }
       />
 

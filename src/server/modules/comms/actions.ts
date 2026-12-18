@@ -6,6 +6,7 @@ import type { Receipt, TicketStatus } from "@/lib/comms-rules"
 import {
   markAnnouncementReadFor,
   readReceipts,
+  deleteAnnouncementFor,
   saveAnnouncementFor,
 } from "./announcements"
 import { markEventAttendanceFor, rsvpFor, saveEventFor } from "./events"
@@ -48,6 +49,12 @@ export async function saveAnnouncement(
   ActionResult<{ id: string; status: "Sent" | "Scheduled" | "Draft" }>
 > {
   return saveAnnouncementFor(await getContext(), raw)
+}
+
+export async function deleteAnnouncement(
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return deleteAnnouncementFor(await getContext(), raw)
 }
 
 export async function markAnnouncementRead(

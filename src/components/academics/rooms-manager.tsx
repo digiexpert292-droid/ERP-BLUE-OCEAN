@@ -60,7 +60,14 @@ const emptyDraft: Draft = {
   location: "",
 }
 
-export function RoomsManager({ initial }: { initial: RoomView[] }) {
+export function RoomsManager({
+  initial,
+  canEdit,
+}: {
+  initial: RoomView[]
+  /** Add, edit and delete; off for view-only roles. */
+  canEdit: boolean
+}) {
   const [rooms, setRooms] = useState(initial)
   const [view, setView] = useState<RecordView>("grid")
   const [open, setOpen] = useState(false)
@@ -106,28 +113,29 @@ export function RoomsManager({ initial }: { initial: RoomView[] }) {
       setOpen(false)
     })
 
-  const actions = (r: RoomView) => (
-    <div className="flex items-center gap-1">
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`Edit ${r.name}`}
-        onClick={() => startEdit(r)}
-      >
-        <Pencil />
-      </Button>
-      <DeleteButton
-        what="room"
-        name={r.name}
-        size="icon"
-        remove={async () => {
-          const res = await deleteRoom({ id: r.id })
-          if (res.ok) setRooms((all) => all.filter((x) => x.id !== r.id))
-          return res
-        }}
-      />
-    </div>
-  )
+  const actions = (r: RoomView) =>
+    canEdit && (
+      <div className="flex items-center gap-1">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Edit ${r.name}`}
+          onClick={() => startEdit(r)}
+        >
+          <Pencil />
+        </Button>
+        <DeleteButton
+          what="room"
+          name={r.name}
+          size="icon"
+          remove={async () => {
+            const res = await deleteRoom({ id: r.id })
+            if (res.ok) setRooms((all) => all.filter((x) => x.id !== r.id))
+            return res
+          }}
+        />
+      </div>
+    )
 
   const groups: RoomType[] = ["Physical", "Online"]
 
@@ -139,9 +147,11 @@ export function RoomsManager({ initial }: { initial: RoomView[] }) {
         actions={
           <div className="flex items-center gap-2">
             {rooms.length > 0 && <ViewToggle view={view} onChange={setView} />}
-            <Button onClick={startAdd}>
-              <Plus /> Add room
-            </Button>
+            {canEdit && (
+              <Button onClick={startAdd}>
+                <Plus /> Add room
+              </Button>
+            )}
           </div>
         }
       />

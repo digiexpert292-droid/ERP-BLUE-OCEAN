@@ -436,7 +436,7 @@ async function StudentProfilePageContent({
                 variant="ghost"
                 size="sm"
                 nativeButton={false}
-                render={<Link href="/admin/enrolments/new" />}
+                render={<Link href={`/admin/enrolments/new?student=${s.id}`} />}
               >
                 <UserPlus /> Enrol in a course
               </Button>

@@ -1,8 +1,8 @@
 import type { ModuleKey } from "@/lib/rbac"
 
 // Which permission row (Roles & permissions) an admin-portal screen belongs
-// to, so the menu can hide screens a person has no access to at all. Pages
-// still check access themselves; this only tidies the menu. Data-free.
+// to. The menu hides screens a person has no access to at all, and the staff
+// portal shell refuses them when the URL is typed. Data-free.
 
 /** Longest prefix wins; screens not listed (Dashboard, Notifications, Messages, Tickets) are for everyone. */
 const byPrefix: [string, ModuleKey][] = [
@@ -43,6 +43,9 @@ const byPrefix: [string, ModuleKey][] = [
   ["/admin/settings", "settings"],
   ["/admin/settings/grading", "exams"],
 ]
+
+/** Request header the proxy fills with the visible path, e.g. "/admin/settings". */
+export const VISIBLE_PATH_HEADER = "x-bo-path"
 
 const matches = (href: string, prefix: string) =>
   href === prefix || href.startsWith(`${prefix}/`)

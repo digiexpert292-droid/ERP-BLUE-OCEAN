@@ -5,12 +5,15 @@ import { PageHeader } from "@/components/shared/page-header"
 import { InstituteForm } from "@/components/settings/settings-forms"
 import { DEFAULT_OFFICE } from "@/lib/hr-rules"
 import { getTenant } from "@/lib/tenant-server"
+import { getContext } from "@/server/context/context"
+import { requirePermission } from "@/server/guards/guards"
 
 export const metadata: Metadata = { title: "Institute settings" }
 
 async function InstituteSettingsPageContent({
   params,
 }: PageProps<"/[tenant]/admin/settings">) {
+  await requirePermission(await getContext(), "settings", "view")
   const { branding, settings } = await getTenant(params)
   const office = settings.officeHours ?? DEFAULT_OFFICE
   return (

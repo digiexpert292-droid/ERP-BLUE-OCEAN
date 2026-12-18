@@ -4,12 +4,13 @@ import { AiSettings } from "@/components/ai/ai-settings"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { getContext } from "@/server/context/context"
-import { canDo } from "@/server/guards/guards"
+import { canDo, requirePermission } from "@/server/guards/guards"
 
 export const metadata: Metadata = { title: "AI settings" }
 
 async function Settings() {
   const ctx = await getContext()
+  await requirePermission(ctx, "settings", "view")
   return <AiSettings canEdit={await canDo(ctx, "settings", "full")} />
 }
 

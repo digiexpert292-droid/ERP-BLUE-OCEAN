@@ -89,10 +89,15 @@ export function FeePlansManager({
       plans: shown.filter((p) => p.courseId === c.id),
     }))
     .filter((g) => g.plans.length)
+  // A new plan is for a course that has no active plan yet.
+  const unpriced = courses.filter(
+    (c) => !plans.some((p) => p.courseId === c.id && p.active),
+  )
+  const courseChoices = draft?.id ? courses : unpriced
 
   const num = (v: string) => Number(v.replace(/\D/g, "")) || 0
   const locked = !!draft && draft.invoices > 0
-  const valid = !!draft && draft.name.trim().length > 2 && planTotal(draft) > 0
+  const valid = !!draft && draft.name.trim().length > 2 && draft.tuition > 0
   const preview = draft
     ? buildInstalments(
         planTotal(draft),
@@ -171,8 +176,15 @@ export function FeePlansManager({
     <>
       <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
         {byCourse.length > 0 && <ViewToggle view={view} onChange={setView} />}
-        {canEdit && courses.length > 0 && (
-          <Button onClick={() => setDraft(blank(courses[0]!.id, homeCurrency))}>
+        {canEdit && courses.length > 0 && !unpriced.length && (
+          <p className="text-sm text-muted-foreground">
+            Every course has a fee plan. Edit a plan to change its price.
+          </p>
+        )}
+        {canEdit && unpriced.length > 0 && (
+          <Button
+            onClick={() => setDraft(blank(unpriced[0]!.id, homeCurrency))}
+          >
             <Plus /> Add fee plan
           </Button>
         )}
@@ -303,7 +315,10 @@ export function FeePlansManager({
                   <FieldLabel htmlFor="fp-course">Course</FieldLabel>
                   <Select
                     value={draft.courseId}
-                    items={courses.map((c) => ({ value: c.id, label: c.name }))}
+                    items={courseChoices.map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                    }))}
                     onValueChange={(v) =>
                       v && setDraft({ ...draft, courseId: v })
                     }
@@ -313,7 +328,7 @@ export function FeePlansManager({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {courses.map((c) => (
+                      {courseChoices.map((c) => (
                         <SelectItem key={c.id} value={c.id}>
                           {c.name}
                         </SelectItem>

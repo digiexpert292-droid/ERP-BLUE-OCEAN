@@ -1,4 +1,6 @@
 import { Suspense } from "react"
+import { headers } from "next/headers"
+import { forbidden } from "next/navigation"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { AppSidebar } from "@/components/layout/app-sidebar"
 import { AppTopbar } from "@/components/layout/app-topbar"
@@ -7,6 +9,8 @@ import { IdleLogout } from "@/components/layout/idle-logout"
 import { ModuleGate } from "@/components/layout/module-gate"
 import { ViewerProvider } from "@/components/layout/viewer-provider"
 import { portalMeta, type Portal } from "@/lib/navigation"
+import { permissionForPath, VISIBLE_PATH_HEADER } from "@/lib/nav-permissions"
+import type { ModuleKey } from "@/lib/rbac"
 import { cn } from "@/lib/utils"
 import { requirePortal } from "@/server/auth/viewer"
 import { getContext } from "@/server/context/context"
@@ -46,9 +50,16 @@ async function SignedInShell({
     ? await Promise.all([
         myNotifications(ctx, { limit: 4 }),
         // Only the staff portal's menu follows the permission matrix.
-        portal === "admin" ? blockedModules(ctx) : [],
+        portal === "admin" ? blockedModules(ctx) : ([] as ModuleKey[]),
       ])
     : [{ items: [], unread: 0 }, []]
+  // A typed URL to a screen the role has no access to gets the 403 page, so
+  // the page under it never renders or sends its data.
+  if (portal === "admin") {
+    const path = (await headers()).get(VISIBLE_PATH_HEADER) ?? ""
+    const needed = permissionForPath(path)
+    if (needed && blocked.includes(needed)) forbidden()
+  }
   const roleLabel =
     signedIn.kind === "institute" ? signedIn.roleLabel : undefined
   const hasBottomNav = portal === "student" || portal === "parent"

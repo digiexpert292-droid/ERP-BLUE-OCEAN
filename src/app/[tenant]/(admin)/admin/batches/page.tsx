@@ -104,6 +104,7 @@ async function Batches() {
               <BatchesTable
                 data={batches}
                 intakes={intakes.map((i) => i.name)}
+                canEdit={canEdit}
               />
             </CardContent>
           </Card>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { addDays, campusToday } from "@/lib/time"
 import {
+  ageOn,
   phone,
   staffSchema,
   studentUpdateSchema,
@@ -106,5 +107,12 @@ describe("date of birth", () => {
         false,
       )
     expect(studentUpdateSchema.safeParse(student).success).toBe(true)
+  })
+})
+
+describe("ageOn", () => {
+  it("counts whole years, before and after the birthday", () => {
+    expect(ageOn("2005-04-12", "2026-04-11")).toBe(20)
+    expect(ageOn("2005-04-12", "2026-04-12")).toBe(21)
   })
 })

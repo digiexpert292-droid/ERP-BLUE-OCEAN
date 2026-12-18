@@ -170,9 +170,13 @@ const planFields = {
   graceDays: z.coerce.number().int().min(0).max(60),
   active: z.boolean(),
 }
+// Tuition is the course's price; admission and exam fees may be nothing.
 const hasTotal = (v: { admission: number; tuition: number; exam: number }) =>
-  planTotal(v) > 0
-const totalMessage = { message: "The plan needs a price.", path: ["tuition"] }
+  v.tuition > 0 && planTotal(v) > 0
+const totalMessage = {
+  message: "Enter the tuition fee (more than 0).",
+  path: ["tuition"],
+}
 
 export const newPlanSchema = z
   .object({

@@ -493,6 +493,43 @@ export async function saveAnnouncementFor(
   return { ok: true, data: { id: result.data.id, status: result.data.status } }
 }
 
+/** Deletes an announcement that has not gone out yet (a draft or scheduled one). */
+export function deleteAnnouncementFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      input: z.object({ id: z.string().min(1) }),
+      module: "communication",
+      permission: { module: "announcements", level: "view" },
+      audit: (input, r: { id: string; title: string }) => ({
+        action: "delete",
+        module: "announcements",
+        recordType: "announcement",
+        recordId: input.id,
+        summary: `Deleted unsent announcement “${r.title}”`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const current = await tx.announcement.findFirst({
+        where: { id: input.id },
+        select: { id: true, title: true, authorId: true, status: true },
+      })
+      if (!current) throw new ActionError("This announcement no longer exists.")
+      const desk = await canDo(ctx, "announcements", "full")
+      if (!desk && current.authorId !== ctx.viewer!.membershipId)
+        throw new AccessError("FORBIDDEN")
+      if (current.status === "SENT")
+        throw new ActionError("A sent announcement cannot be deleted.")
+      await tx.announcement.delete({ where: { id: current.id } })
+      return { id: current.id, title: current.title }
+    },
+    raw,
+  )
+}
+
 /** Sends Scheduled announcements whose time has come, exactly once. */
 export async function sendDueAnnouncements(tenantId: string, now: Date) {
   const db = forTenant(tenantId)

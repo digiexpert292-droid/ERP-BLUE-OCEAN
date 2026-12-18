@@ -8,6 +8,7 @@ import {
   type LmsWorld,
 } from "@/test/lms-fixture"
 import {
+  deleteAnnouncementFor,
   listAnnouncements,
   markAnnouncementReadFor,
   readReceipts,
@@ -135,6 +136,23 @@ describe("announcements", () => {
     const r = await saveAnnouncementFor(world.admin, post({ send: false }))
     expect(r).toMatchObject({ ok: true, data: { status: "Draft" } })
     expect(await listAnnouncements(s1.ctx)).toHaveLength(0)
+    expect(await listAnnouncements(world.admin)).toHaveLength(1)
+  })
+
+  it("deletes a draft but not a sent announcement", async () => {
+    const draft = await saveAnnouncementFor(world.admin, post({ send: false }))
+    if (!draft.ok) throw new Error(draft.error)
+    expect(
+      await deleteAnnouncementFor(world.admin, { id: draft.data.id }),
+    ).toMatchObject({ ok: true })
+    const sent = await saveAnnouncementFor(world.admin, post())
+    if (!sent.ok) throw new Error(sent.error)
+    expect(
+      await deleteAnnouncementFor(world.admin, { id: sent.data.id }),
+    ).toMatchObject({
+      ok: false,
+      error: "A sent announcement cannot be deleted.",
+    })
     expect(await listAnnouncements(world.admin)).toHaveLength(1)
   })
 

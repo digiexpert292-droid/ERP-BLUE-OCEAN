@@ -12,13 +12,17 @@ export const metadata: Metadata = { title: "New enrolment" }
 async function Wizard({
   searchParams,
 }: {
-  searchParams: Promise<{ student?: string | string[] }>
+  searchParams: Promise<{
+    student?: string | string[]
+    batch?: string | string[]
+  }>
 }) {
-  const { student } = await searchParams
+  const { student, batch } = await searchParams
   return (
     <EnrolmentWizard
       choices={await enrolmentChoices(await getContext())}
       studentId={typeof student === "string" ? student : undefined}
+      batchId={typeof batch === "string" ? batch : undefined}
     />
   )
 }
@@ -26,7 +30,10 @@ async function Wizard({
 export default function NewEnrolmentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ student?: string | string[] }>
+  searchParams: Promise<{
+    student?: string | string[]
+    batch?: string | string[]
+  }>
 }) {
   return (
     <>

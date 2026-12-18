@@ -77,8 +77,9 @@ function EditorForm({
   const [options, setOptions] = useState(
     q?.options && q.type !== "True / false" ? q.options : ["", "", "", ""],
   )
-  const [answer, setAnswer] = useState(q?.answer ?? 0)
-  const [answers, setAnswers] = useState<number[]>(q?.answers ?? [0])
+  // A new question starts with no right answer marked, so one is chosen on purpose.
+  const [answer, setAnswer] = useState(q?.answer ?? -1)
+  const [answers, setAnswers] = useState<number[]>(q?.answers ?? [])
   const [accepted, setAccepted] = useState(q?.accepted?.join("\n") ?? "")
   const [pairs, setPairs] = useState<[string, string][]>(
     q?.pairs ?? [
@@ -130,8 +131,9 @@ function EditorForm({
   }
 
   const typeValid = {
-    "Multiple choice": opts.every((o) => o.trim()) && answer < opts.length,
-    "True / false": true,
+    "Multiple choice":
+      opts.every((o) => o.trim()) && answer >= 0 && answer < opts.length,
+    "True / false": answer >= 0 && answer < opts.length,
     "Multi-select": opts.every((o) => o.trim()) && answers.length > 0,
     "Fill in the blank": lines(accepted).length > 0,
     Matching: (draft.pairs?.length ?? 0) >= 2,
@@ -482,6 +484,12 @@ function EditorForm({
         </Field>
       </div>
       <DialogFooter>
+        {usesOptions &&
+          (type === "Multi-select" ? !answers.length : answer < 0) && (
+            <p className="mr-auto self-center text-sm text-muted-foreground">
+              Mark the right answer to save.
+            </p>
+          )}
         <Button variant="outline" onClick={() => onOpenChange(false)}>
           Cancel
         </Button>

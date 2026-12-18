@@ -74,18 +74,25 @@ function Choice({
 export function EnrolmentWizard({
   choices,
   studentId: chosen,
+  batchId: chosenBatch,
 }: {
   choices: EnrolmentChoices
   /** A student picked already (e.g. from the students list): starts at Course. */
   studentId?: string
+  /** A batch picked already (e.g. from the batch page): course and batch are filled in. */
+  batchId?: string
 }) {
   const router = useRouter()
   const preset = choices.students.some((s) => s.id === chosen) ? chosen! : null
-  const [step, setStep] = useState(preset ? 1 : 0)
+  const presetBatch = choices.batches.find((b) => b.id === chosenBatch) ?? null
+  // Skip the steps already answered: student, then course and batch.
+  const [step, setStep] = useState(preset ? (presetBatch ? 3 : 1) : 0)
   const [query, setQuery] = useState("")
   const [studentId, setStudentId] = useState<string | null>(preset)
-  const [courseId, setCourseId] = useState<string | null>(null)
-  const [batchId, setBatchId] = useState<string | null>(null)
+  const [courseId, setCourseId] = useState<string | null>(
+    presetBatch?.courseId ?? null,
+  )
+  const [batchId, setBatchId] = useState<string | null>(presetBatch?.id ?? null)
   const [feePlanId, setFeePlanId] = useState<string | null>(null)
   const [scheduleId, setScheduleId] = useState("4")
   const [saving, setSaving] = useState(false)

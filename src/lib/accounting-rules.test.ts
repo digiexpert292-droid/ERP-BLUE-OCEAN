@@ -112,6 +112,14 @@ describe("voucherError", () => {
       }),
     ).toMatch(/debit or a credit/i)
   })
+  it("refuses the same account on both sides", () => {
+    expect(
+      voucherError({
+        date: "2026-07-01",
+        lines: [cr("1100", 1000), dr("1100", 1000)],
+      }),
+    ).toMatch(/both the debit and the credit side/i)
+  })
   it("refuses a line with neither side", () => {
     expect(
       voucherError({

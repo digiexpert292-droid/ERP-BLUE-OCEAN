@@ -2,6 +2,8 @@
 
 import Link from "next/link"
 import type { ColumnDef } from "@tanstack/react-table"
+import { Pencil } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { DataTable, SortableHeader } from "@/components/shared/data-table"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { cn } from "@/lib/utils"
@@ -159,16 +161,37 @@ const batchColumns: ColumnDef<BatchRow>[] = [
   },
 ]
 
+/** Opens the batch page, where Edit and Delete are. */
+const batchEditColumn: ColumnDef<BatchRow> = {
+  id: "actions",
+  header: () => <span className="sr-only">Actions</span>,
+  enableHiding: false,
+  cell: ({ row }) => (
+    <Button
+      variant="ghost"
+      size="sm"
+      nativeButton={false}
+      render={<Link href={`/admin/batches/${row.original.id}`} />}
+      aria-label={`Edit or delete ${row.original.code}`}
+    >
+      <Pencil /> Edit
+    </Button>
+  ),
+}
+
 export function BatchesTable({
   data,
   intakes,
+  canEdit = false,
 }: {
   data: BatchRow[]
   intakes: string[]
+  /** Shows an Edit button that opens the batch page (Edit and Delete). */
+  canEdit?: boolean
 }) {
   return (
     <DataTable
-      columns={batchColumns}
+      columns={canEdit ? [...batchColumns, batchEditColumn] : batchColumns}
       data={data}
       columnVisibility={{ course: false, capacity: false }}
       searchPlaceholder="Search batch, course, trainer…"

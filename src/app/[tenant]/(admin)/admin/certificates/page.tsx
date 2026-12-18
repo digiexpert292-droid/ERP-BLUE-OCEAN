@@ -9,6 +9,7 @@ import { RegisterTable } from "@/components/certificates/register"
 import { Suspense } from "react"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
 import { certificateRegister } from "@/server/modules/certificates/register"
 
 export const metadata: Metadata = { title: "Certificate register" }
@@ -47,6 +48,19 @@ async function Register() {
   )
 }
 
+/** "Issue certificates", for roles that may issue them. */
+async function IssueAction() {
+  if (!(await canDo(await getContext(), "certificates", "full"))) return null
+  return (
+    <Button
+      nativeButton={false}
+      render={<Link href="/admin/certificates/issue" />}
+    >
+      <FilePlus2 /> Issue certificates
+    </Button>
+  )
+}
+
 export default function CertificatesPage() {
   return (
     <>
@@ -54,12 +68,9 @@ export default function CertificatesPage() {
         title="Certificate register"
         description="Every certificate issued, with its number and QR check. Cancel or re-issue from a certificate's page."
         actions={
-          <Button
-            nativeButton={false}
-            render={<Link href="/admin/certificates/issue" />}
-          >
-            <FilePlus2 /> Issue certificates
-          </Button>
+          <Suspense fallback={null}>
+            <IssueAction />
+          </Suspense>
         }
       />
       <Suspense fallback={<DetailSkeleton />}>

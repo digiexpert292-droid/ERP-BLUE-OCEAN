@@ -26,6 +26,16 @@ const optionalEmail = z.union([z.literal(""), z.email("Enter a valid email")])
 /** How a guardian is related to a student. */
 export const guardianRelations = ["Father", "Mother", "Guardian"] as const
 
+/** Age limits for a student, by date of birth. */
+export const MIN_STUDENT_AGE = 10
+export const MAX_STUDENT_AGE = 70
+
+/** Whole years between a date of birth and a day, both "YYYY-MM-DD". */
+export function ageOn(dob: string, day: string): number {
+  const years = Number(day.slice(0, 4)) - Number(dob.slice(0, 4))
+  return day.slice(5) < dob.slice(5) ? years - 1 : years
+}
+
 /** Personal and contact details, shared by Add student and Edit student. */
 const studentDetails = {
   name: z.string().trim().min(3, "Enter the full name").max(120),
@@ -34,8 +44,15 @@ const studentDetails = {
   dob: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter date of birth")
-    .refine((d) => d >= "1900-01-01", "Enter a real date of birth")
-    .refine((d) => d < campusToday(), "Date of birth can't be today or later"),
+    .refine((d) => d < campusToday(), "Date of birth can't be today or later")
+    .refine(
+      (d) => ageOn(d, campusToday()) >= MIN_STUDENT_AGE,
+      `A student must be at least ${MIN_STUDENT_AGE} years old`,
+    )
+    .refine(
+      (d) => ageOn(d, campusToday()) <= MAX_STUDENT_AGE,
+      `Check the date of birth: over ${MAX_STUDENT_AGE} years old`,
+    ),
   cnic: z
     .string()
     .trim()
