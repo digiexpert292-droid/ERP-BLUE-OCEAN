@@ -11,7 +11,10 @@ import { StatusBadge } from "@/components/shared/status-badge"
 import { EventAttendance } from "@/components/communication/event-attendance"
 import { ZonedRange } from "@/components/schedule/zoned-time"
 import { campusToday, formatDate } from "@/lib/time"
+import { canAdminDelete } from "@/server/actions/admin-delete"
 import { getContext } from "@/server/context/context"
+import { DeleteButton } from "@/components/shared/delete-button"
+import { deleteEvent } from "@/server/modules/comms/actions"
 import { eventDetail } from "@/server/modules/comms/events"
 
 export const metadata: Metadata = { title: "Event" }
@@ -22,6 +25,7 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const detail = await eventDetail(ctx, id)
   if (!detail) notFound()
+  const canDelete = await canAdminDelete(ctx, "events")
   const { event: e, rsvps, counts } = detail
   const going = counts.going
   const attended = counts.attended
@@ -57,6 +61,16 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
           { icon: MapPin, label: e.location },
           { icon: Users, label: e.audience },
         ]}
+        actions={
+          canDelete ? (
+            <DeleteButton
+              what="event"
+              name={e.title}
+              remove={deleteEvent.bind(null, { id: e.id })}
+              after="/admin/events"
+            />
+          ) : undefined
+        }
       />
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
         {e.rsvp ? (

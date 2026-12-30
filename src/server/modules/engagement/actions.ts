@@ -2,6 +2,7 @@
 
 import type { ActionResult } from "@/server/actions/define-action"
 import { getContext } from "@/server/context/context"
+import { deleteSurveyFor } from "./surveys"
 import {
   acceptAnswerFor,
   replyFor,
@@ -71,4 +72,8 @@ export async function sendSurvey(raw: unknown): Promise<Id> {
 
 export async function answerSurvey(raw: unknown): Promise<Id> {
   return answerSurveyFor(await getContext(), raw)
+}
+
+export async function deleteSurvey(raw: unknown) {
+  return deleteSurveyFor(await getContext(), raw)
 }

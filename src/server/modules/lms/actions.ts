@@ -3,6 +3,8 @@
 import type { MarksStatus, QuizStatus } from "@/lib/lms-rules"
 import type { ActionResult } from "@/server/actions/define-action"
 import { getContext } from "@/server/context/context"
+import { deleteQuizFor } from "./quizzes"
+import { deleteAssignmentFor } from "./assignments"
 import type { StoredFile } from "@/server/storage/storage"
 import {
   deleteLessonFor,
@@ -309,4 +311,12 @@ export async function overrideEntry(
   raw: unknown,
 ): Promise<ActionResult<{ name: string; title: string; from: number | null }>> {
   return overrideEntryFor(await getContext(), raw)
+}
+
+export async function deleteAssignment(raw: unknown) {
+  return deleteAssignmentFor(await getContext(), raw)
+}
+
+export async function deleteQuiz(raw: unknown) {
+  return deleteQuizFor(await getContext(), raw)
 }

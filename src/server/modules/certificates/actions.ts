@@ -2,6 +2,7 @@
 
 import type { ActionResult } from "@/server/actions/define-action"
 import { getContext } from "@/server/context/context"
+import { deleteTemplateFor } from "./templates"
 import { issueCertificatesFor, type IssueOutcome } from "./issue"
 import { cancelCertificateFor, reissueCertificateFor } from "./register"
 import { saveTemplateFor } from "./templates"
@@ -28,4 +29,8 @@ export async function reissueCertificate(
   raw: unknown,
 ): Promise<ActionResult<{ number: string }>> {
   return reissueCertificateFor(await getContext(), raw)
+}
+
+export async function deleteTemplate(raw: unknown) {
+  return deleteTemplateFor(await getContext(), raw)
 }

@@ -1,4 +1,5 @@
 import "server-only"
+import { adminDelete, canAdminDelete } from "@/server/actions/admin-delete"
 import { z } from "zod"
 import {
   templateVariables,
@@ -67,15 +68,16 @@ export async function certificatePrefix(
 }
 
 export async function templatesView(ctx: Context) {
-  const [templates, canEdit, prefix] = await Promise.all([
+  const [templates, canEdit, canDelete, prefix] = await Promise.all([
     listTemplates(ctx),
     canDo(ctx, "certificates", "full"),
+    canAdminDelete(ctx, "certificates"),
     certificatePrefix(ctx.db, ctx.tenantId),
   ])
   const nextNumber = await peekId(ctx.db, ctx.tenantId, "certificate", {
     prefix,
   })
-  return { templates, canEdit, nextNumber }
+  return { templates, canEdit, canDelete, nextNumber }
 }
 
 const known = new Set<string>(templateVariables)
@@ -147,3 +149,26 @@ export function saveTemplateFor(ctx: Context, raw: unknown) {
     raw,
   )
 }
+
+/** Deletes a certificate design no certificate was issued with. */
+export const deleteTemplateFor = adminDelete(
+  {
+    module: "certificates",
+    permission: "certificates",
+    recordType: "certificate_template",
+    what: "Certificate template",
+  },
+  async ({ tx }, id) => {
+    const found = await tx.certificateTemplate.findFirst({
+      where: { id },
+      select: { name: true, _count: { select: { certificates: true } } },
+    })
+    if (!found) throw new ActionError("This template no longer exists.")
+    if (found._count.certificates)
+      throw new ActionError(
+        "Certificates were issued with this template, so it can't be deleted. Switch it off instead.",
+      )
+    await tx.certificateTemplate.delete({ where: { id } })
+    return found.name
+  },
+)

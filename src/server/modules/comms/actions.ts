@@ -2,6 +2,7 @@
 
 import type { ActionResult } from "@/server/actions/define-action"
 import { getContext } from "@/server/context/context"
+import { deleteEventFor } from "./events"
 import type { Receipt, TicketStatus } from "@/lib/comms-rules"
 import {
   markAnnouncementReadFor,
@@ -124,4 +125,8 @@ export async function updateTicket(
   raw: unknown,
 ): Promise<ActionResult<{ number: string }>> {
   return updateTicketFor(await getContext(), raw)
+}
+
+export async function deleteEvent(raw: unknown) {
+  return deleteEventFor(await getContext(), raw)
 }

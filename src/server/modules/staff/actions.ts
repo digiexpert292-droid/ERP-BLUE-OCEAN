@@ -2,6 +2,7 @@
 
 import type { ActionResult } from "@/server/actions/define-action"
 import { getContext } from "@/server/context/context"
+import { deleteStaffFor } from "./staff"
 import { sendInviteFor, type InviteSent } from "@/server/modules/access/invites"
 import { createStaffFor, giveStaffLoginFor, updateStaffFor } from "./staff"
 
@@ -25,4 +26,8 @@ export async function giveStaffLogin(
   const login = await giveStaffLoginFor(ctx, raw)
   if (!login.ok) return login
   return sendInviteFor(ctx, { userId: login.data.userId })
+}
+
+export async function deleteStaff(raw: unknown) {
+  return deleteStaffFor(await getContext(), raw)
 }

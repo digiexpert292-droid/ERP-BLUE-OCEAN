@@ -18,6 +18,7 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { ChoiceField, InputField } from "@/components/shared/choice-field"
+import { DeleteButton } from "@/components/shared/delete-button"
 import { EmptyState } from "@/components/shared/empty-state"
 import { RecordsView } from "@/components/shared/records-view"
 import { ViewToggle, type RecordView } from "@/components/shared/view-toggle"
@@ -30,6 +31,7 @@ import { staffDepartments } from "@/lib/validators/people"
 import type { ActionResult } from "@/server/actions/define-action"
 import {
   addApplicant,
+  deleteJob,
   moveApplicant,
   saveJob,
 } from "@/server/modules/hr/actions"
@@ -362,9 +364,11 @@ function MoveDialog({
 export function RecruitmentBoard({
   view,
   canEdit,
+  canDelete,
 }: {
   view: RecruitmentView
   canEdit: boolean
+  canDelete: boolean
 }) {
   const [layout, setLayout] = useState<RecordView>("list")
   const [editing, setEditing] = useState<JobRow | "new" | null>(null)
@@ -448,14 +452,24 @@ export function RecruitmentBoard({
             actions={
               canEdit
                 ? (j) => (
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={`Edit ${j.title}`}
-                      onClick={() => setEditing(j)}
-                    >
-                      <Pencil />
-                    </Button>
+                    <span className="inline-flex">
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`Edit ${j.title}`}
+                        onClick={() => setEditing(j)}
+                      >
+                        <Pencil />
+                      </Button>
+                      {canDelete && (
+                        <DeleteButton
+                          what="job post"
+                          name={j.title}
+                          size="icon"
+                          remove={() => deleteJob({ id: j.id })}
+                        />
+                      )}
+                    </span>
                   )
                 : undefined
             }

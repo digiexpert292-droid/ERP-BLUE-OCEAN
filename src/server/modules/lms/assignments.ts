@@ -1,4 +1,5 @@
 import "server-only"
+import { adminDelete, canAdminDelete } from "@/server/actions/admin-delete"
 import { z } from "zod"
 import type { AssignmentStatus as DbAssignmentStatus } from "@/generated/prisma/enums"
 import {
@@ -140,6 +141,8 @@ export type AssignmentDetail = {
   /** Trainer switches (always true with full access). */
   canEdit: boolean
   canMark: boolean
+  /** An admin, while it is a draft. */
+  canDelete: boolean
 }
 
 /** One assignment with its roster, or null when it is not the viewer's. */
@@ -158,7 +161,7 @@ export async function getAssignment(
     },
   })
   if (!a || (scope && !scope.length)) return null
-  const [enrolled, canEdit, canMark] = await Promise.all([
+  const [enrolled, canEdit, canMark, admin] = await Promise.all([
     ctx.db.enrolment.findMany({
       where: { ...seated, batchId: a.batchId },
       select: {
@@ -168,6 +171,7 @@ export async function getAssignment(
     }),
     mayDo(ctx, "assignments.create"),
     mayDo(ctx, "marks.edit"),
+    canAdminDelete(ctx, "assessments"),
   ])
   const byStudent = new Map(a.submissions.map((s) => [s.studentId, s]))
   const seen = new Set<string>()
@@ -212,6 +216,7 @@ export async function getAssignment(
     roster,
     canEdit,
     canMark,
+    canDelete: admin && a.status === "DRAFT",
   }
 }
 
@@ -466,3 +471,31 @@ export async function setAssignmentStatusFor(ctx: Context, raw: unknown) {
     await notifyAssignmentPublished(ctx, result.data.id)
   return result
 }
+
+/** Deletes a draft assignment. */
+export const deleteAssignmentFor = adminDelete(
+  {
+    module: "assessments",
+    permission: "assessments",
+    recordType: "assignment",
+    what: "Assignment",
+  },
+  async ({ tx }, id) => {
+    const found = await tx.assignment.findFirst({
+      where: { id },
+      select: {
+        title: true,
+        status: true,
+        _count: { select: { submissions: true } },
+      },
+    })
+    if (!found) throw new ActionError("This assignment no longer exists.")
+    if (found.status !== "DRAFT" || found._count.submissions)
+      throw new ActionError(
+        "Only a draft assignment can be deleted. Close this one instead.",
+      )
+    await tx.assignment.delete({ where: { id } })
+    await syncGradeItem(tx, { kind: "ASSIGNMENT", sourceId: id })
+    return found.title
+  },
+)

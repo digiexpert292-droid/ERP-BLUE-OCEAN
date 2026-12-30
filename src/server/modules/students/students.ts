@@ -1,4 +1,6 @@
 import "server-only"
+import { adminDelete } from "@/server/actions/admin-delete"
+import { deletePerson } from "@/server/people/delete-person"
 import { studentStage, type StudentStage } from "@/lib/student-stage"
 import type { Currency } from "@/lib/format"
 import type { TenantSettings } from "@/lib/tenancy"
@@ -282,3 +284,25 @@ export async function insertStudent(
   }
   return { ...student, parentLogin }
 }
+
+/** Deletes a student added by mistake; anyone with history is refused. */
+export const deleteStudentFor = adminDelete(
+  {
+    module: "core",
+    permission: "students",
+    recordType: "student",
+    what: "Student",
+  },
+  async (ctx, id) => {
+    const found = await ctx.tx.student.findFirst({
+      where: { id },
+      select: { id: true, name: true, userId: true, studentNo: true },
+    })
+    if (!found) throw new ActionError("This student no longer exists.")
+    await deletePerson(ctx, found, {
+      instead: "Edit them and set the status to Withdrawn instead.",
+      remove: () => ctx.tx.student.delete({ where: { id } }),
+    })
+    return `${found.name} (${found.studentNo})`
+  },
+)

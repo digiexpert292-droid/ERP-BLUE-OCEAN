@@ -2,6 +2,7 @@
 
 import type { ActionResult } from "@/server/actions/define-action"
 import { getContext } from "@/server/context/context"
+import { deleteJobFor } from "./recruitment"
 import { canDo } from "@/server/guards/guards"
 import { FileRefused, uploadFile } from "@/server/storage/storage"
 import { checkInFor, checkOutFor, correctAttendanceFor } from "./attendance"
@@ -112,4 +113,8 @@ export async function markPayrollPaid(
   raw: unknown,
 ): Promise<ActionResult<{ id: string; posted: boolean }>> {
   return markPayrollPaidFor(await getContext(), raw)
+}
+
+export async function deleteJob(raw: unknown) {
+  return deleteJobFor(await getContext(), raw)
 }

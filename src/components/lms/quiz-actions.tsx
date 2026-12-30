@@ -15,10 +15,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
+import { DeleteButton } from "@/components/shared/delete-button"
 import type { ActionResult } from "@/server/actions/define-action"
 import {
   approveQuiz,
   closeQuiz,
+  deleteQuiz,
   returnQuiz,
   submitQuizForApproval,
 } from "@/server/modules/lms/actions"
@@ -107,6 +109,14 @@ export function QuizActions({
         >
           <Lock /> Close
         </Button>
+      )}
+      {q.canDelete && (
+        <DeleteButton
+          what="quiz"
+          name={q.title}
+          remove={() => deleteQuiz({ id: q.id })}
+          after="/admin/quizzes"
+        />
       )}
 
       <Dialog open={returning} onOpenChange={setReturning}>

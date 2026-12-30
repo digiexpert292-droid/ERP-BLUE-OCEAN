@@ -17,7 +17,10 @@ import { InviteLinkButton } from "@/components/access/invite-link-button"
 import { PayslipsList } from "@/components/hr/payslips-list"
 import { AttendanceTab, LeaveTab } from "@/components/hr/profile-tabs"
 import { formatMoney } from "@/lib/format"
+import { canAdminDelete } from "@/server/actions/admin-delete"
 import { getContext } from "@/server/context/context"
+import { DeleteButton } from "@/components/shared/delete-button"
+import { deleteStaff } from "@/server/modules/staff/actions"
 import { canDo } from "@/server/guards/guards"
 import { personHr } from "@/server/modules/hr/person"
 import { getStaffMember } from "@/server/modules/staff/staff"
@@ -33,6 +36,7 @@ async function StaffProfilePageContent({
   const ctx = await getContext()
   const s = await getStaffMember(ctx, id)
   if (!s) notFound()
+  const canDelete = await canAdminDelete(ctx, "staff")
   const [hr, canGiveLogin] = await Promise.all([
     personHr(ctx, s.userId),
     canDo(ctx, "users", "full"),
@@ -78,6 +82,14 @@ async function StaffProfilePageContent({
             )}
             {s.status === "Invited" && canGiveLogin && s.userId && (
               <InviteLinkButton userId={s.userId} />
+            )}
+            {canDelete && (
+              <DeleteButton
+                what="staff member"
+                name={s.name}
+                remove={deleteStaff.bind(null, { id: s.id })}
+                after="/admin/staff"
+              />
             )}
             <EditStaffButton
               member={{

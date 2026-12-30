@@ -1,4 +1,5 @@
 import "server-only"
+import { adminDelete } from "@/server/actions/admin-delete"
 import { z } from "zod"
 import { Prisma } from "@/generated/prisma/client"
 import {
@@ -510,3 +511,26 @@ export function markEventAttendanceFor(ctx: Context, raw: unknown) {
     raw,
   )
 }
+
+/** Deletes an event nobody has answered yet. */
+export const deleteEventFor = adminDelete(
+  {
+    module: "events",
+    permission: "events",
+    recordType: "event",
+    what: "Event",
+  },
+  async ({ tx }, id) => {
+    const found = await tx.event.findFirst({
+      where: { id },
+      select: { title: true, _count: { select: { rsvps: true } } },
+    })
+    if (!found) throw new ActionError("This event no longer exists.")
+    if (found._count.rsvps)
+      throw new ActionError(
+        "People have already answered this event, so it can't be deleted.",
+      )
+    await tx.event.delete({ where: { id } })
+    return found.title
+  },
+)

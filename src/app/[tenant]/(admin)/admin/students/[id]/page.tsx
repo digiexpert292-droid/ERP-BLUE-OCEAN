@@ -48,7 +48,10 @@ import { StudentFeesView } from "@/components/finance/student-fees-view"
 import { formatMoney } from "@/lib/format"
 import { nextStep } from "@/lib/student-stage"
 import { cn } from "@/lib/utils"
+import { canAdminDelete } from "@/server/actions/admin-delete"
 import { getContext } from "@/server/context/context"
+import { DeleteButton } from "@/components/shared/delete-button"
+import { deleteStudent } from "@/server/modules/students/actions"
 import { canDo } from "@/server/guards/guards"
 import { canReadFees } from "@/server/modules/fees/access"
 import { studentFees } from "@/server/modules/fees/stats"
@@ -115,6 +118,7 @@ async function StudentProfilePageContent({
       ? await uninvoicedEnrolments(ctx, s.id)
       : []
   const canEdit = await canDo(ctx, "students", "full")
+  const canDelete = await canAdminDelete(ctx, "students")
 
   const current = s.current
   const guardian = s.guardians[0]
@@ -164,6 +168,14 @@ async function StudentProfilePageContent({
               <StudentLoginButton
                 studentId={s.id}
                 status={s.login?.status ?? null}
+              />
+            )}
+            {canDelete && (
+              <DeleteButton
+                what="student"
+                name={s.name}
+                remove={deleteStudent.bind(null, { id: s.id })}
+                after="/admin/students"
               />
             )}
             <EditStudentButton

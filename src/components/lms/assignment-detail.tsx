@@ -75,6 +75,7 @@ export function AssignmentDetail({
               }
               rubrics={rubrics.map((r) => ({ id: r.id, title: r.title }))}
               today={today}
+              canDelete={a.canDelete}
             />
           ) : undefined
         }

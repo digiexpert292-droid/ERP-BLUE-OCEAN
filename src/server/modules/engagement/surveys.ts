@@ -1,4 +1,5 @@
 import "server-only"
+import { adminDelete } from "@/server/actions/admin-delete"
 import { z } from "zod"
 import { Prisma } from "@/generated/prisma/client"
 import type { SurveyQuestionKind } from "@/generated/prisma/enums"
@@ -350,3 +351,29 @@ export function answerSurveyFor(ctx: Context, raw: unknown) {
     raw,
   )
 }
+
+/** Deletes a survey nobody has answered. */
+export const deleteSurveyFor = adminDelete(
+  {
+    module: "lms",
+    permission: "lessons",
+    recordType: "survey",
+    what: "Survey",
+  },
+  async ({ tx }, id) => {
+    const found = await tx.survey.findFirst({
+      where: { id },
+      select: {
+        title: true,
+        _count: { select: { responses: true, completions: true } },
+      },
+    })
+    if (!found) throw new ActionError("This survey no longer exists.")
+    if (found._count.responses || found._count.completions)
+      throw new ActionError(
+        "Students have answered this survey, so it can't be deleted.",
+      )
+    await tx.survey.delete({ where: { id } })
+    return found.title
+  },
+)

@@ -1,4 +1,5 @@
 import "server-only"
+import { adminDelete } from "@/server/actions/admin-delete"
 import { format } from "date-fns"
 import { z } from "zod"
 import {
@@ -320,3 +321,26 @@ export function moveApplicantFor(
     raw,
   )
 }
+
+/** Deletes a job post nobody has applied to. */
+export const deleteJobFor = adminDelete(
+  {
+    module: "hr",
+    permission: "staff",
+    recordType: "job_post",
+    what: "Job post",
+  },
+  async ({ tx }, id) => {
+    const found = await tx.jobPost.findFirst({
+      where: { id },
+      select: { title: true, _count: { select: { applicants: true } } },
+    })
+    if (!found) throw new ActionError("This job post no longer exists.")
+    if (found._count.applicants)
+      throw new ActionError(
+        "This job post has applicants, so it can't be deleted. Edit it and close it instead.",
+      )
+    await tx.jobPost.delete({ where: { id } })
+    return found.title
+  },
+)

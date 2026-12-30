@@ -1,4 +1,6 @@
 import "server-only"
+import { adminDelete } from "@/server/actions/admin-delete"
+import { deletePerson } from "@/server/people/delete-person"
 import { z } from "zod"
 import { guardianRelations, phone } from "@/lib/validators/people"
 import {
@@ -468,3 +470,25 @@ export function setParentPortalFor(
     raw,
   )
 }
+
+/** Deletes a parent added by mistake; anyone with history is refused. */
+export const deleteGuardianFor = adminDelete(
+  {
+    module: "core",
+    permission: "students",
+    recordType: "guardian",
+    what: "Parent",
+  },
+  async (ctx, id) => {
+    const found = await ctx.tx.guardian.findFirst({
+      where: { id },
+      select: { id: true, name: true, userId: true },
+    })
+    if (!found) throw new ActionError("This parent no longer exists.")
+    await deletePerson(ctx, found, {
+      instead: "Unlink their students first, or turn off their parent login.",
+      remove: () => ctx.tx.guardian.delete({ where: { id } }),
+    })
+    return found.name
+  },
+)

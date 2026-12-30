@@ -1,4 +1,6 @@
 import "server-only"
+import { adminDelete } from "@/server/actions/admin-delete"
+import { deletePerson } from "@/server/people/delete-person"
 import { format } from "date-fns"
 import { z } from "zod"
 import { addDays, campusToday } from "@/lib/time"
@@ -337,3 +339,25 @@ export function giveStaffLoginFor(
     raw,
   )
 }
+
+/** Deletes a staff member added by mistake; anyone with history is refused. */
+export const deleteStaffFor = adminDelete(
+  {
+    module: "core",
+    permission: "staff",
+    recordType: "staff",
+    what: "Staff member",
+  },
+  async (ctx, id) => {
+    const found = await ctx.tx.staffMember.findFirst({
+      where: { id },
+      select: { id: true, name: true, userId: true },
+    })
+    if (!found) throw new ActionError("This staff member no longer exists.")
+    await deletePerson(ctx, found, {
+      instead: "Edit them and set the status to Inactive instead.",
+      remove: () => ctx.tx.staffMember.delete({ where: { id } }),
+    })
+    return found.name
+  },
+)

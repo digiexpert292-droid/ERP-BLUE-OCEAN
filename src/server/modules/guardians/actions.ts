@@ -3,6 +3,7 @@
 import type { ActionResult } from "@/server/actions/define-action"
 import { issueInvite } from "@/server/auth/invites"
 import { getContext } from "@/server/context/context"
+import { deleteGuardianFor } from "./guardians"
 import type { InviteSent } from "@/server/modules/access/invites"
 import {
   createGuardianFor,
@@ -51,4 +52,8 @@ export async function updateGuardian(
   raw: unknown,
 ): Promise<ActionResult<{ id: string }>> {
   return updateGuardianFor(await getContext(), raw)
+}
+
+export async function deleteGuardian(raw: unknown) {
+  return deleteGuardianFor(await getContext(), raw)
 }

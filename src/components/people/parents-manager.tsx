@@ -28,6 +28,7 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { InviteLinkDialog } from "@/components/access/invite-link-dialog"
 import { DataTable } from "@/components/shared/data-table"
+import { DeleteButton } from "@/components/shared/delete-button"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
 import { PersonCell } from "@/components/shared/person-cell"
@@ -36,6 +37,7 @@ import { useSaveDialog } from "@/components/shared/use-save-dialog"
 import { guardianRelations } from "@/lib/validators/people"
 import {
   createGuardian,
+  deleteGuardian,
   linkGuardian,
   setParentPortal,
   updateGuardian,
@@ -96,9 +98,11 @@ function Choice({
 export function ParentsManager({
   guardians,
   students,
+  canDelete,
 }: {
   guardians: GuardianRow[]
   students: StudentRef[]
+  canDelete: boolean
 }) {
   const router = useRouter()
   const [busy, startBusy] = useTransition()
@@ -255,6 +259,14 @@ export function ParentsManager({
           >
             <Link2 /> Link student
           </Button>
+          {canDelete && (
+            <DeleteButton
+              what="parent"
+              name={row.original.name}
+              size="icon"
+              remove={() => deleteGuardian({ id: row.original.id })}
+            />
+          )}
         </div>
       ),
     },

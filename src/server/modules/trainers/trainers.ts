@@ -1,4 +1,6 @@
 import "server-only"
+import { adminDelete } from "@/server/actions/admin-delete"
+import { deletePerson } from "@/server/people/delete-person"
 import { format } from "date-fns"
 import { z } from "zod"
 import {
@@ -598,3 +600,25 @@ export function unassignTrainerFor(
     raw,
   )
 }
+
+/** Deletes a trainer added by mistake; anyone with history is refused. */
+export const deleteTrainerFor = adminDelete(
+  {
+    module: "core",
+    permission: "staff",
+    recordType: "trainer",
+    what: "Trainer",
+  },
+  async (ctx, id) => {
+    const found = await ctx.tx.trainer.findFirst({
+      where: { id },
+      select: { id: true, name: true, userId: true },
+    })
+    if (!found) throw new ActionError("This trainer no longer exists.")
+    await deletePerson(ctx, found, {
+      instead: "Edit them and set the status to Inactive instead.",
+      remove: () => ctx.tx.trainer.delete({ where: { id } }),
+    })
+    return found.name
+  },
+)

@@ -19,8 +19,12 @@ import {
 import type { CertificateTemplate, TemplateAccent } from "@/lib/exam-rules"
 import { templateVariables } from "@/lib/exam-rules"
 import { cn } from "@/lib/utils"
+import { DeleteButton } from "@/components/shared/delete-button"
 import { EmptyState } from "@/components/shared/empty-state"
-import { saveTemplate } from "@/server/modules/certificates/actions"
+import {
+  deleteTemplate,
+  saveTemplate,
+} from "@/server/modules/certificates/actions"
 
 const accents: { id: TemplateAccent; label: string; swatch: string }[] = [
   { id: "navy", label: "Navy", swatch: "bg-navy-800" },
@@ -54,10 +58,12 @@ export function TemplateDesigner({
   initial,
   sample,
   canEdit,
+  canDelete,
 }: {
   initial: CertificateTemplate[]
   sample: CertificateData
   canEdit: boolean
+  canDelete: boolean
 }) {
   const router = useRouter()
   const [pending, start] = useTransition()
@@ -113,6 +119,16 @@ export function TemplateDesigner({
     setTemplates((list) => list.map((x) => (x.id === id ? { ...x, ...p } : x)))
   }
 
+  async function remove(target: CertificateTemplate) {
+    const r = await deleteTemplate({ id: target.id })
+    if (r.ok) {
+      const rest = templates.filter((x) => x.id !== target.id)
+      setTemplates(rest)
+      setId(rest[0]?.id ?? "")
+    }
+    return r
+  }
+
   function duplicate() {
     addBlank(t)
   }
@@ -154,6 +170,14 @@ export function TemplateDesigner({
               <Button variant="outline" size="sm" onClick={() => addBlank()}>
                 <Plus /> New
               </Button>
+              {canDelete && t.id !== NEW && (
+                <DeleteButton
+                  what="certificate template"
+                  name={t.name}
+                  size="sm"
+                  remove={() => remove(t)}
+                />
+              )}
             </div>
           )}
         </Card>

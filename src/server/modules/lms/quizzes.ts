@@ -1,4 +1,5 @@
 import "server-only"
+import { adminDelete, canAdminDelete } from "@/server/actions/admin-delete"
 import { z } from "zod"
 import type {
   QuizStatus as DbQuizStatus,
@@ -198,6 +199,8 @@ export type QuizDetail = {
   /** Publish a draft, approve or return a waiting quiz (full access). */
   canApprove: boolean
   canClose: boolean
+  /** An admin, while it is a draft. */
+  canDelete: boolean
 }
 
 /** One quiz the viewer manages, or null. */
@@ -227,18 +230,20 @@ export async function getQuiz(
     },
   })
   if (!q) return null
-  const [options, extra, enrolled, names, full, publishes] = await Promise.all([
-    optionsFor(ctx.db, q.id),
-    ctx.db.quizAccommodation.findMany({ where: { quizId: q.id } }),
-    ctx.db.enrolment.findMany({
-      where: { ...seated, batchId: q.batchId },
-      select: { student: { select: { id: true, name: true } } },
-      orderBy: { student: { name: "asc" } },
-    }),
-    staffNames(ctx.db, [q.createdById]),
-    canDo(ctx, "assessments", "full"),
-    mayDo(ctx, "quizzes.publish"),
-  ])
+  const [options, extra, enrolled, names, full, publishes, admin] =
+    await Promise.all([
+      optionsFor(ctx.db, q.id),
+      ctx.db.quizAccommodation.findMany({ where: { quizId: q.id } }),
+      ctx.db.enrolment.findMany({
+        where: { ...seated, batchId: q.batchId },
+        select: { student: { select: { id: true, name: true } } },
+        orderBy: { student: { name: "asc" } },
+      }),
+      staffNames(ctx.db, [q.createdById]),
+      canDo(ctx, "assessments", "full"),
+      mayDo(ctx, "quizzes.publish"),
+      canAdminDelete(ctx, "assessments"),
+    ])
   const studentName = new Map(
     enrolled.map((e) => [e.student.id, e.student.name]),
   )
@@ -290,6 +295,7 @@ export async function getQuiz(
     canSend: !full && publishes && status === "Draft",
     canApprove: full && (status === "Draft" || status === "Pending approval"),
     canClose: (full || publishes) && status === "Published",
+    canDelete: admin && status === "Draft",
   }
 }
 
@@ -844,3 +850,36 @@ export function setAccommodationFor(ctx: Context, raw: unknown) {
     raw,
   )
 }
+
+/** Deletes a draft quiz; its questions stay in the bank. */
+export const deleteQuizFor = adminDelete(
+  {
+    module: "assessments",
+    permission: "assessments",
+    recordType: "quiz",
+    what: "Quiz",
+  },
+  async ({ tx }, id) => {
+    const found = await tx.quiz.findFirst({
+      where: { id },
+      select: {
+        title: true,
+        status: true,
+        _count: { select: { attempts: true } },
+      },
+    })
+    if (!found) throw new ActionError("This quiz no longer exists.")
+    if (found.status !== "DRAFT" || found._count.attempts)
+      throw new ActionError(
+        "Only a draft quiz can be deleted. Close or return this one instead.",
+      )
+    await tx.quiz.delete({ where: { id } })
+    // The quiz's options hold its id without a database link.
+    await tx.quizSettings.deleteMany({ where: { quizId: id } })
+    await tx.quizSection.deleteMany({ where: { quizId: id } })
+    await tx.questionPool.deleteMany({ where: { quizId: id } })
+    await tx.quizAccommodation.deleteMany({ where: { quizId: id } })
+    await syncGradeItem(tx, { kind: "QUIZ", sourceId: id })
+    return found.title
+  },
+)

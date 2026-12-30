@@ -111,6 +111,11 @@ export async function canDo(
   return levelAllows(await levelFor(ctx, ctx.viewer, module), needed)
 }
 
+/** Super admin or admin, including a custom role based on admin. */
+export function isAdmin(ctx: Context): boolean {
+  return ctx.viewer?.role === "super_admin" || ctx.viewer?.role === "admin"
+}
+
 export async function requirePermission(
   ctx: Context,
   module: ModuleKey,

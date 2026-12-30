@@ -9,7 +9,10 @@ import { Suspense } from "react"
 import { ClipboardList } from "lucide-react"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { EmptyState } from "@/components/shared/empty-state"
+import { canAdminDelete } from "@/server/actions/admin-delete"
 import { getContext } from "@/server/context/context"
+import { DeleteButton } from "@/components/shared/delete-button"
+import { deleteSurvey } from "@/server/modules/engagement/actions"
 import {
   listSurveys,
   surveyAudiences,
@@ -23,7 +26,11 @@ async function Builder() {
 }
 
 async function Surveys() {
-  const surveys = await listSurveys(await getContext())
+  const ctx = await getContext()
+  const [surveys, canDelete] = await Promise.all([
+    listSurveys(ctx),
+    canAdminDelete(ctx, "lessons"),
+  ])
   if (!surveys.length)
     return (
       <EmptyState
@@ -41,7 +48,7 @@ async function Surveys() {
               title={s.title}
               description={`${s.audience} · ${s.responses.length} response(s) · closes ${formatDate(s.closes)}`}
               action={
-                <span className="flex gap-1.5">
+                <span className="flex items-center gap-1.5">
                   {s.anonymous && (
                     <StatusBadge status="Anonymous" tone="info" />
                   )}
@@ -49,6 +56,14 @@ async function Surveys() {
                     status={s.status}
                     tone={s.status === "Open" ? "success" : "neutral"}
                   />
+                  {canDelete && (
+                    <DeleteButton
+                      what="survey"
+                      name={s.title}
+                      size="icon"
+                      remove={deleteSurvey.bind(null, { id: s.id })}
+                    />
+                  )}
                 </span>
               }
             />

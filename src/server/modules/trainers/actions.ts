@@ -2,6 +2,7 @@
 
 import type { ActionResult } from "@/server/actions/define-action"
 import { getContext } from "@/server/context/context"
+import { deleteTrainerFor } from "./trainers"
 import {
   assignTrainerFor,
   createTrainerFor,
@@ -40,4 +41,8 @@ export async function unassignTrainer(
   raw: unknown,
 ): Promise<ActionResult<Assignment>> {
   return unassignTrainerFor(await getContext(), raw)
+}
+
+export async function deleteTrainer(raw: unknown) {
+  return deleteTrainerFor(await getContext(), raw)
 }

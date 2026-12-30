@@ -11,11 +11,12 @@ export const metadata: Metadata = { title: "Certificate templates" }
 
 async function Designer() {
   const ctx = await getContext()
-  const { templates, canEdit, nextNumber } = await templatesView(ctx)
+  const { templates, canEdit, canDelete, nextNumber } = await templatesView(ctx)
   return (
     <TemplateDesigner
       initial={templates}
       canEdit={canEdit}
+      canDelete={canDelete}
       sample={{
         number: nextNumber,
         studentName: "Ayesha Siddiqui",

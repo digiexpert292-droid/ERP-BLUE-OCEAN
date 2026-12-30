@@ -29,7 +29,10 @@ import { InviteLinkButton } from "@/components/access/invite-link-button"
 import { PayslipsList } from "@/components/hr/payslips-list"
 import { HoursTaughtTab, LeaveTab } from "@/components/hr/profile-tabs"
 import { formatMoney } from "@/lib/format"
+import { canAdminDelete } from "@/server/actions/admin-delete"
 import { getContext } from "@/server/context/context"
+import { DeleteButton } from "@/components/shared/delete-button"
+import { deleteTrainer } from "@/server/modules/trainers/actions"
 import { canDo } from "@/server/guards/guards"
 import { personHr } from "@/server/modules/hr/person"
 import {
@@ -50,6 +53,7 @@ async function TrainerProfilePageContent({
   const ctx = await getContext()
   const t = await getTrainer(ctx, id)
   if (!t) notFound()
+  const canDelete = await canAdminDelete(ctx, "staff")
   const [hr, canInvite, canAssign] = await Promise.all([
     personHr(ctx, t.userId),
     canDo(ctx, "users", "full"),
@@ -95,6 +99,14 @@ async function TrainerProfilePageContent({
           <>
             {t.status === "Invited" && canInvite && t.userId && (
               <InviteLinkButton userId={t.userId} />
+            )}
+            {canDelete && (
+              <DeleteButton
+                what="trainer"
+                name={t.name}
+                remove={deleteTrainer.bind(null, { id: t.id })}
+                after="/admin/trainers"
+              />
             )}
             <EditTrainerButton
               trainer={{

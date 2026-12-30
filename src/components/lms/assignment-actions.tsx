@@ -9,8 +9,12 @@ import {
   AssignmentDialog,
   type AssignmentValues,
 } from "@/components/lms/assignment-dialog"
+import { DeleteButton } from "@/components/shared/delete-button"
 import type { AssignmentStatus, Rubric } from "@/lib/lms-rules"
-import { setAssignmentStatus } from "@/server/modules/lms/actions"
+import {
+  deleteAssignment,
+  setAssignmentStatus,
+} from "@/server/modules/lms/actions"
 import type { BatchUnits } from "@/server/modules/lms/assignments"
 
 /** Edit, publish, close and reopen one assignment. */
@@ -20,12 +24,14 @@ export function AssignmentActions({
   batches,
   rubrics,
   today,
+  canDelete,
 }: {
   values: AssignmentValues
   status: AssignmentStatus
   batches: BatchUnits[]
   rubrics: Pick<Rubric, "id" | "title">[]
   today: string
+  canDelete: boolean
 }) {
   const router = useRouter()
   const [editing, setEditing] = useState(false)
@@ -75,6 +81,14 @@ export function AssignmentActions({
         >
           <LockOpen /> Reopen
         </Button>
+      )}
+      {canDelete && (
+        <DeleteButton
+          what="assignment"
+          name={values.title}
+          remove={() => deleteAssignment({ id: values.id })}
+          after="/admin/assignments"
+        />
       )}
       <AssignmentDialog
         open={editing}

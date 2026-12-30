@@ -2,6 +2,7 @@
 
 import type { ActionResult } from "@/server/actions/define-action"
 import { getContext } from "@/server/context/context"
+import { deleteStudentFor } from "./students"
 import { issueInvite } from "@/server/auth/invites"
 import type { InviteSent } from "@/server/modules/access/invites"
 import {
@@ -66,4 +67,8 @@ export async function inviteStudent(
   if (!login.ok) return login
   const sent = await issueInvite(login.data.userId)
   return { ok: true, data: { ...sent, name: login.data.name } }
+}
+
+export async function deleteStudent(raw: unknown) {
+  return deleteStudentFor(await getContext(), raw)
 }
