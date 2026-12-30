@@ -107,7 +107,9 @@ export function Budgets({
         })),
       })
       if (!result.ok) {
-        toast.error(result.error)
+        toast.error(
+          Object.values(result.fieldErrors ?? {})[0]?.[0] ?? result.error,
+        )
         return
       }
       setDirty(false)

@@ -9,7 +9,7 @@ import {
   UNIT_2,
   type LmsWorld,
 } from "@/test/lms-fixture"
-import { saveQuestionFor } from "./questions"
+import { deleteQuestionFor, saveQuestionFor } from "./questions"
 import {
   approvalItems,
   approveQuizFor,
@@ -178,6 +178,36 @@ describe("quizzes", () => {
   it("refuses a trainer whose Publish quizzes switch is off", async () => {
     const off = await signInTrainer(world, { "quizzes.publish": false })
     expect(await saveQuizFor(off, quiz())).toMatchObject({ ok: false })
+  })
+
+  it("keeps a question that was archived after it went on the quiz", async () => {
+    const saved = await saveQuizFor(world.admin, quiz())
+    const id = saved.ok ? saved.data.id : ""
+    expect(
+      await deleteQuestionFor(world.admin, { id: questions[0] }),
+    ).toMatchObject({ ok: true, data: { archived: true } })
+    expect(
+      await saveQuizFor(world.admin, { ...quiz({ timeLimit: 20 }), id }),
+    ).toMatchObject({ ok: true })
+    // It is gone from the bank, so a new quiz cannot use it.
+    expect(
+      await saveQuizFor(world.admin, quiz({ title: "Second quiz" })),
+    ).toMatchObject({
+      ok: false,
+      error: "Some questions are not in this course's bank.",
+    })
+  })
+
+  it("says which quiz option is wrong", async () => {
+    expect(
+      await saveQuizFor(
+        world.admin,
+        quiz({ options: { ...defaultQuizOptions, perQuestionSeconds: 5 } }),
+      ),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: { options: ["Give at least 10 seconds per question."] },
+    })
   })
 
   it("fixes the questions once a student has started", async () => {

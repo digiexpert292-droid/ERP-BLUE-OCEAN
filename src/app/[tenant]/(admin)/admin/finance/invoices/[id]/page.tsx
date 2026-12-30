@@ -56,8 +56,8 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
   return (
     <>
       <ProfileHeader
-        backHref="/admin/finance/invoices"
-        backLabel="Invoices"
+        backHref="/admin/finance"
+        backLabel="Finance"
         icon={FileText}
         title={inv.number}
         subtitle={`${s.name} · ${s.studentNo}`}

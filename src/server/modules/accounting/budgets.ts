@@ -122,7 +122,7 @@ export const budgetsSchema = z.object({
           .number()
           .int("Use whole rupees.")
           .min(0)
-          .max(9_999_999_999),
+          .max(9_999_999_999, "A budget can be at most Rs 9,999,999,999."),
       }),
     )
     .min(1)

@@ -133,7 +133,10 @@ export function QuizBuilder({
       })
       if (!result.ok) {
         setErrors(result.fieldErrors ?? {})
-        toast.error(result.error)
+        // Most fields have no message of their own here, so say which it is.
+        toast.error(
+          Object.values(result.fieldErrors ?? {})[0]?.[0] ?? result.error,
+        )
         return
       }
       const status = result.data.status

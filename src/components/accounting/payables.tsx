@@ -417,6 +417,16 @@ function VendorDialog({
     email: vendor?.email ?? "",
     ntn: vendor?.ntn ?? "",
   })
+  const [touched, setTouched] = useState(false)
+  const nameError = d.name.trim().length < 2 ? "Enter the vendor's name." : null
+  const emailError =
+    d.email && !/^\S+@\S+\.\S+$/.test(d.email.trim())
+      ? "Enter a valid email."
+      : null
+  const save = () => {
+    setTouched(true)
+    if (!nameError && !emailError) onSave(d)
+  }
   return (
     <FormDialog
       open
@@ -424,13 +434,14 @@ function VendorDialog({
       title={vendor ? `Edit ${vendor.name}` : "Add vendor"}
       description="Bills from this vendor post to Accounts payable."
       saveLabel={saving ? "Saving…" : vendor ? "Save changes" : "Add vendor"}
-      onSave={() => d.name.trim().length >= 2 && onSave(d)}
+      onSave={save}
     >
       <InputField
         id="ven-name"
         label="Name"
         value={d.name}
         onChange={(name) => setD({ ...d, name })}
+        error={touched ? nameError : null}
       />
       <div className="grid gap-4 sm:grid-cols-2">
         <InputField
@@ -452,6 +463,7 @@ function VendorDialog({
         type="email"
         value={d.email}
         onChange={(email) => setD({ ...d, email })}
+        error={touched ? emailError : null}
       />
     </FormDialog>
   )

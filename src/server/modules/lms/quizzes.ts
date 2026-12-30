@@ -376,7 +376,12 @@ const optionsSchema = z.object({
   draw: z.number().int().min(1).max(200).nullable(),
   sectionsByUnit: z.boolean(),
   negative: z.union(negativeFractions.map((n) => z.literal(n))),
-  perQuestionSeconds: z.number().int().min(10).max(3600).nullable(),
+  perQuestionSeconds: z
+    .number()
+    .int()
+    .min(10, "Give at least 10 seconds per question.")
+    .max(3600, "Give at most 3600 seconds per question.")
+    .nullable(),
   review: z.enum(reviewModes as [ReviewMode, ...ReviewMode[]]),
   lockdown: z.boolean(),
 })
@@ -389,8 +394,16 @@ export const quizSchema = z.object({
     .trim()
     .min(3, "Enter a title of at least 3 letters.")
     .max(200),
-  timeLimit: z.number().int().min(1, "Set a time limit.").max(300),
-  maxAttempts: z.number().int().min(1).max(10),
+  timeLimit: z
+    .number()
+    .int()
+    .min(1, "Set a time limit.")
+    .max(300, "Set a time limit of at most 300 minutes."),
+  maxAttempts: z
+    .number()
+    .int()
+    .min(1, "Allow at least 1 attempt.")
+    .max(10, "Allow at most 10 attempts."),
   opens: z.iso.date("Pick the opening date."),
   closes: z.iso.date("Pick the closing date."),
   shuffle: z.boolean(),
@@ -401,7 +414,11 @@ export const quizSchema = z.object({
     .array(
       z.object({
         studentId: z.string().min(1),
-        extraMinutes: z.number().int().min(1).max(240),
+        extraMinutes: z
+          .number()
+          .int()
+          .min(1)
+          .max(240, "Give at most 240 extra minutes."),
       }),
     )
     .max(200)
@@ -535,8 +552,16 @@ export function saveQuizFor(ctx: Context, raw: unknown) {
         select: { courseId: true },
       })
       if (!batch) throw new ActionError("This batch no longer exists.")
+      // A question archived after it was put on this quiz stays on it.
       const bank = await tx.question.findMany({
-        where: { id: { in: ids }, courseId: batch.courseId, archivedAt: null },
+        where: {
+          id: { in: ids },
+          courseId: batch.courseId,
+          OR: [
+            { archivedAt: null },
+            ...(input.id ? [{ quizzes: { some: { quizId: input.id } } }] : []),
+          ],
+        },
         select: { id: true, unit: true },
       })
       if (bank.length !== ids.length)
