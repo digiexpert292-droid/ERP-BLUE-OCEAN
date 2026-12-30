@@ -61,7 +61,11 @@ async function leaveOn(db: Db, date: string, userIds?: string[]) {
   return new Map(rows.map((r) => [r.userId, r]))
 }
 
-/** Hours of COMPLETED class sessions in a month, per trainer user id. */
+/**
+ * Hours of COMPLETED class sessions in a month, per trainer user id. Saving
+ * attendance completes a class while it still runs, so only classes whose end
+ * time has passed count.
+ */
 export async function hoursTaught(
   db: Db,
   month: string,
@@ -72,6 +76,7 @@ export async function hoursTaught(
     where: {
       status: "COMPLETED",
       startsAt: { gte: from, lt: to },
+      endsAt: { lte: new Date() },
       trainer: { userId: { not: null } },
     },
     select: {

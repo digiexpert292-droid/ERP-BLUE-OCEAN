@@ -133,7 +133,7 @@ describe("guardians and parents", () => {
 
     expect(
       await setParentPortalFor(admin, { guardianId, on: true }),
-    ).toMatchObject({ ok: true })
+    ).toMatchObject({ ok: true, data: { toInvite: { name: "Imran Khan" } } })
     const login = await prisma.user.findFirstOrThrow({
       where: { email: "imran@example.com" },
     })
@@ -154,7 +154,9 @@ describe("guardians and parents", () => {
       await prisma.studentGuardian.count({ where: { portalAccess: true } }),
     ).toBe(2)
 
-    await setParentPortalFor(admin, { guardianId, on: false })
+    expect(
+      await setParentPortalFor(admin, { guardianId, on: false }),
+    ).toMatchObject({ data: { toInvite: null } })
     expect(
       await prisma.user.findUniqueOrThrow({ where: { id: login.id } }),
     ).toMatchObject({
@@ -162,7 +164,9 @@ describe("guardians and parents", () => {
     })
     expect((await listGuardians(admin))[0]?.portalAccess).toBe(false)
 
-    await setParentPortalFor(admin, { guardianId, on: true })
+    expect(
+      await setParentPortalFor(admin, { guardianId, on: true }),
+    ).toMatchObject({ data: { toInvite: { userId: login.id } } })
     expect(
       await prisma.user.count({ where: { email: "imran@example.com" } }),
     ).toBe(1)

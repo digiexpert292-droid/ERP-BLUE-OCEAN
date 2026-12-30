@@ -7,6 +7,7 @@ import { addHolidayFor, deleteHolidayFor, updateHolidayFor } from "./holidays"
 import {
   cancelSessionFor,
   rescheduleSessionFor,
+  saveJoinLinkFor,
   saveSessionNotesFor,
 } from "./sessions"
 import { createSlotFor, deleteSlotFor } from "./slots"
@@ -57,6 +58,12 @@ export async function saveSessionNotes(
   raw: unknown,
 ): Promise<ActionResult<{ id: string }>> {
   return saveSessionNotesFor(await getContext(), raw)
+}
+
+export async function saveJoinLink(
+  raw: unknown,
+): Promise<ActionResult<{ id: string; label: string; classes: number }>> {
+  return saveJoinLinkFor(await getContext(), raw)
 }
 
 export async function saveAttendance(

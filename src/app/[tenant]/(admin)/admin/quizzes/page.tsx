@@ -6,12 +6,7 @@ import { QuizzesBody } from "@/components/lms/quiz-pages"
 
 export const metadata: Metadata = { title: "Quizzes & question bank" }
 
-export default function QuizzesPage({
-  searchParams,
-}: PageProps<"/[tenant]/admin/quizzes">) {
-  const tab = searchParams.then((q) =>
-    typeof q.tab === "string" ? q.tab : undefined,
-  )
+export default function QuizzesPage() {
   return (
     <>
       <PageHeader
@@ -19,7 +14,7 @@ export default function QuizzesPage({
         description="Timed quizzes built from the question bank. Trainer quizzes wait here for approval."
       />
       <Suspense fallback={<DetailSkeleton />}>
-        <QuizzesBody portal="admin" tab={tab} />
+        <QuizzesBody portal="admin" />
       </Suspense>
     </>
   )

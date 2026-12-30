@@ -32,6 +32,10 @@ type MarkRow = {
   batchId: string
   startsAt: Date
   topic: string
+  online: boolean
+  room: string | null
+  notes: string | null
+  recordingUrl: string | null
 }
 
 async function marks(
@@ -64,7 +68,17 @@ async function marks(
       studentId: true,
       sessionId: true,
       mark: true,
-      session: { select: { batchId: true, startsAt: true, topic: true } },
+      session: {
+        select: {
+          batchId: true,
+          startsAt: true,
+          topic: true,
+          notes: true,
+          recordingUrl: true,
+          joinUrl: true,
+          room: { select: { name: true, type: true } },
+        },
+      },
     },
     orderBy: { session: { startsAt: "desc" } },
   })
@@ -75,7 +89,20 @@ async function marks(
     batchId: r.session.batchId,
     startsAt: r.session.startsAt,
     topic: r.session.topic,
+    ...heldIn(r.session),
+    notes: r.session.notes,
+    recordingUrl: r.session.recordingUrl,
   }))
+}
+
+/** A class with its own meeting link was online, whatever room it was booked in. */
+function heldIn(s: {
+  joinUrl: string | null
+  room: { name: string; type: "PHYSICAL" | "ONLINE" } | null
+}) {
+  const onlineRoom = s.room?.type === "ONLINE"
+  const online = onlineRoom || !!s.joinUrl
+  return { online, room: online && !onlineRoom ? null : (s.room?.name ?? null) }
 }
 
 const groupBy = <T>(rows: T[], key: (r: T) => string) => {
@@ -121,7 +148,17 @@ export async function batchRates(
 export type StudentAttendance = {
   rate: number | null
   counts: Record<Mark, number>
-  rows: { date: string; time: string; topic: string; mark: Mark }[]
+  rows: {
+    date: string
+    time: string
+    topic: string
+    mark: Mark
+    /** Held online (online room or own meeting link); otherwise in person. */
+    online: boolean
+    room: string | null
+    notes: string | null
+    recordingUrl: string | null
+  }[]
 }
 
 /** One student's marks, newest first, with counts and the rate. */
@@ -142,7 +179,16 @@ export async function studentAttendance(
     counts,
     rows: rows.map((r) => {
       const at = campusClock(r.startsAt)
-      return { date: at.date, time: at.time, topic: r.topic, mark: r.mark }
+      return {
+        date: at.date,
+        time: at.time,
+        topic: r.topic,
+        mark: r.mark,
+        online: r.online,
+        room: r.room,
+        notes: r.notes,
+        recordingUrl: r.recordingUrl,
+      }
     }),
   }
 }

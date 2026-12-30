@@ -14,7 +14,8 @@ import type { TenantDb, TenantTx } from "@/server/db/tenant-scope"
 import { requirePermission } from "@/server/guards/guards"
 
 // Cashier day close: at the end of a day each cashier sees the receipts they
-// took, by method, counts the cash and closes the day. A difference between
+// took, by method, and the cash refunds they paid out, counts the cash and
+// closes the day. A difference between
 // counted and recorded cash needs a note. One close per cashier per day.
 // Totals are in PKR (other currencies at the fixed rates).
 // Permission row: "fees" (full — the people who take payments).
@@ -33,8 +34,11 @@ const methodLabel: Record<string, PaymentMethod> = {
 export type DayTotals = {
   byMethod: Record<string, number>
   total: number
+  /** Cash taken less cash refunds paid out. */
   expectedCash: number
   receipts: number
+  /** Cash refunds paid out (missing on days closed before these counted). */
+  cashRefunds?: number
 }
 
 export type DaySummary = {
@@ -44,6 +48,14 @@ export type DaySummary = {
     receipt: string
     student: string
     method: PaymentMethod
+    amount: number
+    currency: Currency
+  }[]
+  /** Cash refunds the cashier paid out that day. */
+  refunds: {
+    id: string
+    number: string
+    student: string
     amount: number
     currency: Currency
   }[]
@@ -88,22 +100,68 @@ async function paymentsOf(
   }))
 }
 
+/**
+ * The cash refunds this cashier paid out that day. A refund doesn't store who
+ * paid it, but paying is its last step, so its newest audit entry (written in
+ * the same transaction) names them.
+ */
+async function cashRefundsOf(
+  db: TenantDb | TenantTx,
+  cashierId: string,
+  date: string,
+): Promise<DaySummary["refunds"]> {
+  const rows = await db.refund.findMany({
+    where: { status: "PAID", method: "CASH", paidOn: new Date(date) },
+    orderBy: { number: "asc" },
+    select: {
+      id: true,
+      number: true,
+      amount: true,
+      invoice: {
+        select: { currency: true, student: { select: { name: true } } },
+      },
+    },
+  })
+  if (!rows.length) return []
+  const log = await db.auditLog.findMany({
+    where: { recordType: "refund", recordId: { in: rows.map((r) => r.id) } },
+    orderBy: { createdAt: "asc" },
+    select: { recordId: true, userId: true },
+  })
+  const paidBy = new Map(log.map((l) => [l.recordId, l.userId]))
+  return rows
+    .filter((r) => paidBy.get(r.id) === cashierId)
+    .map((r) => ({
+      id: r.id,
+      number: r.number,
+      student: r.invoice.student.name,
+      amount: num(r.amount),
+      currency: r.invoice.currency,
+    }))
+}
+
 const totalsOf = (
   payments: DaySummary["payments"],
-  countedCash = 0,
+  refunds: DaySummary["refunds"],
 ): DayTotals => {
+  const cashRefunds = refunds.reduce(
+    (n, r) => n + toPkr(r.amount, r.currency),
+    0,
+  )
   const r = dayClose(
     payments.map((p) => ({
       method: p.method,
       amount: toPkr(p.amount, p.currency),
     })),
-    countedCash,
+    0,
+    cashRefunds,
   )
   return {
     byMethod: r.byMethod,
     total: r.total,
     expectedCash: r.expectedCash,
     receipts: payments.length,
+    cashRefunds,
   }
 }
 
@@ -116,8 +174,9 @@ export async function dayCloseSummary(
   await requirePermission(ctx, "fees", "full")
   const day = dateSchema.parse(date)
   const me = ctx.viewer!.membershipId
-  const [payments, closed] = await Promise.all([
+  const [payments, refunds, closed] = await Promise.all([
     paymentsOf(ctx.db, me, day),
+    cashRefundsOf(ctx.db, me, day),
     ctx.db.dayClose.findFirst({
       where: { cashierId: me, date: new Date(day) },
     }),
@@ -125,7 +184,8 @@ export async function dayCloseSummary(
   return {
     date: day,
     payments,
-    totals: totalsOf(payments),
+    refunds,
+    totals: totalsOf(payments, refunds),
     closed: closed
       ? {
           countedCash: num(closed.countedCash),
@@ -176,7 +236,10 @@ export function closeDayFor(
         select: { id: true },
       })
       if (already) throw new ActionError("You have already closed this day.")
-      const totals = totalsOf(await paymentsOf(tx, me, input.date))
+      const totals = totalsOf(
+        await paymentsOf(tx, me, input.date),
+        await cashRefundsOf(tx, me, input.date),
+      )
       const variance = input.countedCash - totals.expectedCash
       if (variance !== 0 && !input.note)
         throw new ActionError("Explain the cash difference before closing.", {

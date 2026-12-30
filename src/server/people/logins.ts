@@ -57,6 +57,23 @@ export async function assertLoginEmailFree(
   if (clash) throw fieldError("email", "This email already has a login here.")
 }
 
+/**
+ * The phone to keep on a student or parent login. Families share phones and a
+ * login's phone is unique, so the first login keeps it and the next goes
+ * without; sign-in is by email.
+ */
+export async function loginPhone(
+  tx: TenantTx,
+  phone: string,
+  exceptUserId?: string,
+): Promise<string | null> {
+  const taken = await tx.user.findFirst({
+    where: { phone, ...(exceptUserId && { id: { not: exceptUserId } }) },
+    select: { id: true },
+  })
+  return taken ? null : phone
+}
+
 /** A membership for HR and payroll only: no invite, no sign-in, no portal. */
 export async function recordOnlyMember(
   tx: TenantTx,
@@ -112,7 +129,12 @@ export async function inviteLogin(
 export async function syncLogin(
   tx: TenantTx,
   userId: string,
-  person: { name: string; email: string; phone: string; inactive: boolean },
+  person: {
+    name: string
+    email: string
+    phone: string | null
+    inactive: boolean
+  },
 ) {
   const user = await tx.user.findFirstOrThrow({
     where: { id: userId },

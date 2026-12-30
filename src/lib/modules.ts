@@ -84,6 +84,7 @@ export const moduleDefs: ModuleDef[] = [
       "/student/discussions",
       "/admin/live-classes",
       "/trainer/live-classes",
+      "/student/live-classes",
       "/student/recordings",
       "/admin/library",
       "/admin/syllabus",

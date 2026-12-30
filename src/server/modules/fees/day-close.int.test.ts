@@ -15,6 +15,7 @@ import { enrolStudentFor } from "@/server/modules/enrolments/enrolments"
 import { createStudentFor } from "@/server/modules/students/students"
 import { resetDb } from "@/test/db-reset"
 import { makeMember } from "@/test/factories"
+import { decideFor, markRefundPaidFor, requestRefundFor } from "./adjustments"
 import { closeDayFor, dayCloseSummary, listDayCloses } from "./day-close"
 import { recordPaymentFor } from "./payments"
 import { createFeePlanFor } from "./plans"
@@ -133,6 +134,7 @@ describe("cashier day close", () => {
       total: 35000,
       expectedCash: 25000,
       receipts: 3,
+      cashRefunds: 0,
     })
     expect(day.closed).toBeNull()
   })
@@ -164,6 +166,58 @@ describe("cashier day close", () => {
         variance: -500,
       }),
     ])
+  })
+
+  it("takes a cash refund off the expected cash of whoever paid it", async () => {
+    const accounts = await buildContext({
+      authUserId: await makeMember("accounts"),
+    })
+    const refund = async (amount: number, method: string) => {
+      const r = await requestRefundFor(accounts, {
+        invoiceId,
+        amount,
+        method,
+        reason: "Left the course early",
+      })
+      if (!r.ok) throw new Error(r.error)
+      const d = await decideFor(admin, {
+        kind: "refund",
+        id: r.data.id,
+        approve: true,
+      })
+      if (!d.ok) throw new Error(d.error)
+      const p = await markRefundPaidFor(accounts, {
+        refundId: r.data.id,
+        method,
+        paidOn: today,
+      })
+      if (!p.ok) throw new Error(p.error)
+    }
+    const paid = await recordPaymentFor(accounts, {
+      invoiceId,
+      amount: 20000,
+      method: "Cash",
+      reference: "",
+      paidOn: today,
+    })
+    if (!paid.ok) throw new Error(paid.error)
+    await refund(5000, "Cash")
+    await refund(2000, "Bank transfer")
+
+    const day = await dayCloseSummary(accounts, today)
+    expect(day.refunds).toEqual([
+      expect.objectContaining({ student: "Ayesha Khan", amount: 5000 }),
+    ])
+    expect(day.totals).toMatchObject({
+      total: 20000,
+      cashRefunds: 5000,
+      expectedCash: 15000,
+    })
+    // The admin only approved it: their own drawer is untouched.
+    expect((await dayCloseSummary(admin, today)).totals.expectedCash).toBe(0)
+    expect(
+      await closeDayFor(accounts, { date: today, countedCash: 15000 }),
+    ).toMatchObject({ ok: true, data: { total: 20000, variance: 0 } })
   })
 
   it("refuses closing the same day twice, and the front desk", async () => {

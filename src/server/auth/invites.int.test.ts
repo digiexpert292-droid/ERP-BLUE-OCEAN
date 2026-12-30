@@ -4,7 +4,10 @@ import { auth } from "@/server/auth/better-auth"
 import { buildContext, type Context } from "@/server/context/context"
 import { prisma } from "@/server/db/prisma"
 import { sendInviteFor } from "@/server/modules/access/invites"
-import { giveStudentLoginFor } from "@/server/modules/students/profile"
+import {
+  giveStudentLoginFor,
+  updateStudentFor,
+} from "@/server/modules/students/profile"
 import { createStudentFor } from "@/server/modules/students/students"
 import { resetDb } from "@/test/db-reset"
 import { makeMember } from "@/test/factories"
@@ -147,6 +150,48 @@ describe("invite links and password reset", () => {
     expect(login.status).toBe("INVITED")
     expect(login.role.key).toBe("student")
     expect(login.student?.id).toBe(s.data.id)
+  })
+
+  it("gives siblings who share a phone a login each, and keeps both editable", async () => {
+    const sibling = (n: number) => ({
+      name: `Sibling ${n}`,
+      fatherName: "Imran Khan",
+      gender: "Male",
+      dob: "2005-04-12",
+      cnic: `34101-765432${n}-1`,
+      phone: "+92 300 7654321",
+      email: `sibling${n}@example.com`,
+      address: "House 12",
+      city: "Gujranwala",
+      country: "Pakistan",
+    })
+    const ids: string[] = []
+    for (const n of [1, 2]) {
+      const s = await createStudentFor(admin, {
+        ...sibling(n),
+        guardianName: "",
+        guardianRelation: "",
+        guardianPhone: "",
+        guardianEmail: "",
+        parentPortal: false,
+        courseId: "",
+        batchId: "",
+        notes: "",
+      })
+      if (!s.ok) throw new Error(s.error)
+      ids.push(s.data.id)
+      expect(
+        await giveStudentLoginFor(admin, { studentId: s.data.id }),
+      ).toMatchObject({ ok: true })
+    }
+    expect(
+      await updateStudentFor(admin, {
+        ...sibling(2),
+        id: ids[1],
+        address: "House 14",
+        status: "Enrolled",
+      }),
+    ).toMatchObject({ ok: true })
   })
 
   it("resets a forgotten password with the emailed link", async () => {

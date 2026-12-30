@@ -9,6 +9,7 @@ import {
   checkInFor,
   checkOutFor,
   correctAttendanceFor,
+  hoursTaught,
 } from "./attendance"
 import { addStaff, addTrainer, type Person } from "./test-world"
 
@@ -179,5 +180,22 @@ describe("staff attendance", () => {
     await session(campusInstant("2026-10-31", "23:00"), 3, "COMPLETED")
     const rows = await attendanceMonth(admin, "2026-11")
     expect(rows.find((r) => r.userId === usman.userId)?.hoursTaught).toBe(3.5)
+  })
+
+  it("leaves out a class that was marked but is still running", async () => {
+    const nida = await addTrainer(admin, "Nida Shah")
+    await prisma.classSession.create({
+      data: {
+        tenantId: admin.tenantId,
+        batchId: world.batchId,
+        trainerId: nida.recordId,
+        startsAt: new Date(),
+        endsAt: new Date(Date.now() + 2 * 3_600_000),
+        topic: "Class",
+        status: "COMPLETED",
+      },
+    })
+    const hours = await hoursTaught(admin.db, campusToday().slice(0, 7))
+    expect(hours.get(nida.userId)).toBeUndefined()
   })
 })

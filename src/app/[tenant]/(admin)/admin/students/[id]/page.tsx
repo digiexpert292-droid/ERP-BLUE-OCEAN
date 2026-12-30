@@ -20,7 +20,8 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { UrlTabs } from "@/components/shared/url-tabs"
+import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Table,
   TableBody,
@@ -90,13 +91,10 @@ const profileTabs = [
 
 async function StudentProfilePageContent({
   params,
-  searchParams,
 }: {
   params: Promise<{ id: string }>
-  searchParams: Promise<{ tab?: string | string[] }>
 }) {
-  const [{ id }, { tab }] = await Promise.all([params, searchParams])
-  const openTab = profileTabs.find((t) => t === tab) ?? "overview"
+  const { id } = await params
   const ctx = await getContext()
   const [s, { guardians: guardianChoices }] = await Promise.all([
     getStudent(ctx, id),
@@ -206,7 +204,9 @@ async function StudentProfilePageContent({
             <Button
               variant="outline"
               nativeButton={false}
-              render={<Link href={`/admin/students/${s.id}?tab=fees`} />}
+              render={
+                <Link href={`/admin/students/${s.id}?tab=fees#profile-tabs`} />
+              }
             >
               Go to fees <ArrowRight />
             </Button>
@@ -267,7 +267,7 @@ async function StudentProfilePageContent({
         />
       </div>
 
-      <Tabs defaultValue={openTab}>
+      <UrlTabs id="profile-tabs" values={profileTabs} className="scroll-mt-20">
         <div className="mb-4 overflow-x-auto overflow-y-hidden p-0.5">
           <TabsList>
             {profileTabs.map((t) => (
@@ -480,7 +480,18 @@ async function StudentProfilePageContent({
                         <TableCell className="text-muted-foreground">
                           {a.date} {a.time}
                         </TableCell>
-                        <TableCell>{a.topic || "Class"}</TableCell>
+                        <TableCell className="whitespace-normal">
+                          {a.topic || "Class"}
+                          <span className="block text-xs text-muted-foreground">
+                            {a.online ? "Online" : "In person"}
+                            {a.room && ` · ${a.room}`}
+                          </span>
+                          {a.notes && (
+                            <span className="mt-1 block text-xs whitespace-pre-line">
+                              {a.notes}
+                            </span>
+                          )}
+                        </TableCell>
                         <TableCell>
                           <StatusBadge status={a.mark} />
                         </TableCell>
@@ -597,7 +608,7 @@ async function StudentProfilePageContent({
             </CardContent>
           </Card>
         </TabsContent>
-      </Tabs>
+      </UrlTabs>
     </>
   )
 }
@@ -606,11 +617,10 @@ async function StudentProfilePageContent({
 // client navigation to this page stays instant.
 export default function StudentProfilePage({
   params,
-  searchParams,
 }: PageProps<"/[tenant]/admin/students/[id]">) {
   return (
     <Suspense fallback={<DetailSkeleton />}>
-      <StudentProfilePageContent params={params} searchParams={searchParams} />
+      <StudentProfilePageContent params={params} />
     </Suspense>
   )
 }

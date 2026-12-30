@@ -9,11 +9,11 @@ import {
 import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
 import { requirePermission } from "@/server/guards/guards"
-import { assertLoginEmailFree } from "@/server/people/logins"
+import { assertLoginEmailFree, loginPhone } from "@/server/people/logins"
 
 // Parents and guardians: add, link to / unlink from students, and the
 // view-only parent login. Turning the login on creates an invited "parent"
-// membership for the guardian's email (the invite email is sent in B5).
+// membership for the guardian's email; actions.ts makes its invite link.
 // Permission row: "students" (Students & enrolment).
 
 export type GuardianRow = {
@@ -24,6 +24,8 @@ export type GuardianRow = {
   /** Relation to the first linked student, e.g. "Father". */
   relation: string
   portalAccess: boolean
+  /** The login is on, but the parent has not set a password yet. */
+  invited: boolean
   children: { id: string; name: string; studentNo: string; relation: string }[]
 }
 
@@ -48,6 +50,7 @@ export async function listGuardians(ctx: Context): Promise<GuardianRow[]> {
     email: g.email ?? "",
     relation: g.students[0]?.relation ?? "Guardian",
     portalAccess: !!g.user && g.user.status !== "DEACTIVATED",
+    invited: g.user?.status === "INVITED",
     children: g.students.map((l) => ({ ...l.student, relation: l.relation })),
   }))
 }
@@ -151,16 +154,21 @@ export async function linkStudent(
   return student
 }
 
+/** A parent login that is waiting for its invite link. */
+export type ParentLogin = { userId: string; name: string }
+
 /**
  * Turns a guardian's view-only parent login on or off. On the first time it
- * creates an invited "parent" membership for the guardian's email.
+ * creates an invited "parent" membership for the guardian's email. Returns the
+ * login that still needs an invite link, or null when none does.
  */
 export async function setParentLogin(
   tx: TenantTx,
   tenantId: string,
   guardianId: string,
   on: boolean,
-) {
+): Promise<ParentLogin | null> {
+  let invited: string | null = null
   const guardian = await tx.guardian.findFirst({
     where: { id: guardianId },
     select: { id: true, name: true, email: true, phone: true, userId: true },
@@ -183,6 +191,7 @@ export async function setParentLogin(
       where: { id: guardian.userId },
       data: { status: user.authUserId ? "ACTIVE" : "INVITED" },
     })
+    if (!user.authUserId) invited = guardian.userId
   } else {
     if (!guardian.email)
       throw new ActionError(
@@ -196,10 +205,6 @@ export async function setParentLogin(
       throw new ActionError(
         "This email already has a login here. Use another email for the parent.",
       )
-    const phoneTaken = await tx.user.findFirst({
-      where: { phone: guardian.phone },
-      select: { id: true },
-    })
     const role = await tx.role.findFirstOrThrow({
       where: { key: "parent" },
       select: { id: true },
@@ -209,8 +214,7 @@ export async function setParentLogin(
         tenantId: tenantId,
         name: guardian.name,
         email: guardian.email,
-        // Sign-in is by email; the phone is kept only if no other login uses it.
-        phone: phoneTaken ? null : guardian.phone,
+        phone: await loginPhone(tx, guardian.phone),
         status: "INVITED",
         roleId: role.id,
       },
@@ -220,12 +224,14 @@ export async function setParentLogin(
       where: { id: guardian.id },
       data: { userId: user.id },
     })
+    invited = user.id
   }
 
   await tx.studentGuardian.updateMany({
     where: { guardianId: guardian.id },
     data: { portalAccess: on },
   })
+  return invited ? { userId: invited, name: guardian.name } : null
 }
 
 export function createGuardianFor(
@@ -427,7 +433,13 @@ export function unlinkGuardianFor(
 export function setParentPortalFor(
   ctx: Context,
   raw: unknown,
-): Promise<ActionResult<{ guardianId: string; on: boolean }>> {
+): Promise<
+  ActionResult<{
+    guardianId: string
+    on: boolean
+    toInvite: ParentLogin | null
+  }>
+> {
   return runAction(
     ctx,
     {
@@ -445,8 +457,13 @@ export function setParentPortalFor(
       }),
     },
     async ({ tx }, input) => {
-      await setParentLogin(tx, ctx.tenantId, input.guardianId, input.on)
-      return input
+      const toInvite = await setParentLogin(
+        tx,
+        ctx.tenantId,
+        input.guardianId,
+        input.on,
+      )
+      return { ...input, toInvite }
     },
     raw,
   )

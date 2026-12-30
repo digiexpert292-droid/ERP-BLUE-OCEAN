@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -52,12 +52,14 @@ type Draft = {
   type: string
   capacity: string
   location: string
+  joinUrl: string
 }
 const emptyDraft: Draft = {
   name: "",
   type: "Physical",
   capacity: "",
   location: "",
+  joinUrl: "",
 }
 
 export function RoomsManager({
@@ -90,13 +92,17 @@ export function RoomsManager({
       type: r.type,
       capacity: String(r.capacity),
       location: r.location,
+      joinUrl: r.joinUrl,
     })
     setOpen(true)
   }
 
   const save = () =>
     startSaving(async () => {
-      const result = editing ? await updateRoom(draft) : await createRoom(draft)
+      const payload = { ...draft, joinUrl: draft.joinUrl.trim() }
+      const result = editing
+        ? await updateRoom(payload)
+        : await createRoom(payload)
       if (!result.ok) {
         const fieldError = Object.values(result.fieldErrors ?? {})[0]?.[0]
         toast.error(fieldError ?? result.error)
@@ -184,6 +190,11 @@ export function RoomsManager({
                   </TableCell>
                   <TableCell className="text-muted-foreground">
                     {r.location}
+                    {r.type === "Online" && !r.joinUrl && (
+                      <span className="block text-xs text-warning">
+                        No meeting link yet
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {r.capacity}
@@ -224,6 +235,11 @@ export function RoomsManager({
                             <p className="text-xs text-muted-foreground">
                               {r.location}
                             </p>
+                            {r.type === "Online" && !r.joinUrl && (
+                              <p className="text-xs text-warning">
+                                No meeting link yet
+                              </p>
+                            )}
                           </div>
                           <span className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground">
                             <Users className="size-3.5" /> {r.capacity}
@@ -329,6 +345,23 @@ export function RoomsManager({
                 />
               </Field>
             </div>
+            {draft.type === "Online" && (
+              <Field>
+                <FieldLabel htmlFor="room-link">Meeting link</FieldLabel>
+                <Input
+                  id="room-link"
+                  type="url"
+                  value={draft.joinUrl}
+                  onChange={(e) =>
+                    setDraft({ ...draft, joinUrl: e.target.value })
+                  }
+                  placeholder="https://zoom.us/j/…"
+                />
+                <FieldDescription>
+                  Trainers and students join their classes in this room with it.
+                </FieldDescription>
+              </Field>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>

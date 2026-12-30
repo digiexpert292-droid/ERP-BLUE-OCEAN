@@ -24,6 +24,7 @@ async function ClassContent({ params }: { params: Promise<{ id: string }> }) {
       portal="trainer"
       canEditLate={me.switches["attendance.edit_late"]}
       canSchedule={me.switches["classes.schedule"]}
+      canEditLink={me.switches["lessons.manage"]}
     />
   )
 }

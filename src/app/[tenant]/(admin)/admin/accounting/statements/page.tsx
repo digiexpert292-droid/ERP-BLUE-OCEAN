@@ -41,9 +41,7 @@ async function Statements() {
   )
 }
 
-export default function StatementsPage({
-  searchParams,
-}: PageProps<"/[tenant]/admin/accounting/statements">) {
+export default function StatementsPage() {
   return (
     <>
       <PageHeader
@@ -52,7 +50,6 @@ export default function StatementsPage({
       />
       <Suspense fallback={<DetailSkeleton />}>
         <PageTabs
-          searchParams={searchParams}
           tabs={[
             {
               value: "statements",

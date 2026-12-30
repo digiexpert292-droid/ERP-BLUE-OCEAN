@@ -3,7 +3,8 @@ import { notFound } from "next/navigation"
 import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { UrlTabs } from "@/components/shared/url-tabs"
+import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   ApprovalsQueue,
   type ApprovalItem,
@@ -30,14 +31,7 @@ import { mayDo } from "@/server/modules/lms/scope"
 type Portal = "admin" | "trainer"
 
 /** Quizzes, question bank and (with full access) the approvals queue. */
-export async function QuizzesBody({
-  portal,
-  tab,
-}: {
-  portal: Portal
-  /** Opens on this tab, e.g. "approvals" from the approvals bell. */
-  tab?: Promise<string | undefined>
-}) {
+export async function QuizzesBody({ portal }: { portal: Portal }) {
   const ctx = await getContext()
   const [rows, quizApprovals, marks, canCreate] = await Promise.all([
     listQuizzes(ctx),
@@ -70,10 +64,8 @@ export async function QuizzesBody({
     })),
   ]
   return (
-    <Tabs
-      defaultValue={
-        showApprovals && (await tab) === "approvals" ? "approvals" : "quizzes"
-      }
+    <UrlTabs
+      values={["quizzes", "bank", ...(showApprovals ? ["approvals"] : [])]}
     >
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <TabsList>
@@ -119,7 +111,7 @@ export async function QuizzesBody({
           <ApprovalsQueue items={approvals} />
         </TabsContent>
       )}
-    </Tabs>
+    </UrlTabs>
   )
 }
 

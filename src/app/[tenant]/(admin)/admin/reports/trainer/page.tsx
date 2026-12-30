@@ -32,7 +32,7 @@ async function Report() {
   const thisMonth = campusToday().slice(0, 7)
   const months = [before(before(thisMonth)), before(thisMonth), thisMonth]
   const payMonth = before(thisMonth)
-  const rows = await trainerReport(ctx, months, payMonth)
+  const { rows, showPay } = await trainerReport(ctx, months, payMonth)
   const hoursNow = rows.reduce((n, r) => n + r.hours[2]!, 0)
 
   return (
@@ -53,7 +53,7 @@ async function Report() {
                   months.map((m, i) => [`Hours ${m}`, r.hours[i]!]),
                 ),
                 "Leave days": r.leaveDays,
-                [`Net pay ${payMonth}`]: r.pay ?? "",
+                ...(showPay && { [`Net pay ${payMonth}`]: r.pay ?? "" }),
               })),
             },
           ]}
@@ -78,12 +78,14 @@ async function Report() {
             value={String(rows.reduce((n, r) => n + r.leaveDays, 0))}
             icon={CalendarX}
           />
-          <StatCard
-            label={`Trainer pay ${short(payMonth)}`}
-            value={formatMoney(rows.reduce((n, r) => n + (r.pay ?? 0), 0))}
-            icon={Wallet}
-            hint="net, approved runs"
-          />
+          {showPay && (
+            <StatCard
+              label={`Trainer pay ${short(payMonth)}`}
+              value={formatMoney(rows.reduce((n, r) => n + (r.pay ?? 0), 0))}
+              icon={Wallet}
+              hint="net, approved runs"
+            />
+          )}
         </div>
         <Card className="gap-0 py-0">
           <Table>
@@ -98,9 +100,11 @@ async function Report() {
                   </TableHead>
                 ))}
                 <TableHead className="text-right">Leave</TableHead>
-                <TableHead className="text-right">
-                  Pay ({short(payMonth)})
-                </TableHead>
+                {showPay && (
+                  <TableHead className="text-right">
+                    Pay ({short(payMonth)})
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -134,15 +138,17 @@ async function Report() {
                   <TableCell className="text-right tabular-nums">
                     {r.leaveDays} d
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {r.pay !== null ? formatMoney(r.pay) : "—"}
-                  </TableCell>
+                  {showPay && (
+                    <TableCell className="text-right tabular-nums">
+                      {r.pay !== null ? formatMoney(r.pay) : "—"}
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
               {!rows.length && (
                 <TableRow>
                   <TableCell
-                    colSpan={8}
+                    colSpan={showPay ? 8 : 7}
                     className="text-center text-muted-foreground"
                   >
                     No trainers with a login yet.
@@ -162,7 +168,7 @@ export default function TrainerReportPage() {
     <>
       <PageHeader
         title="Trainer report"
-        description="Teaching load from completed classes, leave and pay for each trainer."
+        description="Teaching load from completed classes and leave for each trainer."
       />
       <Suspense fallback={<DetailSkeleton />}>
         <Report />

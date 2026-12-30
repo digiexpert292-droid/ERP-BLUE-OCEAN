@@ -117,7 +117,19 @@ export function DayClose({
                   </TableCell>
                 </TableRow>
               ))}
-              {!summary.payments.length && (
+              {summary.refunds.map((r) => (
+                <TableRow key={r.id}>
+                  <TableCell className="font-mono text-xs">
+                    {r.number}
+                  </TableCell>
+                  <TableCell>{r.student}</TableCell>
+                  <TableCell>Cash refund paid out</TableCell>
+                  <TableCell className="text-end tabular-nums">
+                    {formatMoney(-r.amount, r.currency)}
+                  </TableCell>
+                </TableRow>
+              ))}
+              {!summary.payments.length && !summary.refunds.length && (
                 <TableRow>
                   <TableCell
                     colSpan={4}
@@ -142,6 +154,14 @@ export function DayClose({
               <span>Total (PKR)</span>
               <span className="tabular-nums">{formatMoney(totals.total)}</span>
             </li>
+            {!!totals.cashRefunds && (
+              <li className="flex justify-between">
+                <span>Cash refunds paid out</span>
+                <span className="tabular-nums">
+                  {formatMoney(-totals.cashRefunds)}
+                </span>
+              </li>
+            )}
           </ul>
           {closed ? (
             <p className="flex items-center gap-2 text-muted-foreground">

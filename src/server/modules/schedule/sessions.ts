@@ -7,6 +7,7 @@ import {
   type Mark,
   type SlotLike,
 } from "@/lib/schedule-rules"
+import { meetingLink } from "@/lib/meeting-link"
 import { trainerPermissions, type TrainerPermissionKey } from "@/lib/rbac"
 import { addDays, campusClock, campusInstant, formatDate } from "@/lib/time"
 import {
@@ -100,11 +101,16 @@ type Row = {
   _count: { attendance: number }
 }
 
-/** A scheduled class is "Live" during its time and "Completed" once it has ended. */
+/**
+ * A class is "Live" during its time and "Completed" once it has ended. Saving
+ * attendance stores COMPLETED (trainer hours count it), but the class stays
+ * "Live" until its end so latecomers keep the join link.
+ */
 function statusOf(r: Row, now: Date): SessionStatusLabel {
   if (r.status === "CANCELLED") return "Cancelled"
-  if (r.status === "COMPLETED" || r.endsAt <= now) return "Completed"
+  if (r.endsAt <= now) return "Completed"
   if (r.status === "LIVE" || r.startsAt <= now) return "Live"
+  if (r.status === "COMPLETED") return "Completed"
   return "Scheduled"
 }
 
@@ -267,6 +273,8 @@ async function loadForChange(tx: TenantTx, sessionId: string) {
       id: true,
       batchId: true,
       roomId: true,
+      slotId: true,
+      joinUrl: true,
       startsAt: true,
       endsAt: true,
       status: true,
@@ -454,7 +462,12 @@ export const notesSchema = z.object({
   topic: z.string().trim().max(200),
   recordingUrl: z.union([
     z.literal(""),
-    z.url("Enter a full link, e.g. https://…").max(255),
+    z
+      .url({
+        protocol: /^https?$/,
+        error: "Enter a full link, e.g. https://…",
+      })
+      .max(255),
   ]),
   notes: z.string().trim().max(5000),
 })
@@ -495,16 +508,90 @@ export function saveSessionNotesFor(
   )
 }
 
+export const joinLinkSchema = z.object({
+  sessionId: z.string().min(1),
+  joinUrl: meetingLink,
+  /** Also set it on the later classes of the same weekly slot. */
+  later: z.boolean().default(false),
+})
+
+/**
+ * Sets or removes ("") the class's own meeting link, which comes before its
+ * room's link, and tells the students about a new one.
+ */
+export async function saveJoinLinkFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string; label: string; classes: number }>> {
+  let isNew = false
+  const result = await runAction<
+    typeof joinLinkSchema,
+    { id: string; label: string; classes: number }
+  >(
+    ctx,
+    {
+      ...act,
+      input: joinLinkSchema,
+      audit: (input, r) => ({
+        action: "update",
+        module: "timetable",
+        recordType: "class_session",
+        recordId: r.id,
+        summary: `Class link ${input.joinUrl ? "saved" : "removed"}: ${r.label} (${r.classes} ${r.classes === 1 ? "class" : "classes"})`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const s = await loadForChange(tx, input.sessionId)
+      await assertTeachesBatch(ctx, s.batchId, "lessons.manage")
+      if (s.status === "CANCELLED")
+        throw new ActionError("This class was cancelled.")
+      if (s.endsAt <= new Date())
+        throw new ActionError("This class has already ended.")
+      const joinUrl = input.joinUrl || null
+      isNew = !!joinUrl && joinUrl !== s.joinUrl
+      await tx.classSession.update({ where: { id: s.id }, data: { joinUrl } })
+      const later =
+        input.later && s.slotId
+          ? await tx.classSession.updateMany({
+              where: {
+                slotId: s.slotId,
+                startsAt: { gt: s.startsAt },
+                status: "SCHEDULED",
+              },
+              data: { joinUrl },
+            })
+          : { count: 0 }
+      return { id: s.id, label: label(s), classes: 1 + later.count }
+    },
+    raw,
+  )
+  if (result.ok && isNew)
+    await notifyClassChange(
+      ctx,
+      result.data.id,
+      `${result.data.label} has a new online class link. Join it from Live classes.`,
+      "/student/live-classes",
+    )
+  return result
+}
+
 export type OnlineClass = {
   id: string
   batch: string
   topic: string
   when: string
-  joinUrl: string
+  live: boolean
+  joinUrl: string | null
 }
 
-/** Online classes (with a join link) in the next two weeks, at most eight. */
-export async function upcomingOnline(ctx: Context): Promise<OnlineClass[]> {
+/**
+ * Online classes (with a join link) in the next two weeks, at most eight;
+ * `withoutLink` lists every class (at most 40), for adding links.
+ */
+export async function upcomingOnline(
+  ctx: Context,
+  { withoutLink = false } = {},
+): Promise<OnlineClass[]> {
   const today = campusClock(new Date()).date
   const sessions = await listSessions(ctx, {
     from: today,
@@ -512,14 +599,17 @@ export async function upcomingOnline(ctx: Context): Promise<OnlineClass[]> {
   })
   return sessions
     .filter(
-      (s) => s.joinUrl && (s.status === "Scheduled" || s.status === "Live"),
+      (s) =>
+        (withoutLink || s.joinUrl) &&
+        (s.status === "Scheduled" || s.status === "Live"),
     )
-    .slice(0, 8)
+    .slice(0, withoutLink ? 40 : 8)
     .map((s) => ({
       id: s.id,
       batch: s.batch,
       topic: s.topic,
       when: `${formatDate(s.date, { weekday: "short", day: "numeric", month: "short" })} · ${s.start}`,
-      joinUrl: s.joinUrl!,
+      live: s.status === "Live",
+      joinUrl: s.joinUrl,
     }))
 }

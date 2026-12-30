@@ -13,6 +13,7 @@ import {
 } from "@/server/modules/academics/courses"
 import { resetDb } from "@/test/db-reset"
 import { makeMember } from "@/test/factories"
+import { addLead } from "@/test/lead-trainer"
 import {
   addHolidayFor,
   deleteHolidayFor,
@@ -76,6 +77,7 @@ describe("holidays", () => {
     })
     if (!b.ok) throw new Error(b.error)
     batchId = b.data.id
+    await addLead(admin, 1, batchId)
   })
 
   const slot = (day = "Mon") => ({

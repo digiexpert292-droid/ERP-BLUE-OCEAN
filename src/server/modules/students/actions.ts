@@ -16,10 +16,22 @@ import {
 } from "./import"
 import { createStudentFor } from "./students"
 
-export async function createStudent(
-  raw: unknown,
-): Promise<ActionResult<{ id: string; studentNo: string }>> {
-  return createStudentFor(await getContext(), raw)
+/** Adds a student; a parent given portal access also gets an invite link. */
+export async function createStudent(raw: unknown): Promise<
+  ActionResult<{
+    id: string
+    studentNo: string
+    parentInvite: InviteSent | null
+  }>
+> {
+  const result = await createStudentFor(await getContext(), raw)
+  if (!result.ok) return result
+  const { parentLogin, ...student } = result.data
+  const parentInvite = parentLogin && {
+    ...(await issueInvite(parentLogin.userId)),
+    name: parentLogin.name,
+  }
+  return { ok: true, data: { ...student, parentInvite } }
 }
 
 export async function updateStudent(

@@ -1,7 +1,9 @@
 "use server"
 
 import type { ActionResult } from "@/server/actions/define-action"
+import { issueInvite } from "@/server/auth/invites"
 import { getContext } from "@/server/context/context"
+import type { InviteSent } from "@/server/modules/access/invites"
 import {
   createGuardianFor,
   linkGuardianFor,
@@ -28,10 +30,21 @@ export async function unlinkGuardian(
   return unlinkGuardianFor(await getContext(), raw)
 }
 
+/**
+ * Turns the parent login on or off. A parent who has no password yet gets a
+ * fresh invite link, returned so the office can share it.
+ */
 export async function setParentPortal(
   raw: unknown,
-): Promise<ActionResult<{ guardianId: string; on: boolean }>> {
-  return setParentPortalFor(await getContext(), raw)
+): Promise<ActionResult<{ invite: InviteSent | null }>> {
+  const result = await setParentPortalFor(await getContext(), raw)
+  if (!result.ok) return result
+  const login = result.data.toInvite
+  const invite = login && {
+    ...(await issueInvite(login.userId)),
+    name: login.name,
+  }
+  return { ok: true, data: { invite } }
 }
 
 export async function updateGuardian(

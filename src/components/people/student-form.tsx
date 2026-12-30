@@ -1,11 +1,13 @@
 "use client"
 
+import { useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { Loader2, Save } from "lucide-react"
 import { toast } from "sonner"
+import { InviteLinkDialog } from "@/components/access/invite-link-dialog"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -16,11 +18,13 @@ import {
   TextField,
 } from "@/components/forms/form-fields"
 import { studentSchema, type StudentFormValues } from "@/lib/validators/people"
+import type { InviteSent } from "@/server/modules/access/invites"
 import { createStudent } from "@/server/modules/students/actions"
 import type { OpenBatch } from "@/server/modules/students/students"
 
 export function StudentForm({ batches }: { batches: OpenBatch[] }) {
   const router = useRouter()
+  const [parentInvite, setParentInvite] = useState<InviteSent | null>(null)
   const form = useForm<StudentFormValues>({
     resolver: zodResolver(studentSchema),
     defaultValues: {
@@ -79,6 +83,12 @@ export function StudentForm({ batches }: { batches: OpenBatch[] }) {
     })
     // Pages are kept alive between visits: start the next student blank.
     form.reset()
+    // The parent's link is shown first; closing it goes on to the list.
+    if (result.data.parentInvite) setParentInvite(result.data.parentInvite)
+    else openList()
+  }
+
+  function openList() {
     router.push("/admin/students")
     router.refresh()
   }
@@ -263,6 +273,13 @@ export function StudentForm({ batches }: { batches: OpenBatch[] }) {
           Save student
         </Button>
       </div>
+      <InviteLinkDialog
+        invite={parentInvite}
+        onClose={() => {
+          setParentInvite(null)
+          openList()
+        }}
+      />
     </form>
   )
 }

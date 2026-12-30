@@ -237,6 +237,11 @@ export function createSlotFor(
       })
       if (!batch)
         throw fieldError("batchId", "Choose a batch that has not finished.")
+      if (!batch.trainers.length)
+        throw fieldError(
+          "batchId",
+          "This batch has no trainer. Assign a trainer to the batch first.",
+        )
       const room = input.roomId
         ? await tx.room.findFirst({
             where: { id: input.roomId },

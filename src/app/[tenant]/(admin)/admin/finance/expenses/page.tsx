@@ -69,9 +69,7 @@ async function Expenses() {
   )
 }
 
-export default function ExpensesPage({
-  searchParams,
-}: PageProps<"/[tenant]/admin/finance/expenses">) {
+export default function ExpensesPage() {
   return (
     <>
       <PageHeader
@@ -80,7 +78,6 @@ export default function ExpensesPage({
       />
       <Suspense fallback={<DetailSkeleton />}>
         <PageTabs
-          searchParams={searchParams}
           tabs={[
             { value: "expenses", label: "Expenses", content: <Expenses /> },
             {

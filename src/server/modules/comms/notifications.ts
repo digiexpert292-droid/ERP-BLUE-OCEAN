@@ -292,11 +292,12 @@ async function batchStudentUsers(db: TenantDb, batchId: string) {
   return rows.map((r) => r.student.userId!)
 }
 
-/** A class was cancelled or moved: tell the batch's students. */
+/** A class was cancelled, moved or got a link: tell the batch's students. */
 export async function notifyClassChange(
   ctx: Context,
   sessionId: string,
   change: string,
+  link = "/student/timetable",
 ) {
   const s = await ctx.db.classSession.findFirst({
     where: { id: sessionId },
@@ -306,7 +307,7 @@ export async function notifyClassChange(
   return notifyRule(ctx, "class-change", {
     userIds: await batchStudentUsers(ctx.db, s.batchId),
     values: { batch_code: s.batch.code, change },
-    link: "/student/timetable",
+    link,
   })
 }
 

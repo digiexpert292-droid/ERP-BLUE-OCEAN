@@ -4,7 +4,7 @@ import { useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import type { ColumnDef } from "@tanstack/react-table"
-import { Link2, Pencil, Plus, Users } from "lucide-react"
+import { Link2, Pencil, Plus, Send, Users } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { InviteLinkDialog } from "@/components/access/invite-link-dialog"
 import { DataTable } from "@/components/shared/data-table"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
@@ -39,6 +40,7 @@ import {
   setParentPortal,
   updateGuardian,
 } from "@/server/modules/guardians/actions"
+import type { InviteSent } from "@/server/modules/access/invites"
 import type { GuardianRow } from "@/server/modules/guardians/guardians"
 
 type StudentRef = { id: string; name: string; studentNo: string }
@@ -133,6 +135,7 @@ export function ParentsManager({
     "Parent updated",
   )
 
+  const [invite, setInvite] = useState<InviteSent | null>(null)
   const togglePortal = (g: GuardianRow, on: boolean) =>
     startBusy(async () => {
       const result = await setParentPortal({ guardianId: g.id, on })
@@ -140,11 +143,9 @@ export function ParentsManager({
         toast.error(result.error)
         return
       }
-      toast.success(
-        on
-          ? `Parent login invited for ${g.name}`
-          : `Parent login turned off for ${g.name}`,
-      )
+      if (result.data.invite) setInvite(result.data.invite)
+      else
+        toast.success(`Parent login turned ${on ? "on" : "off"} for ${g.name}`)
       router.refresh()
     })
 
@@ -196,9 +197,31 @@ export function ParentsManager({
             aria-label={`Parent login for ${row.original.name}`}
           />
           <StatusBadge
-            status={row.original.portalAccess ? "View only" : "Off"}
-            tone={row.original.portalAccess ? "success" : "neutral"}
+            status={
+              row.original.invited
+                ? "Invited"
+                : row.original.portalAccess
+                  ? "View only"
+                  : "Off"
+            }
+            tone={
+              row.original.invited
+                ? "warning"
+                : row.original.portalAccess
+                  ? "success"
+                  : "neutral"
+            }
           />
+          {row.original.invited && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => togglePortal(row.original, true)}
+            >
+              <Send /> Invite link
+            </Button>
+          )}
         </div>
       ),
     },
@@ -269,6 +292,8 @@ export function ParentsManager({
           </CardContent>
         </Card>
       )}
+
+      <InviteLinkDialog invite={invite} onClose={() => setInvite(null)} />
 
       <Dialog open={add.open} onOpenChange={add.setOpen}>
         <DialogContent className="sm:max-w-md">

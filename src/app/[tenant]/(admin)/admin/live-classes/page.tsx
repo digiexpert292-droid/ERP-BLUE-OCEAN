@@ -17,7 +17,7 @@ async function LiveClassesPageContent() {
         title="Live classes"
         description="Online and blended classes on Zoom, Google Meet or Teams."
       />
-      <LiveClassesBoard sessions={sessions} />
+      <LiveClassesBoard sessions={sessions} hrefBase="/admin/classes" />
     </>
   )
 }

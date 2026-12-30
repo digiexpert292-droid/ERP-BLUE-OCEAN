@@ -16,6 +16,7 @@ import { studentStatusLabel, type StudentStatusLabel } from "./students"
 import {
   assertLoginEmailFree,
   hasLogin,
+  loginPhone,
   syncLogin,
 } from "@/server/people/logins"
 
@@ -355,7 +356,7 @@ export function updateStudentFor(
         await syncLogin(tx, current.userId, {
           name: input.name,
           email: input.email.toLowerCase(),
-          phone: input.phone,
+          phone: await loginPhone(tx, input.phone, current.userId),
           inactive: input.status === "Withdrawn",
         })
       }
@@ -472,7 +473,7 @@ export function giveStudentLoginFor(
           tenantId: ctx.tenantId,
           name: student.name,
           email: student.email,
-          phone: student.phone,
+          phone: await loginPhone(tx, student.phone),
           status: "INVITED",
           roleId: role.id,
         },

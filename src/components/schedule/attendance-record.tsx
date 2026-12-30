@@ -89,7 +89,26 @@ export function AttendanceRecord({
                   })}
                 </span>
                 <span className="min-w-0 flex-1 text-muted-foreground">
-                  {r.topic || "Class"}
+                  <span className="block">{r.topic || "Class"}</span>
+                  <span className="block text-xs">
+                    {r.online ? "Online" : "In person"}
+                    {r.room && ` · ${r.room}`}
+                  </span>
+                  {r.notes && (
+                    <span className="mt-1 block whitespace-pre-line text-foreground">
+                      {r.notes}
+                    </span>
+                  )}
+                  {r.recordingUrl && (
+                    <a
+                      href={r.recordingUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1 inline-block text-xs text-ocean-500 hover:underline dark:text-wave-400"
+                    >
+                      Watch recording
+                    </a>
+                  )}
                 </span>
                 <StatusBadge status={r.mark} tone={tone[r.mark]} />
               </li>

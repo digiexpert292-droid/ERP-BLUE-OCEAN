@@ -17,6 +17,7 @@ import { createStudentFor } from "@/server/modules/students/students"
 import { createTrainerFor } from "@/server/modules/trainers/trainers"
 import { resetDb } from "@/test/db-reset"
 import { makeAccount } from "@/test/factories"
+import { addLead } from "@/test/lead-trainer"
 import {
   cancelSessionFor,
   getSession,
@@ -130,6 +131,8 @@ describe("class sessions", () => {
     if (!lab.ok) throw new Error(lab.error)
     c1 = await batch("C1", lab.data.id)
     c2 = await batch("C2", lab.data.id)
+    await addLead(admin, 1, c1)
+    await addLead(admin, 2, c2)
     await createSlotFor(admin, {
       batchId: c1,
       day: "Mon",

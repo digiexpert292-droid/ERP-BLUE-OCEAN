@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { accountCodes } from "@/lib/accounting-rules"
 import { campusInstant, campusToday } from "@/lib/time"
-import type { Context } from "@/server/context/context"
+import { buildContext, type Context } from "@/server/context/context"
 import { prisma } from "@/server/db/prisma"
 import { setUpStandardChartFor } from "@/server/modules/accounting/accounts"
 import { listEntries } from "@/server/modules/accounting/journal"
+import { makeMember } from "@/test/factories"
 import { lmsWorld, type LmsWorld } from "@/test/lms-fixture"
 import {
   approvePayrollFor,
@@ -13,6 +14,7 @@ import {
   payrollRun,
   payrollRuns,
   preparePayrollFor,
+  trainerReport,
 } from "./payroll"
 import {
   addStaff,
@@ -93,6 +95,30 @@ describe("payroll", () => {
     })
     const visiting = run.payslips.find((p) => p.employeeId === usman.userId)!
     expect(visiting).toMatchObject({ gross: 10000, tax: 1000, net: 9000 })
+  })
+
+  it("shows pay in the trainer report only to people who may see payroll", async () => {
+    must(await preparePayrollFor(admin, { month: MONTH }))
+    must(await approvePayrollFor(admin, { month: MONTH }))
+    const seenBy = async (ctx: Context) => {
+      const { rows, showPay } = await trainerReport(ctx, [MONTH], MONTH)
+      const row = rows.find((r) => r.userId === usman.userId)!
+      expect(row.hours).toEqual([4])
+      return { showPay, pay: row.pay }
+    }
+    expect(await seenBy(admin)).toEqual({ showPay: true, pay: 9000 })
+    for (const role of ["accounts", "hr"] as const)
+      expect(
+        await seenBy(
+          await buildContext({ authUserId: await makeMember(role) }),
+        ),
+      ).toEqual({ showPay: true, pay: 9000 })
+    for (const role of ["front_desk", "coordinator"] as const)
+      expect(
+        await seenBy(
+          await buildContext({ authUserId: await makeMember(role) }),
+        ),
+      ).toEqual({ showPay: false, pay: null })
   })
 
   it("posts one balanced entry when paid, and refuses a second click", async () => {

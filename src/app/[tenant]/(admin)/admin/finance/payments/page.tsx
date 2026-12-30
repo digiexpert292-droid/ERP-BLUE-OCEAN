@@ -67,9 +67,7 @@ async function Payments() {
   )
 }
 
-export default function PaymentsPage({
-  searchParams,
-}: PageProps<"/[tenant]/admin/finance/payments">) {
+export default function PaymentsPage() {
   return (
     <>
       <PageHeader
@@ -83,7 +81,6 @@ export default function PaymentsPage({
       />
       <Suspense fallback={<DetailSkeleton />}>
         <PageTabs
-          searchParams={searchParams}
           tabs={[
             { value: "payments", label: "Payments", content: <Payments /> },
             { value: "refunds", label: "Refunds", content: <RefundsTab /> },

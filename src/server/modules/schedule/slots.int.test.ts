@@ -16,6 +16,7 @@ import { createStudentFor } from "@/server/modules/students/students"
 import { createTrainerFor } from "@/server/modules/trainers/trainers"
 import { resetDb } from "@/test/db-reset"
 import { makeAccount, makeMember } from "@/test/factories"
+import { addLead } from "@/test/lead-trainer"
 import { createSlotFor, deleteSlotFor, listSlots } from "./slots"
 
 const START = "2090-09-21"
@@ -91,6 +92,8 @@ describe("timetable slots", () => {
     zoom = r2.data.id
     c1 = await addBatch("C1", lab)
     c2 = await addBatch("C2")
+    await addLead(admin, 1, c1)
+    await addLead(admin, 2, c2)
   })
 
   const slot = (extra: Record<string, string> = {}) => ({
@@ -263,6 +266,21 @@ describe("timetable slots", () => {
     expect(await createSlotFor(student, slot({ day: "Wed" }))).toMatchObject({
       ok: false,
     })
+  })
+
+  it("refuses a batch without a trainer", async () => {
+    const c3 = await addBatch("C3")
+    expect(
+      await createSlotFor(admin, slot({ batchId: c3, day: "Wed" })),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: {
+        batchId: [
+          "This batch has no trainer. Assign a trainer to the batch first.",
+        ],
+      },
+    })
+    expect(await prisma.classSession.count()).toBe(0)
   })
 
   it("refuses a trainer adding a slot", async () => {

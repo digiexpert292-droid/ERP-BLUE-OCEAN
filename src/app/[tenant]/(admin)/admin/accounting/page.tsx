@@ -1,7 +1,8 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
 import { YearCloseTab } from "./year-close-tab"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { UrlTabs } from "@/components/shared/url-tabs"
+import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import {
@@ -18,15 +19,7 @@ import {
 
 export const metadata: Metadata = { title: "Chart of accounts" }
 
-async function Chart({
-  searchParams,
-}: {
-  searchParams: Promise<{ tab?: string | string[] }>
-}) {
-  const { tab } = await searchParams
-  const open = ["centres", "year-close"].includes(String(tab))
-    ? String(tab)
-    : "accounts"
+async function Chart() {
   const ctx = await getContext()
   const [accounts, centres, year, canEdit] = await Promise.all([
     listAccounts(ctx),
@@ -41,7 +34,7 @@ async function Chart({
           Financial year: <span className="font-medium">{year.name}</span>
         </p>
       )}
-      <Tabs defaultValue={open}>
+      <UrlTabs values={["accounts", "centres", "year-close"]}>
         <TabsList className="mb-4">
           <TabsTrigger value="accounts" className="px-3">
             Accounts
@@ -64,14 +57,12 @@ async function Chart({
             <YearCloseTab />
           </Suspense>
         </TabsContent>
-      </Tabs>
+      </UrlTabs>
     </>
   )
 }
 
-export default function ChartOfAccountsPage({
-  searchParams,
-}: PageProps<"/[tenant]/admin/accounting">) {
+export default function ChartOfAccountsPage() {
   return (
     <>
       <PageHeader
@@ -79,7 +70,7 @@ export default function ChartOfAccountsPage({
         description="Every account the books post to, with its balance. Amounts are in PKR."
       />
       <Suspense fallback={<DetailSkeleton />}>
-        <Chart searchParams={searchParams} />
+        <Chart />
       </Suspense>
     </>
   )

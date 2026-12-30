@@ -5,12 +5,7 @@ import { buildContext, type Context } from "@/server/context/context"
 import { prisma } from "@/server/db/prisma"
 import { resetDb } from "@/test/db-reset"
 import { makeMember } from "@/test/factories"
-import {
-  createRoomFor,
-  deleteRoomFor,
-  listRooms,
-  updateRoomFor,
-} from "./rooms"
+import { createRoomFor, deleteRoomFor, listRooms, updateRoomFor } from "./rooms"
 
 const room = {
   name: "Room 5",
@@ -43,6 +38,23 @@ describe("rooms", () => {
       recordType: "room",
       summary: "Room added: Room 5",
     })
+  })
+
+  it("saves an online room's meeting link, keeps it on edit and drops it for a classroom", async () => {
+    const online = { ...room, name: "Zoom 1", type: "Online" }
+    const link = "https://zoom.us/j/123"
+    expect(
+      await createRoomFor(admin, { ...online, joinUrl: "javascript:alert(1)" }),
+    ).toMatchObject({ ok: false })
+    const res = await createRoomFor(admin, { ...online, joinUrl: link })
+    if (!res.ok) throw new Error(res.error)
+    const id = res.data.id
+    await updateRoomFor(admin, { ...online, id, capacity: 50 })
+    expect(await listRooms(admin)).toMatchObject([
+      { joinUrl: link, capacity: 50 },
+    ])
+    await updateRoomFor(admin, { ...room, id, joinUrl: link })
+    expect(await listRooms(admin)).toMatchObject([{ joinUrl: "" }])
   })
 
   it("refuses a trainer", async () => {

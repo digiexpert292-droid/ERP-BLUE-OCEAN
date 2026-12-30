@@ -122,9 +122,7 @@ async function Dues() {
   )
 }
 
-export default function DuesPage({
-  searchParams,
-}: PageProps<"/[tenant]/admin/finance/dues">) {
+export default function DuesPage() {
   return (
     <>
       <PageHeader
@@ -133,7 +131,6 @@ export default function DuesPage({
       />
       <Suspense fallback={<DetailSkeleton />}>
         <PageTabs
-          searchParams={searchParams}
           tabs={[
             { value: "dues", label: "Dues", content: <Dues /> },
             {

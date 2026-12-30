@@ -13,6 +13,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { AttendanceMarker } from "@/components/schedule/attendance-marker"
+import { JoinLinkButton } from "@/components/schedule/join-link-button"
 import {
   ClassRecordPanel,
   SessionActions,
@@ -28,6 +29,8 @@ type SessionDetailProps = {
   canEditLate?: boolean
   /** Trainer switch "Reschedule / cancel classes" (admins always may). */
   canSchedule?: boolean
+  /** May set the class's meeting link (admins always may). */
+  canEditLink?: boolean
   /** Allergy or condition alerts by student id (health module on). */
   healthAlerts?: Record<string, string>
 }
@@ -51,6 +54,7 @@ export function SessionDetail({
   portal,
   canEditLate = false,
   canSchedule = portal === "admin",
+  canEditLink = portal === "admin",
   healthAlerts,
 }: SessionDetailProps) {
   const upcoming = s.status === "Scheduled" || s.status === "Live"
@@ -87,6 +91,9 @@ export function SessionDetail({
               >
                 <Video /> {s.status === "Live" ? "Join now" : "Join link"}
               </Button>
+            )}
+            {upcoming && canEditLink && (
+              <JoinLinkButton sessionId={s.id} joinUrl={s.joinUrl} />
             )}
             {s.status === "Scheduled" && canSchedule && (
               <SessionActions

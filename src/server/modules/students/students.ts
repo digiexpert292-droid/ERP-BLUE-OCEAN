@@ -26,6 +26,7 @@ import {
 import {
   linkStudent,
   setParentLogin,
+  type ParentLogin,
 } from "@/server/modules/guardians/guardians"
 
 // Students: the list and Add student. Permission row: "students"
@@ -152,10 +153,17 @@ export async function openBatches(ctx: Context) {
 const fieldError = (field: string, message: string) =>
   new ActionError(message, { [field]: [message] })
 
+type NewStudent = {
+  id: string
+  studentNo: string
+  /** The parent's new login, when it still needs an invite link. */
+  parentLogin: ParentLogin | null
+}
+
 export function createStudentFor(
   ctx: Context,
   raw: unknown,
-): Promise<ActionResult<{ id: string; studentNo: string }>> {
+): Promise<ActionResult<NewStudent>> {
   return runAction(
     ctx,
     {
@@ -184,7 +192,7 @@ export async function insertStudent(
   tx: TenantTx,
   ctx: Context,
   input: StudentFormValues,
-): Promise<{ id: string; studentNo: string }> {
+): Promise<NewStudent> {
   const { tenantId } = ctx
   const [sameEmail, sameId] = await Promise.all([
     tx.student.findFirst({
@@ -236,6 +244,7 @@ export async function insertStudent(
     select: { id: true, studentNo: true },
   })
 
+  let parentLogin: ParentLogin | null = null
   if (input.guardianName) {
     // A parent already on file (e.g. a sibling's) is linked, not added twice.
     const guardian =
@@ -258,7 +267,7 @@ export async function insertStudent(
       relation: input.guardianRelation || "Guardian",
     })
     if (input.parentPortal)
-      await setParentLogin(tx, tenantId, guardian.id, true)
+      parentLogin = await setParentLogin(tx, tenantId, guardian.id, true)
   }
 
   if (batch) {
@@ -271,5 +280,5 @@ export async function insertStudent(
       input.feePlanId,
     )
   }
-  return student
+  return { ...student, parentLogin }
 }

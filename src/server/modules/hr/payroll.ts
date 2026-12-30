@@ -47,13 +47,12 @@ const basisLabel: Record<string, PayBasis> = {
 const monthOf = (d: Date) => isoDay(d).slice(0, 7)
 const num = (v: unknown) => Number(v)
 
-/** Reading payroll: "staff" or "expenses" view. */
+/** Who may see pay: "staff" or "expenses" view. */
+const canReadPay = async (ctx: Context) =>
+  (await canDo(ctx, "staff", "view")) || (await canDo(ctx, "expenses", "view"))
+
 async function requireReader(ctx: Context) {
-  if (
-    (await canDo(ctx, "staff", "view")) ||
-    (await canDo(ctx, "expenses", "view"))
-  )
-    return
+  if (await canReadPay(ctx)) return
   await requirePermission(ctx, "staff", "view")
 }
 
@@ -447,45 +446,18 @@ export async function payslipsOf(db: Db, userId: string): Promise<MyPayslip[]> {
   }))
 }
 
-export type TrainerPay = {
-  trainerUserId: string
-  hours: number
-  net: number | null
-}
-
-/** Hours and net pay per trainer for a month, for the trainer report. */
-export async function trainerPayroll(
-  ctx: Context,
-  month: string,
-): Promise<TrainerPay[]> {
-  await requirePermission(ctx, "reports", "view")
-  return trainerPay(ctx.db, month)
-}
-
-async function trainerPay(db: Db, month: string): Promise<TrainerPay[]> {
-  const [people, taught, slips] = await Promise.all([
-    loadPeople(db),
-    hoursTaught(db, month),
-    db.payslip.findMany({
-      where: {
-        run: {
-          month: dateOf(monthStart(month)),
-          status: { in: ["APPROVED", "PAID"] },
-        },
+/** Net pay by person for a month (approved or paid runs). */
+async function netPay(db: Db, month: string): Promise<Map<string, number>> {
+  const slips = await db.payslip.findMany({
+    where: {
+      run: {
+        month: dateOf(monthStart(month)),
+        status: { in: ["APPROVED", "PAID"] },
       },
-      select: { userId: true, net: true },
-    }),
-  ])
-  return people
-    .filter((p) => p.kind === "Trainer")
-    .map((p) => {
-      const slip = slips.find((s) => s.userId === p.id)
-      return {
-        trainerUserId: p.id,
-        hours: taught.get(p.id) ?? 0,
-        net: slip ? num(slip.net) : null,
-      }
-    })
+    },
+    select: { userId: true, net: true },
+  })
+  return new Map(slips.map((s) => [s.userId, num(s.net)]))
 }
 
 export type TrainerReportRow = {
@@ -500,17 +472,21 @@ export type TrainerReportRow = {
   hours: number[]
   /** Approved leave days this calendar year. */
   leaveDays: number
-  /** Net pay in `payMonth` (approved or paid runs), or null. */
+  /** Net pay in `payMonth` (approved or paid runs); null if none or hidden. */
   pay: number | null
 }
 
-/** Teaching load, leave and pay per trainer for the trainer report ("reports" view). */
+/**
+ * Teaching load and leave per trainer for the trainer report ("reports" view).
+ * Pay is only read for viewers who may see payroll; `showPay` says which.
+ */
 export async function trainerReport(
   ctx: Context,
   months: string[],
   payMonth: string,
-): Promise<TrainerReportRow[]> {
+): Promise<{ rows: TrainerReportRow[]; showPay: boolean }> {
   await requirePermission(ctx, "reports", "view")
+  const showPay = await canReadPay(ctx)
   const year = campusToday().slice(0, 4)
   const [trainers, people, byMonth, pay, leave] = await Promise.all([
     ctx.db.trainer.findMany({
@@ -537,7 +513,7 @@ export async function trainerReport(
     }),
     loadPeople(ctx.db),
     Promise.all(months.map((m) => hoursTaught(ctx.db, m))),
-    trainerPay(ctx.db, payMonth),
+    showPay ? netPay(ctx.db, payMonth) : new Map<string, number>(),
     ctx.db.leaveRequest.findMany({
       where: {
         status: "APPROVED",
@@ -549,7 +525,7 @@ export async function trainerReport(
       select: { userId: true, days: true },
     }),
   ])
-  return trainers.flatMap((t) => {
+  const rows = trainers.flatMap((t): TrainerReportRow[] => {
     const p = people.find((x) => x.id === t.userId)
     if (!p) return []
     return [
@@ -565,10 +541,11 @@ export async function trainerReport(
         leaveDays: leave
           .filter((l) => l.userId === p.id)
           .reduce((n, l) => n + num(l.days), 0),
-        pay: pay.find((x) => x.trainerUserId === p.id)?.net ?? null,
+        pay: pay.get(p.id) ?? null,
       },
     ]
   })
+  return { rows, showPay }
 }
 
 /** Every payslip of every run, newest month first (custom export). */

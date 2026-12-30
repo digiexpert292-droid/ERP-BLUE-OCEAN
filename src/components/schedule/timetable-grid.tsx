@@ -414,6 +414,7 @@ function AddSlotDialog({
   const room = roomId ?? batch?.roomId ?? null
   const roomInfo = rooms.find((r) => r.value === room)
   const validTime = timesInOrder(start, end)
+  const noTrainer = !!batch && batch.trainerIds.length === 0
   const candidate: SlotLike | null =
     batch && validTime
       ? {
@@ -548,7 +549,16 @@ function AddSlotDialog({
           </Field>
         </div>
 
-        {candidate && (
+        {noTrainer && (
+          <p
+            role="alert"
+            className="flex items-center gap-1.5 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+          >
+            <AlertTriangle className="size-4 shrink-0" /> {batch.code} has no
+            trainer. Assign a trainer to the batch first.
+          </p>
+        )}
+        {candidate && !noTrainer && (
           <div
             role="status"
             className={cn(
@@ -594,7 +604,7 @@ function AddSlotDialog({
             Cancel
           </Button>
           <Button
-            disabled={!candidate || clashes.length > 0 || saving}
+            disabled={!candidate || noTrainer || clashes.length > 0 || saving}
             onClick={add}
           >
             {saving ? "Saving…" : "Add slot"}

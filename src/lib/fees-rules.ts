@@ -105,10 +105,14 @@ export function bankRowsFrom(cells: string[][]): BankRow[] {
   })
 }
 
-/** A cashier's day: totals by method, and cash counted against cash expected. */
+/**
+ * A cashier's day: totals by method, and cash counted against cash expected
+ * (cash taken less cash refunds paid out).
+ */
 export function dayClose(
   payments: { method: string; amount: number }[],
   countedCash: number,
+  cashRefunds = 0,
 ): {
   byMethod: Record<string, number>
   total: number
@@ -119,7 +123,7 @@ export function dayClose(
   const byMethod: Record<string, number> = {}
   for (const p of payments)
     byMethod[p.method] = (byMethod[p.method] ?? 0) + p.amount
-  const expectedCash = byMethod.Cash ?? 0
+  const expectedCash = (byMethod.Cash ?? 0) - cashRefunds
   const variance = countedCash - expectedCash
   return {
     byMethod,

@@ -173,6 +173,15 @@ describe("dayClose", () => {
       needsNote: true,
     })
   })
+  it("takes cash refunds off the cash expected, not off the total", () => {
+    expect(dayClose([{ method: "Cash", amount: 8000 }], 5000, 3000)).toEqual({
+      byMethod: { Cash: 8000 },
+      total: 8000,
+      expectedCash: 5000,
+      variance: 0,
+      needsNote: false,
+    })
+  })
 })
 
 describe("waiverError", () => {

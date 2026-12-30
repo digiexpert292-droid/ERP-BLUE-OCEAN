@@ -1,5 +1,6 @@
 import "server-only"
 import { z } from "zod"
+import { meetingLink } from "@/lib/meeting-link"
 import {
   ActionError,
   runAction,
@@ -19,6 +20,8 @@ export type RoomView = {
   type: RoomType
   capacity: number
   location: string
+  /** Zoom / Meet link of an online room; "" when none. */
+  joinUrl: string
   features: string[]
   /** Codes of the batches that use this room. */
   batches: string[]
@@ -39,6 +42,7 @@ export async function listRooms(ctx: Context): Promise<RoomView[]> {
     type: toType[r.type],
     capacity: r.capacity,
     location: r.location,
+    joinUrl: r.joinUrl ?? "",
     features: (r.features as string[] | null) ?? [],
     batches: r.batches.map((b) => b.code),
   }))
@@ -53,7 +57,13 @@ export const roomSchema = z.object({
     .min(1, "Capacity must be at least 1.")
     .max(1000),
   location: z.string().trim().min(1, "Enter the location.").max(120),
+  /** Left out = keep the saved link. */
+  joinUrl: meetingLink.optional(),
 })
+
+/** Only online rooms keep a link. */
+const linkFor = (type: RoomType, url: string | null | undefined) =>
+  type === "Online" ? url || null : null
 
 export function createRoomFor(
   ctx: Context,
@@ -81,10 +91,17 @@ export function createRoomFor(
           type: fromType[input.type],
           capacity: input.capacity,
           location: input.location,
+          joinUrl: linkFor(input.type, input.joinUrl),
           features: [],
         },
       })
-      return { ...input, id: row.id, features: [], batches: [] }
+      return {
+        ...input,
+        id: row.id,
+        joinUrl: row.joinUrl ?? "",
+        features: [],
+        batches: [],
+      }
     },
     raw,
   )
@@ -92,7 +109,7 @@ export function createRoomFor(
 
 const editSchema = roomSchema.extend({ id: z.string().min(1) })
 
-/** Edits a room's name, type, capacity and location. */
+/** Edits a room's name, type, capacity, location and online link. */
 export function updateRoomFor(
   ctx: Context,
   raw: unknown,
@@ -119,6 +136,7 @@ export function updateRoomFor(
         },
       })
       if (!found) throw new ActionError("This room no longer exists.")
+      const joinUrl = linkFor(input.type, input.joinUrl ?? found.joinUrl)
       await tx.room.update({
         where: { id: found.id },
         data: {
@@ -126,10 +144,12 @@ export function updateRoomFor(
           type: fromType[input.type],
           capacity: input.capacity,
           location: input.location,
+          joinUrl,
         },
       })
       return {
         ...input,
+        joinUrl: joinUrl ?? "",
         features: (found.features as string[] | null) ?? [],
         batches: found.batches.map((b) => b.code),
       }

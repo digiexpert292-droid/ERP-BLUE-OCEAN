@@ -4,7 +4,8 @@ import { BadgePercent, Clock, GraduationCap } from "lucide-react"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { UrlTabs } from "@/components/shared/url-tabs"
+import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   DiscountsManager,
   WaiversManager,
@@ -35,8 +36,6 @@ const tabs = [
   ["siblings", "Sibling discount"],
   ["waivers", "Waivers"],
 ] as const
-
-type TabValue = (typeof tabs)[number][0]
 
 async function Discounts() {
   const ctx = await getContext()
@@ -112,15 +111,9 @@ async function Waivers() {
   )
 }
 
-async function DiscountTabs({
-  searchParams,
-}: {
-  searchParams: Promise<{ tab?: string | string[] }>
-}) {
-  const { tab } = await searchParams
-  const open: TabValue = tabs.find(([v]) => v === tab)?.[0] ?? "discounts"
+function DiscountTabs() {
   return (
-    <Tabs defaultValue={open}>
+    <UrlTabs values={tabs.map(([value]) => value)}>
       <TabsList className="mb-4">
         {tabs.map(([value, label]) => (
           <TabsTrigger key={value} value={value} className="px-3">
@@ -148,13 +141,11 @@ async function DiscountTabs({
           <Waivers />
         </Suspense>
       </TabsContent>
-    </Tabs>
+    </UrlTabs>
   )
 }
 
-export default function DiscountsPage({
-  searchParams,
-}: PageProps<"/[tenant]/admin/finance/discounts">) {
+export default function DiscountsPage() {
   return (
     <>
       <PageHeader
@@ -162,7 +153,7 @@ export default function DiscountsPage({
         description="Discounts and scholarships lower a student's fees; waivers write off part of what they already owe. Someone other than the requester approves each one before the invoice changes."
       />
       <Suspense fallback={<DetailSkeleton />}>
-        <DiscountTabs searchParams={searchParams} />
+        <DiscountTabs />
       </Suspense>
     </>
   )
