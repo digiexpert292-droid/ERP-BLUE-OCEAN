@@ -1,6 +1,8 @@
 import * as staticInfo from "next/dist/build/analysis/get-page-static-info"
-import { describe, expect, it, vi } from "vitest"
-import { config } from "@/proxy"
+import { NextRequest, type NextFetchEvent } from "next/server"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { config, proxy } from "@/proxy"
+import { enabledModulesFor } from "@/server/tenants/modules-cache"
 
 // The matcher needs no database; the module lookup is replaced.
 vi.mock("@/server/tenants/modules-cache", () => ({
@@ -34,5 +36,36 @@ describe("proxy matcher", () => {
   it("skips Next.js assets, files and API routes", () => {
     for (const path of ["/_next/static/x.js", "/logo.png", "/api/health"])
       expect(runsOn(path)).toBe(false)
+  })
+})
+
+describe("proxy module check", () => {
+  const lookup = vi.mocked(enabledModulesFor)
+  const waitUntil = vi.fn()
+  const open = (path: string) =>
+    proxy(
+      new NextRequest(`http://localhost:3000${path}`, {
+        headers: { host: "localhost:3000", cookie: "bo.session_token=x" },
+      }),
+      { waitUntil } as unknown as NextFetchEvent,
+    )
+  const target = (r: Response) => r.headers.get("x-middleware-rewrite")
+
+  beforeEach(() => {
+    lookup.mockReset()
+    waitUntil.mockReset()
+  })
+
+  it("answers sign-in without waiting for a sleeping database", async () => {
+    lookup.mockReturnValue(new Promise(() => {}))
+    expect(target(await open("/login"))).toMatch(/\/login$/)
+    // The database is still woken, in the background.
+    expect(waitUntil).toHaveBeenCalledOnce()
+  })
+
+  it("still locks a page whose module is switched off", async () => {
+    lookup.mockResolvedValue(new Set())
+    expect(target(await open("/admin/finance"))).toMatch(/\/locked\/fees$/)
+    expect(waitUntil).not.toHaveBeenCalled()
   })
 })
