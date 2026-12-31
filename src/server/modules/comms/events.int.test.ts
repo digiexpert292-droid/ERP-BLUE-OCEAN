@@ -27,7 +27,7 @@ describe("events", () => {
   let world: LmsWorld
 
   beforeEach(async () => {
-    delete process.env.RESEND_API_KEY
+    delete process.env.BREVO_API_KEY
     delete process.env.INNGEST_EVENT_KEY
     world = await lmsWorld()
   })

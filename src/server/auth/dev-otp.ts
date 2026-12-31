@@ -1,8 +1,8 @@
 import "server-only"
 import { sendEmail } from "@/server/integrations/email"
 
-// Sign-in codes (2FA). They go out through the email sender (Resend when
-// RESEND_API_KEY is set). In development the last code per email is also
+// Sign-in codes (2FA). They go out through the email sender (Brevo when
+// BREVO_API_KEY is set). In development the last code per email is also
 // kept here so the sign-in screen can show it.
 
 const codes = new Map<string, string>()

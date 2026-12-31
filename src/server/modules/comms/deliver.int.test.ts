@@ -15,7 +15,7 @@ describe("delivery", () => {
     await resetDb()
     await seed(prisma, "Seed@12345")
     admin = await buildContext({ authUserId: SEED_ACCOUNTS.superAdmin.id })
-    delete process.env.RESEND_API_KEY
+    delete process.env.BREVO_API_KEY
     delete process.env.INNGEST_EVENT_KEY
   })
 

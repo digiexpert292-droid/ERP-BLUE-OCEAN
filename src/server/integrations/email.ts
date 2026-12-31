@@ -1,7 +1,6 @@
 import "server-only"
-import { Resend } from "resend"
 
-// One way out for email. With RESEND_API_KEY set it sends through Resend;
+// One way out for email. With BREVO_API_KEY set it sends through Brevo;
 // without it (development, tests) the email is only logged — nothing leaves
 // the machine.
 
@@ -18,34 +17,60 @@ export type EmailResult = {
   error?: string
 }
 
+const API_URL = "https://api.brevo.com/v3/smtp/email"
 const DEFAULT_FROM = "Blue Ocean <no-reply@studyblueocean.com>"
+const TIMEOUT_MS = 10_000
 
-export const emailReady = () => Boolean(process.env.RESEND_API_KEY)
+const apiKey = () => process.env.BREVO_API_KEY?.trim()
 
-let client: Resend | null = null
+export const emailReady = () => Boolean(apiKey())
+
+/** Splits "Name <address>" (or a bare address) into what Brevo expects. */
+export function parseSender(from: string): { name?: string; email: string } {
+  const match = from.trim().match(/^(.*)<([^<>]+)>$/)
+  if (!match) return { email: from.trim() }
+  const name = match[1].trim().replace(/^"(.*)"$/, "$1")
+  return { ...(name ? { name } : {}), email: match[2].trim() }
+}
 
 export async function sendEmail(input: EmailInput): Promise<EmailResult> {
-  const key = process.env.RESEND_API_KEY
+  const key = apiKey()
   if (!key) {
     if (process.env.NODE_ENV !== "test")
       console.info(`[email:dev] to=${input.to} subject="${input.subject}"`)
     return { status: "LOGGED" }
   }
-  client ??= new Resend(key)
   try {
-    const { data, error } = await client.emails.send({
-      from: process.env.EMAIL_FROM || DEFAULT_FROM,
-      to: input.to,
-      subject: input.subject,
-      text: input.text,
-      ...(input.html ? { html: input.html } : {}),
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: {
+        "api-key": key,
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify({
+        sender: parseSender(process.env.EMAIL_FROM || DEFAULT_FROM),
+        to: [{ email: input.to }],
+        subject: input.subject,
+        textContent: input.text,
+        ...(input.html ? { htmlContent: input.html } : {}),
+      }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     })
-    if (error) return { status: "FAILED", error: error.message.slice(0, 255) }
-    return { status: "SENT", providerId: data?.id }
+    const data = (await response.json().catch(() => null)) as {
+      messageId?: string
+      message?: string
+    } | null
+    if (!response.ok)
+      return failed(data?.message || `Brevo answered ${response.status}`)
+    return { status: "SENT", providerId: data?.messageId }
   } catch (e) {
-    return {
-      status: "FAILED",
-      error: (e instanceof Error ? e.message : "Send failed").slice(0, 255),
-    }
+    return failed(e instanceof Error ? e.message : "Send failed")
   }
+}
+
+/** Also logged, because sign-in and reset emails keep no delivery record. */
+function failed(error: string): EmailResult {
+  console.error(`[email] not sent: ${error}`)
+  return { status: "FAILED", error: error.slice(0, 255) }
 }
