@@ -41,6 +41,9 @@ import { studentPolicyDiscounts } from "@/server/modules/fees/actions"
 import type { PolicyDiscount } from "@/server/modules/fees/scholarships"
 import type { EnrolmentChoices } from "@/server/modules/enrolments/enrolments"
 
+/** Students drawn at once; the rest are found by searching. */
+const MAX_SHOWN = 50
+
 const STEPS = ["Student", "Course", "Batch", "Fee plan", "Review"]
 
 function Choice({
@@ -102,15 +105,14 @@ export function EnrolmentWizard({
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return choices.students
-      .filter(
-        (s) =>
-          !q ||
-          s.name.toLowerCase().includes(q) ||
-          s.studentNo.toLowerCase().includes(q),
-      )
-      .slice(0, 8)
+    return choices.students.filter(
+      (s) =>
+        !q ||
+        s.name.toLowerCase().includes(q) ||
+        s.studentNo.toLowerCase().includes(q),
+    )
   }, [query, choices.students])
+  const notEnrolled = choices.students.filter((s) => !s.batches.length).length
 
   const student = choices.students.find((s) => s.id === studentId)
   const course = choices.courses.find((c) => c.id === courseId)
@@ -247,19 +249,47 @@ export function EnrolmentWizard({
                   <UserPlus /> New student
                 </Button>
               </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {matches.map((s) => (
-                  <Choice
-                    key={s.id}
-                    selected={studentId === s.id}
-                    onClick={() => setStudentId(s.id)}
-                  >
-                    <PersonCell
-                      name={s.name}
-                      sub={`${s.studentNo} · ${s.current}`}
-                    />
-                  </Choice>
-                ))}
+              {matches.length > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  {matches.length > MAX_SHOWN
+                    ? `Showing ${MAX_SHOWN} of ${matches.length} students. Search to find the others.`
+                    : `${matches.length} student${matches.length === 1 ? "" : "s"}`}
+                  {!query.trim() &&
+                    notEnrolled > 0 &&
+                    ` · ${notEnrolled} not enrolled yet, shown first`}
+                </p>
+              )}
+              <div className="grid max-h-[28rem] grid-cols-1 gap-2 overflow-y-auto p-0.5 sm:grid-cols-2">
+                {matches.slice(0, MAX_SHOWN).map((s) => {
+                  const inBatch = s.batches.some((b) => b.id === batchId)
+                  return (
+                    <Choice
+                      key={s.id}
+                      selected={studentId === s.id}
+                      disabled={inBatch}
+                      onClick={() => setStudentId(s.id)}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <PersonCell
+                          name={s.name}
+                          sub={[s.studentNo, s.batches[0]?.code]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        />
+                        {inBatch ? (
+                          <StatusBadge
+                            status="Already in this batch"
+                            tone="neutral"
+                          />
+                        ) : (
+                          !s.batches.length && (
+                            <StatusBadge status="Not enrolled" tone="info" />
+                          )
+                        )}
+                      </div>
+                    </Choice>
+                  )
+                })}
                 {!matches.length && (
                   <p className="text-sm text-muted-foreground">
                     {choices.students.length

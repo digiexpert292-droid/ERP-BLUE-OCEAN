@@ -20,6 +20,8 @@ async function Wizard({
   const { student, batch } = await searchParams
   return (
     <EnrolmentWizard
+      // Opened for another batch or student: start again with that choice.
+      key={`${student ?? ""}:${batch ?? ""}`}
       choices={await enrolmentChoices(await getContext())}
       studentId={typeof student === "string" ? student : undefined}
       batchId={typeof batch === "string" ? batch : undefined}

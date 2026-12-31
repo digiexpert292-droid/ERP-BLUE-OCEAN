@@ -273,7 +273,14 @@ export async function listEnrolments(ctx: Context): Promise<EnrolmentRow[]> {
 }
 
 export type EnrolmentChoices = {
-  students: { id: string; studentNo: string; name: string; current: string }[]
+  /** Students who are in no batch yet come first, then by name. */
+  students: {
+    id: string
+    studentNo: string
+    name: string
+    /** Codes of the batches the student is in, newest first. */
+    batches: { id: string; code: string }[]
+  }[]
   courses: { id: string; name: string; level: number; batches: number }[]
   batches: {
     id: string
@@ -313,8 +320,7 @@ export async function enrolmentChoices(
         enrolments: {
           where: seated,
           orderBy: { enrolledOn: "desc" },
-          take: 1,
-          select: { batch: { select: { code: true } } },
+          select: { batch: { select: { id: true, code: true } } },
         },
       },
     }),
@@ -355,12 +361,14 @@ export async function enrolmentChoices(
       })
   }
   return {
-    students: students.map((s) => ({
-      id: s.id,
-      studentNo: s.studentNo,
-      name: s.name,
-      current: s.enrolments[0]?.batch.code ?? "Not enrolled",
-    })),
+    students: students
+      .map((s) => ({
+        id: s.id,
+        studentNo: s.studentNo,
+        name: s.name,
+        batches: s.enrolments.map((e) => e.batch),
+      }))
+      .sort((a, b) => Number(!!a.batches.length) - Number(!!b.batches.length)),
     courses: [...courses.values()].sort((a, b) => a.name.localeCompare(b.name)),
     batches: batches.map((b) => ({
       id: b.id,

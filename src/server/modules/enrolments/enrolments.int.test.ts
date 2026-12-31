@@ -141,11 +141,12 @@ describe("enrolments", () => {
         start: "21 Sep 2090",
       }),
     ])
-    expect(choices.students).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "Student 1", current: "C1" }),
-      ]),
-    )
+    // Students in no batch yet come first, whatever their name.
+    expect(choices.students.map((s) => [s.name, s.batches])).toEqual([
+      ["Student 2", []],
+      ["Student 3", []],
+      ["Student 1", [{ id: batchId, code: "C1" }]],
+    ])
   })
 
   it("refuses a repeat, a full batch and a batch of another course", async () => {
