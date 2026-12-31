@@ -6,8 +6,19 @@ import { createStaffFor } from "@/server/modules/staff/staff"
 import { createTrainerFor } from "@/server/modules/trainers/trainers"
 import { resetDb } from "@/test/db-reset"
 import { makeMember } from "@/test/factories"
-import { createMemberFor, listMembers, saveMemberAccessFor } from "./members"
-import { createRoleFor } from "./roles"
+import { sendInviteFor } from "./invites"
+import {
+  createMemberFor,
+  listMembers,
+  officeRoleChoices,
+  saveMemberAccessFor,
+} from "./members"
+import {
+  createRoleFor,
+  deleteRoleFor,
+  saveRoleMatrixFor,
+  updateRoleFor,
+} from "./roles"
 
 const staff = {
   name: "Mehwish Akram",
@@ -160,6 +171,92 @@ describe("user access", () => {
       ok: false,
       error: "You don't have permission to do this.",
     })
+  })
+
+  it("lets only an admin change access, even with full Users & roles", async () => {
+    await createRoleFor(admin, {
+      name: "Librarian",
+      description: "",
+      base: "front_desk",
+    })
+    const granted = await saveRoleMatrixFor(admin, {
+      changes: [{ role: "hr", module: "users", level: "full" }],
+    })
+    expect(granted.ok).toBe(true)
+    const hr = await buildContext({ authUserId: await makeMember("hr") })
+
+    // HR can look, but nothing is editable and every change is refused.
+    const seen = await listMembers(hr)
+    expect(seen.length).toBeGreaterThan(1)
+    expect(seen.some((m) => m.editable)).toBe(false)
+    expect(await officeRoleChoices(hr)).toEqual([])
+    const before = await prisma.user.count()
+    const refused = [
+      await saveMemberAccessFor(hr, {
+        ...access,
+        userId: staffUser,
+        role: "admin",
+      }),
+      await createMemberFor(hr, {
+        name: "Nadia Riaz",
+        email: "nadia@example.com",
+        phone: "+92 301 7654321",
+        role: "admin",
+      }),
+      await sendInviteFor(hr, { userId: staffUser }),
+      await saveRoleMatrixFor(hr, {
+        changes: [{ role: "hr", module: "fees", level: "full" }],
+      }),
+      await createRoleFor(hr, {
+        name: "Boss",
+        description: "",
+        base: "admin",
+      }),
+      await updateRoleFor(hr, {
+        key: "custom_librarian",
+        name: "Changed",
+        description: "",
+      }),
+      await deleteRoleFor(hr, { key: "custom_librarian" }),
+      await createStaffFor(hr, {
+        ...staff,
+        email: "x@example.com",
+        phone: "+92 302 1112223",
+      }),
+    ]
+    for (const r of refused)
+      expect(r).toMatchObject({
+        ok: false,
+        error: "You don't have permission to do this.",
+      })
+    expect(await prisma.user.count()).toBe(before)
+
+    const manager = await buildContext({
+      authUserId: await makeMember("admin"),
+    })
+    expect(
+      await saveMemberAccessFor(manager, {
+        ...access,
+        userId: staffUser,
+        role: "accounts",
+      }),
+    ).toMatchObject({ ok: true })
+  })
+
+  it("offers every office role, the institute's own included", async () => {
+    await createRoleFor(admin, {
+      name: "Librarian",
+      description: "",
+      base: "front_desk",
+    })
+    expect((await officeRoleChoices(admin)).map((r) => r.label)).toEqual([
+      "Admin",
+      "Academic Coordinator",
+      "Accounts Officer",
+      "Front Desk",
+      "HR Officer",
+      "Librarian",
+    ])
   })
 
   it("adds an office login with a role, a custom one included", async () => {

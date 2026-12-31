@@ -33,7 +33,7 @@ import { canAdminDelete } from "@/server/actions/admin-delete"
 import { getContext } from "@/server/context/context"
 import { DeleteButton } from "@/components/shared/delete-button"
 import { deleteTrainer } from "@/server/modules/trainers/actions"
-import { canDo } from "@/server/guards/guards"
+import { canDo, canManageAccess } from "@/server/guards/guards"
 import { personHr } from "@/server/modules/hr/person"
 import {
   assignableBatches,
@@ -56,7 +56,7 @@ async function TrainerProfilePageContent({
   const canDelete = await canAdminDelete(ctx, "staff")
   const [hr, canInvite, canAssign] = await Promise.all([
     personHr(ctx, t.userId),
-    canDo(ctx, "users", "full"),
+    canManageAccess(ctx),
     canDo(ctx, "staff", "full"),
   ])
   const taught = new Set(t.batches.map((b) => b.id))
@@ -205,6 +205,7 @@ async function TrainerProfilePageContent({
             trainerId={t.id}
             name={t.name}
             initial={t.switches}
+            canEdit={canInvite}
           />
         </TabsContent>
 

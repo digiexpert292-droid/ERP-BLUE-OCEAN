@@ -26,7 +26,14 @@ import type { AssignableBatch } from "@/server/modules/trainers/trainers"
 
 const STEPS = ["Details", "Permissions", "Batches", "Review & invite"]
 
-export function TrainerWizard({ batches }: { batches: AssignableBatch[] }) {
+export function TrainerWizard({
+  batches,
+  canSetAccess,
+}: {
+  batches: AssignableBatch[]
+  /** Only an admin picks permissions; others add a trainer with the usual ones. */
+  canSetAccess: boolean
+}) {
   const router = useRouter()
   const [step, setStep] = useState(0)
   const [switches, setSwitches] = useState(defaultTrainerSwitches)
@@ -182,11 +189,13 @@ export function TrainerWizard({ batches }: { batches: AssignableBatch[] }) {
           {step === 1 && (
             <div className="grid gap-3">
               <p className="text-sm text-muted-foreground">
-                Tick exactly what this trainer may do. Every permission applies
-                only to their own batches.
+                {canSetAccess
+                  ? "Tick exactly what this trainer may do. Every permission applies only to their own batches."
+                  : "The trainer starts with these permissions. Only a Super Admin or Admin can change them."}
               </p>
               <TrainerSwitchList
                 values={switches}
+                disabled={!canSetAccess}
                 onChange={(k, v) => setSwitches((s) => ({ ...s, [k]: v }))}
               />
             </div>

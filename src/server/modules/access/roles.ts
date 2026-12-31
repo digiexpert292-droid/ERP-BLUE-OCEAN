@@ -18,14 +18,14 @@ import {
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
-import { requirePermission } from "@/server/guards/guards"
+import { requireAccessManager, requirePermission } from "@/server/guards/guards"
 
 // Roles & permissions: the built-in roles plus the institute's own (custom)
 // roles, each with a default access level per module (role_permissions).
 // A custom role starts as a copy of a built-in staff role (its base) and
 // works in that role's portal; its permissions are its own. Super Admin
 // always keeps full access. One person can still be adjusted under User
-// access. Permission row: "users".
+// access. Permission row: "users"; only an admin may change anything here.
 
 export type RoleCard = {
   id: string
@@ -159,6 +159,7 @@ export function saveRoleMatrixFor(
       }),
     },
     async ({ tx }, { changes }) => {
+      await requireAccessManager(ctx)
       if (changes.some((c) => c.role === "super_admin"))
         throw new ActionError("The Super Admin role always has full access.")
       const [roleRows, permissionRows] = await Promise.all([
@@ -200,14 +201,19 @@ const roleDetails = {
   description: z.string().trim().max(200, "Keep it under 200 letters."),
 }
 
+/** Access per module; modules left out keep the level they have. */
+const roleLevels = z.partialRecord(z.enum(moduleKeys), z.enum(accessLevels))
+
 export const createRoleSchema = z.object({
   ...roleDetails,
+  levels: roleLevels.default({}),
   base: z.enum(customRoleBases, "Choose which role it starts from."),
 })
 
 export const updateRoleSchema = z.object({
   key: z.string().min(1).max(60),
   ...roleDetails,
+  levels: roleLevels.default({}),
 })
 
 export const deleteRoleSchema = z.object({ key: z.string().min(1).max(60) })
@@ -264,7 +270,28 @@ async function customRole(tx: TenantTx, key: string) {
   return role
 }
 
-/** Adds a role that starts with a built-in staff role's permissions. */
+/** Writes the given module levels of a role; the others stay as they are. */
+async function setRoleLevels(
+  tx: TenantTx,
+  tenantId: string,
+  roleId: string,
+  levels: Partial<Record<ModuleKey, AccessLevel>>,
+) {
+  const permissions = await tx.permission.findMany({
+    where: { key: { in: Object.keys(levels) } },
+    select: { id: true, key: true },
+  })
+  for (const p of permissions) {
+    const level = fromLevel[levels[p.key as ModuleKey]!]
+    await tx.rolePermission.upsert({
+      where: { roleId_permissionId: { roleId, permissionId: p.id } },
+      create: { tenantId, roleId, permissionId: p.id, level },
+      update: { level },
+    })
+  }
+}
+
+/** Adds a role with its base role's permissions, changed by the levels given. */
 export function createRoleFor(
   ctx: Context,
   raw: unknown,
@@ -284,6 +311,7 @@ export function createRoleFor(
       }),
     },
     async ({ tx }, input) => {
+      await requireAccessManager(ctx)
       await assertRoleNameFree(tx, input.name)
       const base = await tx.role.findFirstOrThrow({
         where: { key: input.base },
@@ -311,13 +339,14 @@ export function createRoleFor(
             level: p.level,
           })),
         })
+      await setRoleLevels(tx, ctx.tenantId, role.id, input.levels)
       return { key: role.key, label: role.label }
     },
     raw,
   )
 }
 
-/** Renames a custom role or changes its description. */
+/** Changes a custom role's name, description and access. */
 export function updateRoleFor(
   ctx: Context,
   raw: unknown,
@@ -338,12 +367,14 @@ export function updateRoleFor(
       }),
     },
     async ({ tx }, input) => {
+      await requireAccessManager(ctx)
       const role = await customRole(tx, input.key)
       await assertRoleNameFree(tx, input.name, input.key)
       await tx.role.update({
         where: { id: role.id },
         data: { label: input.name, description: input.description || null },
       })
+      await setRoleLevels(tx, ctx.tenantId, role.id, input.levels)
       return { key: input.key, label: input.name }
     },
     raw,
@@ -370,6 +401,7 @@ export function deleteRoleFor(
       }),
     },
     async ({ tx }, { key }) => {
+      await requireAccessManager(ctx)
       const role = await customRole(tx, key)
       const people = await tx.user.count({ where: { roleId: role.id } })
       if (people)

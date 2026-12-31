@@ -15,6 +15,14 @@ import {
 import { Input } from "@/components/ui/input"
 import type { InviteSent } from "@/server/modules/access/invites"
 
+function message({ emailed, email, problem }: InviteSent) {
+  if (emailed)
+    return `We sent this link to ${email}. If it does not arrive, check the spam folder or share the link yourself.`
+  if (problem === "off")
+    return "No email was sent: this copy of the ERP is not connected to email. Send the invite from the live site, or share this link yourself."
+  return `The email to ${email} was not sent (${problem?.reason}). Share this link yourself, for example on WhatsApp.`
+}
+
 /** Shows a fresh invite link so the office can copy and share it. */
 export function InviteLinkDialog({
   invite,
@@ -48,12 +56,14 @@ export function InviteLinkDialog({
     >
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Invite link for {invite?.name}</DialogTitle>
-          <DialogDescription>
+          <DialogTitle>
             {invite?.emailed
-              ? "We emailed this link. You can also share it yourself."
-              : "Email is not set up yet, so share this link yourself (for example on WhatsApp)."}{" "}
-            It works once and expires in 7 days. A new link replaces this one.
+              ? `Invite emailed to ${invite.name}`
+              : `Invite link for ${invite?.name ?? ""}`}
+          </DialogTitle>
+          <DialogDescription>
+            {invite && message(invite)} It works once and expires in 7 days. A
+            new link replaces this one.
           </DialogDescription>
         </DialogHeader>
         <div className="flex gap-2">

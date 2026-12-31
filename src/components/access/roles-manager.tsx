@@ -102,7 +102,7 @@ export function RolesManager({
         actions={
           canEdit && (
             <>
-              <AddRoleButton />
+              <AddRoleButton allRoles={roles} />
               <Button
                 variant="outline"
                 onClick={() => setEdits({})}

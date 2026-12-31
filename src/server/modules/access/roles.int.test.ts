@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { SEED_ACCOUNTS, seed } from "../../../../prisma/seed/seed"
 import { buildContext, type Context } from "@/server/context/context"
 import { prisma } from "@/server/db/prisma"
+import { modules } from "@/lib/rbac"
 import { accessLevel, blockedModules } from "@/server/guards/guards"
 import { resetDb } from "@/test/db-reset"
 import { makeMember } from "@/test/factories"
@@ -88,6 +89,35 @@ describe("custom roles", () => {
     expect(added.levels).toEqual(role(view, "front_desk").levels)
     // The new role is the last card.
     expect(view.roles.at(-1)!.key).toBe("custom_librarian")
+  })
+
+  it("takes its own access per module when added and when edited", async () => {
+    const none = Object.fromEntries(modules.map((m) => [m.key, "none"]))
+    const res = await createRoleFor(owner, {
+      ...librarian,
+      levels: { ...none, students: "view", events: "full" },
+    })
+    if (!res.ok) throw new Error(res.error)
+    expect(role(await rolesView(owner), res.data.key).levels).toEqual({
+      ...none,
+      students: "view",
+      events: "full",
+    })
+    await updateRoleFor(owner, {
+      key: res.data.key,
+      name: "Librarian",
+      description: "",
+      levels: { events: "none", fees: "view" },
+    })
+    expect(role(await rolesView(owner), res.data.key).levels).toEqual({
+      ...none,
+      students: "view",
+      fees: "view",
+    })
+    // The role it started from is untouched.
+    expect(role(await rolesView(owner), "front_desk").levels.events).toBe(
+      "full",
+    )
   })
 
   it("refuses a name another role has, built-in ones included", async () => {

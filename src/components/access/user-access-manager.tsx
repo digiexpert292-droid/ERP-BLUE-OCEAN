@@ -42,6 +42,7 @@ import {
 } from "@/components/access/access-level"
 import { InviteLinkDialog } from "@/components/access/invite-link-dialog"
 import { AddUserButton } from "@/components/access/add-user-dialog"
+import { RoleOptions } from "@/components/access/role-options"
 import { initials } from "@/lib/format"
 import { modules, type AccessLevel, type ModuleKey } from "@/lib/rbac"
 import { saveMemberAccess, sendInvite } from "@/server/modules/access/actions"
@@ -50,9 +51,6 @@ import type { MemberRow } from "@/server/modules/access/members"
 import type { RoleCard } from "@/server/modules/access/roles"
 
 type Row = MemberRow
-
-/** Roles that come with a trainer, student or parent record. */
-const recordRoles = ["trainer", "student", "parent"]
 
 export function UserAccessManager({
   members,
@@ -154,7 +152,7 @@ export function UserAccessManager({
         header: "",
         cell: ({ row }) => (
           <div className="flex justify-end gap-2">
-            {row.original.status === "Invited" && (
+            {canEdit && row.original.status === "Invited" && (
               <Button
                 size="sm"
                 variant="outline"
@@ -171,9 +169,11 @@ export function UserAccessManager({
               title={
                 row.original.editable
                   ? undefined
-                  : row.original.role === "super_admin"
-                    ? "The super admin's access can't be changed here"
-                    : "You can't change your own access"
+                  : !canEdit
+                    ? "Only a Super Admin or Admin can change access"
+                    : row.original.role === "super_admin"
+                      ? "The super admin's access can't be changed here"
+                      : "You can't change your own access"
               }
               onClick={() => {
                 setEditingId(row.original.id)
@@ -186,7 +186,7 @@ export function UserAccessManager({
         ),
       },
     ],
-    [inviting],
+    [inviting, canEdit],
   )
 
   const staff = people.filter(
@@ -199,14 +199,7 @@ export function UserAccessManager({
         title="User access"
         description="Give each person exactly the access they need. Changes here override their role."
         actions={
-          canEdit && (
-            <AddUserButton
-              roles={roles.filter(
-                (r) => r.key !== "super_admin" && !recordRoles.includes(r.key),
-              )}
-              onInvite={setInvite}
-            />
-          )
+          canEdit && <AddUserButton roles={roles} onInvite={setInvite} />
         }
       />
 
@@ -290,15 +283,13 @@ function AccessEditor({
   const [draft, setDraft] = useState<MemberRow>(user)
   const [saving, startSaving] = useTransition()
   const switches = draft.switches
-  const roleFixed = user.linkedTo === "trainer" || user.linkedTo === "parent"
   // A record's login keeps its role; other logins get any office role.
-  const roleItems = roles
-    .filter((r) =>
-      roleFixed
-        ? r.key === user.role
-        : r.key !== "super_admin" && !recordRoles.includes(r.key),
-    )
-    .map((r) => ({ value: r.key, label: r.label }))
+  const roleFixed =
+    user.linkedTo === "trainer" ||
+    user.linkedTo === "parent" ||
+    user.role === "student"
+  // Labels for the closed dropdown; RoleOptions decides what may be picked.
+  const roleItems = roles.map((r) => ({ value: r.key, label: r.label }))
   const role = roles.find((r) => r.key === draft.role)
 
   const save = () =>
@@ -347,7 +338,7 @@ function AccessEditor({
                 <p className="text-sm font-medium">Role</p>
                 <p className="text-xs text-muted-foreground">
                   {roleFixed
-                    ? `This login belongs to a ${user.linkedTo}; its role stays.`
+                    ? `This login belongs to a ${user.role}; its role stays.`
                     : "Sets the default permissions."}
                 </p>
               </div>
@@ -362,13 +353,7 @@ function AccessEditor({
                 <SelectTrigger aria-label="Role" className="min-w-44">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
-                  {roleItems.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>
-                      {r.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
+                <RoleOptions roles={roles} />
               </Select>
             </div>
             <ToggleRow

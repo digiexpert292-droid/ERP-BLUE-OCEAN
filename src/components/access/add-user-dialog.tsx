@@ -12,13 +12,8 @@ import {
 } from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { officeRoles, RoleOptions } from "@/components/access/role-options"
 import { useSaveDialog } from "@/components/shared/use-save-dialog"
 import { createMember } from "@/server/modules/access/actions"
 import type { InviteSent } from "@/server/modules/access/invites"
@@ -34,7 +29,7 @@ export function AddUserButton({
   roles,
   onInvite,
 }: {
-  /** Office roles that may be given (no Super Admin, trainer, student or parent). */
+  /** Every role; the ones that can't be given here show greyed out. */
   roles: RoleCard[]
   onInvite: (invite: InviteSent) => void
 }) {
@@ -47,7 +42,10 @@ export function AddUserButton({
     emptyUser,
     "User added",
   )
-  const items = roles.map((r) => ({ value: r.key, label: r.label }))
+  const items = officeRoles(roles).map((r) => ({
+    value: r.key,
+    label: r.label,
+  }))
   return (
     <>
       <Button onClick={() => d.setOpen(true)}>
@@ -97,13 +95,7 @@ export function AddUserButton({
                 <SelectTrigger id="u-role" className="w-full">
                   <SelectValue placeholder="Choose a role" />
                 </SelectTrigger>
-                <SelectContent>
-                  {items.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>
-                      {r.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
+                <RoleOptions roles={roles} />
               </Select>
               <FieldDescription>
                 Fine-tune single modules afterwards with Manage.

@@ -5,12 +5,18 @@ import { PageHeader } from "@/components/shared/page-header"
 import { BackButton } from "@/components/shared/profile-header"
 import { TrainerWizard } from "@/components/people/trainer-wizard"
 import { getContext } from "@/server/context/context"
+import { canManageAccess } from "@/server/guards/guards"
 import { assignableBatches } from "@/server/modules/trainers/trainers"
 
 export const metadata: Metadata = { title: "Add trainer" }
 
 async function Wizard() {
-  return <TrainerWizard batches={await assignableBatches(await getContext())} />
+  const ctx = await getContext()
+  const [batches, canSetAccess] = await Promise.all([
+    assignableBatches(ctx),
+    canManageAccess(ctx),
+  ])
+  return <TrainerWizard batches={batches} canSetAccess={canSetAccess} />
 }
 
 export default function NewTrainerPage() {

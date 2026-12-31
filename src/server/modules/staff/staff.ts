@@ -6,7 +6,6 @@ import { z } from "zod"
 import { addDays, campusToday } from "@/lib/time"
 import { roles } from "@/lib/rbac"
 import {
-  staffLoginRoles,
   staffSchema,
   staffUpdateSchema,
   type staffDepartments,
@@ -17,7 +16,8 @@ import {
   type ActionResult,
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
-import { requirePermission } from "@/server/guards/guards"
+import { requireAccessManager, requirePermission } from "@/server/guards/guards"
+import { officeRole } from "@/server/modules/access/members"
 import {
   assertLoginFree,
   inviteLogin,
@@ -26,8 +26,8 @@ import {
 } from "@/server/people/logins"
 
 // Staff: office, academic, accounts, front desk and HR members. A staff member
-// may get a login with a role; giving one needs "users" (Users & roles) too, so
-// HR cannot hand out admin access. Permission row: "staff" (Staff & HR).
+// may get a login with a role; only a super admin or admin gives one, so HR
+// cannot hand out access. Permission row: "staff" (Staff & HR).
 
 type Department = (typeof staffDepartments)[number]
 export type StaffStatusLabel = "Active" | "On leave" | "Inactive" | "Invited"
@@ -49,8 +49,9 @@ const dayLabel = (d: Date) =>
     new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
     "dd MMM yyyy",
   )
-const roleLabel = (key: string) =>
-  roles.find((r) => r.key === key)?.label ?? key
+/** The built-in label, or the custom role's own name. */
+const roleLabel = (role: { key: string; label: string }) =>
+  roles.find((r) => r.key === role.key)?.label ?? role.label
 
 /** An invited member who has not set a password yet shows as "Invited". */
 function staffStatus(
@@ -83,7 +84,9 @@ export type StaffRow = {
 }
 
 const include = {
-  user: { select: { status: true, role: { select: { key: true } } } },
+  user: {
+    select: { status: true, role: { select: { key: true, label: true } } },
+  },
 }
 
 function toRow(
@@ -99,7 +102,7 @@ function toRow(
     contractEnd: Date | null
     salary: unknown
     userId: string | null
-    user: { status: string; role: { key: string } } | null
+    user: { status: string; role: { key: string; label: string } } | null
   },
   today: string,
 ): StaffRow {
@@ -121,7 +124,7 @@ function toRow(
         ? "No login"
         : s.user.status === "DEACTIVATED"
           ? "Login off"
-          : roleLabel(s.user.role.key),
+          : roleLabel(s.user.role),
     userId: s.userId,
     noLogin: s.user?.status === "NO_LOGIN",
   }
@@ -173,7 +176,14 @@ const write = {
 export function createStaffFor(
   ctx: Context,
   raw: unknown,
-): Promise<ActionResult<{ id: string; inviteUserId: string | null }>> {
+): Promise<
+  ActionResult<{
+    id: string
+    inviteUserId: string | null
+    /** The login's role, when one was given. */
+    role: string | null
+  }>
+> {
   return runAction(
     ctx,
     {
@@ -184,25 +194,25 @@ export function createStaffFor(
         module: "staff",
         recordType: "staff",
         recordId: s.id,
-        summary: input.loginRole
-          ? `Staff member added and invited (${roleLabel(input.loginRole)}): ${input.name}`
+        summary: s.role
+          ? `Staff member added and invited (${s.role}): ${input.name}`
           : `Staff member added: ${input.name}`,
       }),
     },
     async ({ tx }, input) => {
       const email = input.email.toLowerCase()
       const person = { name: input.name, email, phone: input.phone }
-      let invited = false
+      let role: string | null = null
       let userId: string
       if (input.loginRole) {
-        await requirePermission(ctx, "users", "full")
+        await requireAccessManager(ctx)
+        role = (await officeRole(tx, input.loginRole, "loginRole")).label
         userId = (
           await inviteLogin(tx, ctx.tenantId, {
             ...person,
             roleKey: input.loginRole,
           })
         ).id
-        invited = true
       } else {
         // No login, but still on HR and payroll.
         userId = (await recordOnlyMember(tx, ctx.tenantId, person)).id
@@ -223,7 +233,7 @@ export function createStaffFor(
         select: { id: true },
       })
       // The membership to invite, when a login was asked for.
-      return { id: member.id, inviteUserId: invited ? userId : null }
+      return { id: member.id, inviteUserId: role ? userId : null, role }
     },
     raw,
   )
@@ -286,17 +296,17 @@ export function updateStaffFor(
 
 export const staffLoginSchema = z.object({
   id: z.string().min(1),
-  role: z.enum(staffLoginRoles, "Choose a role."),
+  role: z.string().min(1, "Choose a role.").max(60),
 })
 
 /**
  * Turns a record-only staff member (HR and payroll only) into an invited
- * login with a role. The invite link is sent next. Needs "users" full too.
+ * login with a role. The invite link is sent next. Admins only.
  */
 export function giveStaffLoginFor(
   ctx: Context,
   raw: unknown,
-): Promise<ActionResult<{ userId: string }>> {
+): Promise<ActionResult<{ userId: string; role: string }>> {
   return runAction(
     ctx,
     {
@@ -307,11 +317,11 @@ export function giveStaffLoginFor(
         module: "users",
         recordType: "user",
         recordId: r.userId,
-        summary: `Login given to staff member (${roleLabel(input.role)})`,
+        summary: `Login given to staff member (${r.role})`,
       }),
     },
     async ({ tx }, input) => {
-      await requirePermission(ctx, "users", "full")
+      await requireAccessManager(ctx)
       const member = await tx.staffMember.findFirst({
         where: { id: input.id },
         select: {
@@ -326,15 +336,12 @@ export function giveStaffLoginFor(
         throw new ActionError("This staff member already has a login.")
       if (member.status === "INACTIVE")
         throw new ActionError("Make the staff member active first.")
-      const role = await tx.role.findFirstOrThrow({
-        where: { key: input.role },
-        select: { id: true },
-      })
+      const role = await officeRole(tx, input.role)
       await tx.user.update({
         where: { id: member.userId },
         data: { status: "INVITED", roleId: role.id },
       })
-      return { userId: member.userId }
+      return { userId: member.userId, role: role.label }
     },
     raw,
   )

@@ -9,16 +9,16 @@ import { StatCard } from "@/components/shared/stat-card"
 import { AddStaffButton } from "@/components/people/staff-forms"
 import { StaffTable } from "@/components/people/staff-table"
 import { getContext } from "@/server/context/context"
-import { canDo } from "@/server/guards/guards"
+import { officeRoleChoices } from "@/server/modules/access/members"
 import { listStaff } from "@/server/modules/staff/staff"
 
 export const metadata: Metadata = { title: "Staff" }
 
 async function Staff() {
   const ctx = await getContext()
-  const [staff, canGiveLogin] = await Promise.all([
+  const [staff, loginRoles] = await Promise.all([
     listStaff(ctx),
-    canDo(ctx, "users", "full"),
+    officeRoleChoices(ctx),
   ])
 
   return (
@@ -26,7 +26,7 @@ async function Staff() {
       <PageHeader
         title="Staff"
         description="Office, academic, accounts, front desk and HR team members."
-        actions={<AddStaffButton canGiveLogin={canGiveLogin} />}
+        actions={<AddStaffButton loginRoles={loginRoles} />}
       />
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Staff" value={String(staff.length)} icon={Users} />

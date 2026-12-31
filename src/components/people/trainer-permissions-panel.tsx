@@ -12,10 +12,13 @@ export function TrainerPermissionsPanel({
   trainerId,
   name,
   initial,
+  canEdit,
 }: {
   trainerId: string
   name: string
   initial: Record<TrainerPermissionKey, boolean>
+  /** Only an admin changes permissions; others just see them. */
+  canEdit: boolean
 }) {
   const [values, setValues] = useState(initial)
   const [dirty, setDirty] = useState(false)
@@ -34,20 +37,28 @@ export function TrainerPermissionsPanel({
 
   return (
     <div className="grid gap-3">
+      {!canEdit && (
+        <p className="text-sm text-muted-foreground">
+          Only a Super Admin or Admin can change these.
+        </p>
+      )}
       <TrainerSwitchList
         values={values}
+        disabled={!canEdit}
         onChange={(k, v) => {
           setValues((s) => ({ ...s, [k]: v }))
           setDirty(true)
         }}
       />
-      <Button
-        className="justify-self-end"
-        disabled={!dirty || saving}
-        onClick={save}
-      >
-        <Save /> Save permissions
-      </Button>
+      {canEdit && (
+        <Button
+          className="justify-self-end"
+          disabled={!dirty || saving}
+          onClick={save}
+        >
+          <Save /> Save permissions
+        </Button>
+      )}
     </div>
   )
 }

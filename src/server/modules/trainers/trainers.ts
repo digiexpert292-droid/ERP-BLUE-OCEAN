@@ -17,7 +17,11 @@ import {
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
-import { requirePermission } from "@/server/guards/guards"
+import {
+  requirePermission,
+  canManageAccess,
+  requireAccessManager,
+} from "@/server/guards/guards"
 import { hoursTaught } from "@/server/modules/hr/attendance"
 import { assertLoginFree, inviteLogin, syncLogin } from "@/server/people/logins"
 
@@ -399,13 +403,17 @@ export function createTrainerFor(
     },
     async ({ tx }, input) => {
       const email = input.email.toLowerCase()
+      // Only an admin picks the permissions; HR adds a trainer with the usual ones.
+      const switches = (await canManageAccess(ctx))
+        ? input.switches
+        : defaultTrainerSwitches()
       const user = await inviteLogin(tx, ctx.tenantId, {
         name: input.name,
         email,
         phone: input.phone,
         roleKey: "trainer",
       })
-      await saveSwitches(tx, ctx.tenantId, user.id, input.switches)
+      await saveSwitches(tx, ctx.tenantId, user.id, switches)
 
       const trainer = await tx.trainer.create({
         data: {
@@ -506,6 +514,7 @@ export function setTrainerSwitchesFor(
       }),
     },
     async ({ tx }, input) => {
+      await requireAccessManager(ctx)
       const trainer = await tx.trainer.findFirst({
         where: { id: input.trainerId },
         select: { id: true, userId: true },

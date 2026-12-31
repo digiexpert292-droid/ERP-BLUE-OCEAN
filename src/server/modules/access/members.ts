@@ -19,7 +19,11 @@ import {
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
-import { requirePermission } from "@/server/guards/guards"
+import {
+  canManageAccess,
+  requireAccessManager,
+  requirePermission,
+} from "@/server/guards/guards"
 import { hasLogin, inviteLogin } from "@/server/people/logins"
 
 // Settings › User access: every login in the institute, its role, whether it
@@ -28,7 +32,7 @@ import { hasLogin, inviteLogin } from "@/server/people/logins"
 // students and parents are added from their own pages, which make their
 // records too. Permission row: "users" (Users & roles).
 //
-// Safety rules: nobody changes their own access (no self-promotion, no
+// Safety rules: only a super admin or admin changes anything here; nobody changes their own access (no self-promotion, no
 // locking yourself out); super admin is neither given nor edited here; a
 // trainer's or parent's login keeps its role, because it belongs to that
 // trainer or parent record.
@@ -52,7 +56,7 @@ export type MemberRow = {
   batches: string[]
   /** What this login belongs to; trainer and parent logins keep their role. */
   linkedTo: "trainer" | "parent" | "staff" | null
-  /** False for super admin and for the viewer's own login. */
+  /** False for super admin, the viewer's own login, and a viewer who is no admin. */
   editable: boolean
   overrideCount: number
 }
@@ -77,6 +81,7 @@ const isRecordRole = (key: string): key is keyof typeof recordRoles =>
 
 export async function listMembers(ctx: Context): Promise<MemberRow[]> {
   await requirePermission(ctx, "users", "view")
+  const canManage = await canManageAccess(ctx)
   const rows = await ctx.db.user.findMany({
     // Record-only staff (a guard, a peon) have no login to manage.
     where: { status: { not: "NO_LOGIN" } },
@@ -133,7 +138,9 @@ export async function listMembers(ctx: Context): Promise<MemberRow[]> {
             ? "staff"
             : null,
       editable:
-        u.role.key !== "super_admin" && u.id !== ctx.viewer?.membershipId,
+        canManage &&
+        u.role.key !== "super_admin" &&
+        u.id !== ctx.viewer?.membershipId,
       overrideCount:
         Object.keys(overrides).length +
         (u.role.key === "trainer" ? changedSwitches : 0),
@@ -156,12 +163,47 @@ const fieldError = (field: string, message: string) =>
   new ActionError(message, { [field]: [message] })
 
 /** A role that may be given here: any but Super Admin. */
-async function assignableRole(tx: TenantTx, key: string) {
+async function assignableRole(tx: TenantTx, key: string, field = "role") {
   if (key === "super_admin")
-    throw fieldError("role", "The Super Admin role can't be given here.")
-  const role = await tx.role.findFirst({ where: { key }, select: { id: true } })
-  if (!role) throw fieldError("role", "This role no longer exists.")
-  return role
+    throw fieldError(field, "The Super Admin role can't be given here.")
+  const role = await tx.role.findFirst({
+    where: { key },
+    select: { id: true, key: true, label: true },
+  })
+  if (!role) throw fieldError(field, "This role no longer exists.")
+  return { id: role.id, label: roleLabel(role) }
+}
+
+/**
+ * An office role, built-in or the institute's own: not Super Admin, and not
+ * one that comes with a trainer, student or parent record.
+ */
+export async function officeRole(tx: TenantTx, key: string, field = "role") {
+  if (isRecordRole(key))
+    throw fieldError(
+      field,
+      `Add ${recordRoles[key].toLowerCase()} from ${recordRoles[key]}, so their record is made too.`,
+    )
+  return assignableRole(tx, key, field)
+}
+
+/** The office roles a staff login may get, built-in ones first. */
+export async function officeRoleChoices(
+  ctx: Context,
+): Promise<{ value: string; label: string }[]> {
+  if (!(await canManageAccess(ctx))) return []
+  const rows = await ctx.db.role.findMany({
+    orderBy: { createdAt: "asc" },
+    select: { key: true, label: true },
+  })
+  const order = (key: string) => {
+    const i = roles.findIndex((r) => r.key === key)
+    return i === -1 ? roles.length : i
+  }
+  return rows
+    .filter((r) => r.key !== "super_admin" && !isRecordRole(r.key))
+    .sort((a, b) => order(a.key) - order(b.key))
+    .map((r) => ({ value: r.key, label: roleLabel(r) }))
 }
 
 export const newMemberSchema = z.object({
@@ -194,12 +236,8 @@ export function createMemberFor(
       }),
     },
     async ({ tx }, input) => {
-      if (isRecordRole(input.role))
-        throw fieldError(
-          "role",
-          `Add ${recordRoles[input.role].toLowerCase()} from ${recordRoles[input.role]}, so their record is made too.`,
-        )
-      await assignableRole(tx, input.role)
+      await requireAccessManager(ctx)
+      await officeRole(tx, input.role)
       const user = await inviteLogin(tx, ctx.tenantId, {
         name: input.name,
         email: input.email,
@@ -232,6 +270,7 @@ export function saveMemberAccessFor(
       }),
     },
     async ({ tx }, input) => {
+      await requireAccessManager(ctx)
       if (input.userId === ctx.viewer?.membershipId)
         throw new ActionError(
           "You can't change your own access. Ask another admin.",
@@ -266,12 +305,9 @@ export function saveMemberAccessFor(
           { role: [`Stays ${label}`] },
         )
       }
-      if (!fixedRole && isRecordRole(input.role))
-        throw fieldError(
-          "role",
-          `Add ${recordRoles[input.role].toLowerCase()} from ${recordRoles[input.role]}, so their record is made too.`,
-        )
-      const role = await assignableRole(tx, input.role)
+      const role = fixedRole
+        ? await assignableRole(tx, input.role)
+        : await officeRole(tx, input.role)
       await tx.user.update({
         where: { id: user.id },
         data: {

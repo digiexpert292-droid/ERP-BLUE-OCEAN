@@ -150,15 +150,6 @@ export const staffDepartments = [
   "Support",
 ] as const
 
-/** Roles a staff member's login may have (super admin is not given from here). */
-export const staffLoginRoles = [
-  "admin",
-  "coordinator",
-  "accounts",
-  "front_desk",
-  "hr",
-] as const
-
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the date")
 
 const staffDetails = {
@@ -190,7 +181,8 @@ const contractMessage = {
 export const staffSchema = z
   .object({
     ...staffDetails,
-    loginRole: z.union([z.literal(""), z.enum(staffLoginRoles)]),
+    /** Role key; the server checks it is an office role. */
+    loginRole: z.string().max(60),
   })
   .refine(contractAfterJoining, contractMessage)
 export type StaffFormValues = z.infer<typeof staffSchema>

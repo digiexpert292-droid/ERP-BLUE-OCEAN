@@ -21,7 +21,8 @@ import { canAdminDelete } from "@/server/actions/admin-delete"
 import { getContext } from "@/server/context/context"
 import { DeleteButton } from "@/components/shared/delete-button"
 import { deleteStaff } from "@/server/modules/staff/actions"
-import { canDo } from "@/server/guards/guards"
+import { canManageAccess } from "@/server/guards/guards"
+import { officeRoleChoices } from "@/server/modules/access/members"
 import { personHr } from "@/server/modules/hr/person"
 import { getStaffMember } from "@/server/modules/staff/staff"
 
@@ -39,8 +40,10 @@ async function StaffProfilePageContent({
   const canDelete = await canAdminDelete(ctx, "staff")
   const [hr, canGiveLogin] = await Promise.all([
     personHr(ctx, s.userId),
-    canDo(ctx, "users", "full"),
+    canManageAccess(ctx),
   ])
+  const loginRoles =
+    canGiveLogin && s.noLogin ? await officeRoleChoices(ctx) : []
   const notOnHr = (
     <EmptyState
       icon={UserRoundX}
@@ -78,7 +81,11 @@ async function StaffProfilePageContent({
         actions={
           <>
             {s.noLogin && canGiveLogin && s.status !== "Inactive" && (
-              <GiveStaffLoginButton staffId={s.id} name={s.name} />
+              <GiveStaffLoginButton
+                staffId={s.id}
+                name={s.name}
+                loginRoles={loginRoles}
+              />
             )}
             {s.status === "Invited" && canGiveLogin && s.userId && (
               <InviteLinkButton userId={s.userId} />

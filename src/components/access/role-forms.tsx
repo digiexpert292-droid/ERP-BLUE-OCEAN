@@ -20,9 +20,16 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { AccessLevelSelect } from "@/components/access/access-level"
 import { DeleteButton } from "@/components/shared/delete-button"
-import { useSaveDialog } from "@/components/shared/use-save-dialog"
-import { customRoleBases, roles } from "@/lib/rbac"
+import { useSaveDialog, type Values } from "@/components/shared/use-save-dialog"
+import {
+  customRoleBases,
+  modules,
+  roles,
+  type AccessLevel,
+  type ModuleKey,
+} from "@/lib/rbac"
 import {
   createRole,
   deleteRole,
@@ -39,16 +46,46 @@ const baseItems = customRoleBases.map((key) => ({
 
 const emptyRole = { name: "", description: "", base: "" }
 
-function RoleDialog({ d, editing }: { d: SaveDialog; editing: boolean }) {
+// The dialog keeps plain text values, so each module's level has its own key.
+const levelKey = (m: ModuleKey) => `level.${m}`
+const levelValues = (levels: Record<ModuleKey, AccessLevel>): Values =>
+  Object.fromEntries(modules.map((m) => [levelKey(m.key), levels[m.key]]))
+const toInput = (v: Values) => ({
+  name: v.name,
+  description: v.description,
+  base: v.base,
+  levels: Object.fromEntries(
+    modules.flatMap((m) => {
+      const level = v[levelKey(m.key)]
+      return level ? [[m.key, level]] : []
+    }),
+  ),
+})
+
+function RoleDialog({
+  d,
+  editing,
+  allRoles = [],
+}: {
+  d: SaveDialog
+  editing: boolean
+  /** Where a new role's starting access comes from. */
+  allRoles?: RoleCard[]
+}) {
+  const setLevels = (level: AccessLevel) =>
+    d.setValues({
+      ...d.values,
+      ...Object.fromEntries(modules.map((m) => [levelKey(m.key), level])),
+    })
   return (
     <Dialog open={d.open} onOpenChange={d.setOpen}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{editing ? "Edit role" : "Add role"}</DialogTitle>
           <DialogDescription>
             {editing
-              ? "Change the name or description. Set its access in the permission matrix."
-              : "A new role starts with the permissions of the role you pick. Change any of them afterwards in the permission matrix."}
+              ? "Change the name, description or what the role can open."
+              : "Pick a role to start from, then set the access for each module."}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
@@ -68,7 +105,12 @@ function RoleDialog({ d, editing }: { d: SaveDialog; editing: boolean }) {
                 value={d.values.base || null}
                 items={baseItems}
                 onValueChange={(v) =>
-                  v && d.setValues({ ...d.values, base: v })
+                  v &&
+                  d.setValues({
+                    ...d.values,
+                    base: v,
+                    ...levelValues(allRoles.find((r) => r.key === v)!.levels),
+                  })
                 }
               >
                 <SelectTrigger id="r-base" className="w-full">
@@ -93,6 +135,43 @@ function RoleDialog({ d, editing }: { d: SaveDialog; editing: boolean }) {
             <Textarea id="r-desc" rows={3} {...d.field("description")} />
             {d.error("description")}
           </Field>
+          {d.values.base && (
+            <section className="grid gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-medium">Module access</h3>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setLevels("none")}
+                >
+                  Clear all
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Full: add and change. View: only look. No access: hidden. To
+                give only one or two modules, press Clear all first.
+              </p>
+              <ul className="divide-y rounded-xl border bg-card">
+                {modules.map((m) => (
+                  <li
+                    key={m.key}
+                    className="flex items-center justify-between gap-3 px-4 py-2"
+                  >
+                    <span className="text-sm">{m.label}</span>
+                    <AccessLevelSelect
+                      label={m.label}
+                      value={
+                        (d.values[levelKey(m.key)] as AccessLevel) ?? "none"
+                      }
+                      onChange={(v) =>
+                        d.setValues({ ...d.values, [levelKey(m.key)]: v })
+                      }
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => d.setOpen(false)}>
@@ -107,14 +186,18 @@ function RoleDialog({ d, editing }: { d: SaveDialog; editing: boolean }) {
   )
 }
 
-export function AddRoleButton() {
-  const d = useSaveDialog(createRole, emptyRole, "Role added")
+export function AddRoleButton({ allRoles }: { allRoles: RoleCard[] }) {
+  const d = useSaveDialog(
+    (v) => createRole(toInput(v)),
+    emptyRole,
+    "Role added",
+  )
   return (
     <>
       <Button variant="outline" onClick={() => d.setOpen(true)}>
         <Plus /> Add role
       </Button>
-      <RoleDialog d={d} editing={false} />
+      <RoleDialog d={d} editing={false} allRoles={allRoles} />
     </>
   )
 }
@@ -122,7 +205,7 @@ export function AddRoleButton() {
 /** Edit and Delete for a custom role's card. */
 export function RoleActions({ role }: { role: RoleCard }) {
   const d = useSaveDialog(
-    (v) => updateRole({ ...v, key: role.key }),
+    (v) => updateRole({ ...toInput(v), key: role.key }),
     emptyRole,
     "Role updated",
   )
@@ -136,6 +219,7 @@ export function RoleActions({ role }: { role: RoleCard }) {
             name: role.label,
             description: role.description,
             base: role.base,
+            ...levelValues(role.levels),
           })
         }
       >

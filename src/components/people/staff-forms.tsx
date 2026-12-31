@@ -23,11 +23,9 @@ import {
 import { SelectField, TextField } from "@/components/forms/form-fields"
 import { InviteLinkDialog } from "@/components/access/invite-link-dialog"
 import { ChoiceField } from "@/components/shared/choice-field"
-import { roles } from "@/lib/rbac"
 import { campusToday } from "@/lib/time"
 import {
   staffDepartments,
-  staffLoginRoles,
   staffSchema,
   staffUpdateSchema,
   type StaffFormValues,
@@ -46,13 +44,7 @@ const options = (values: readonly string[]) =>
   values.map((v) => ({ value: v, label: v }))
 
 const NO_LOGIN = "none"
-const loginOptions = [
-  { value: NO_LOGIN, label: "No login" },
-  ...staffLoginRoles.map((key) => ({
-    value: key,
-    label: roles.find((r) => r.key === key)?.label ?? key,
-  })),
-]
+type RoleChoice = { value: string; label: string }
 
 /** Fields shared by Add and Edit. */
 function StaffFields<T extends FieldValues>({
@@ -144,7 +136,12 @@ function useStaffDialog<T extends FieldValues>(
   return { open, setOpen, submit }
 }
 
-export function AddStaffButton({ canGiveLogin }: { canGiveLogin: boolean }) {
+export function AddStaffButton({
+  loginRoles,
+}: {
+  /** Roles the viewer may give; empty when they may not give a login. */
+  loginRoles: RoleChoice[]
+}) {
   const empty: StaffFormValues = {
     name: "",
     designation: "",
@@ -203,12 +200,15 @@ export function AddStaffButton({ canGiveLogin }: { canGiveLogin: boolean }) {
             className="grid gap-4 sm:grid-cols-2"
           >
             <StaffFields control={form.control} />
-            {canGiveLogin && (
+            {loginRoles.length > 0 && (
               <SelectField
                 control={form.control}
                 name="loginRole"
                 label="Login"
-                options={loginOptions}
+                options={[
+                  { value: NO_LOGIN, label: "No login" },
+                  ...loginRoles,
+                ]}
                 placeholder="No login"
                 className="sm:col-span-2"
                 description="They get an invite link to set a password; they see what the role allows."
@@ -307,13 +307,15 @@ export function EditStaffButton({ member }: { member: StaffUpdateValues }) {
 export function GiveStaffLoginButton({
   staffId,
   name,
+  loginRoles,
 }: {
   staffId: string
   name: string
+  loginRoles: RoleChoice[]
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
-  // Least access first; HR picks a wider role on purpose.
+  // Least access first; the admin picks a wider role on purpose.
   const [role, setRole] = useState<string>("front_desk")
   const [link, setLink] = useState<InviteSent | null>(null)
   const [pending, startSaving] = useTransition()
@@ -348,7 +350,7 @@ export function GiveStaffLoginButton({
             id="staff-login-role"
             label="Role"
             value={role}
-            options={loginOptions.filter((o) => o.value !== NO_LOGIN)}
+            options={loginRoles}
             onChange={setRole}
           />
           <DialogFooter>

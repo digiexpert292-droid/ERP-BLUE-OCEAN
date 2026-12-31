@@ -116,6 +116,22 @@ export function isAdmin(ctx: Context): boolean {
   return ctx.viewer?.role === "super_admin" || ctx.viewer?.role === "admin"
 }
 
+/**
+ * Whether the viewer may hand out or take away access: roles, permissions,
+ * trainer switches and login invites. Only a super admin or admin may, even
+ * when someone else was given full access to "Users & roles".
+ */
+export async function canManageAccess(ctx: Context): Promise<boolean> {
+  return isAdmin(ctx) && (await canDo(ctx, "users", "full"))
+}
+
+export async function requireAccessManager(ctx: Context): Promise<void> {
+  if (!(await canManageAccess(ctx))) {
+    requireViewer(ctx)
+    throw new AccessError("FORBIDDEN")
+  }
+}
+
 export async function requirePermission(
   ctx: Context,
   module: ModuleKey,

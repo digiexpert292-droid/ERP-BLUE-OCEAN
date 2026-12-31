@@ -6,6 +6,7 @@ import { prisma } from "@/server/db/prisma"
 import { resetDb } from "@/test/db-reset"
 import { listMembers } from "@/server/modules/access/members"
 import { sendInviteFor } from "@/server/modules/access/invites"
+import { createRoleFor } from "@/server/modules/access/roles"
 import { loadPeople } from "@/server/modules/hr/people"
 import { makeMember } from "@/test/factories"
 import {
@@ -119,6 +120,35 @@ describe("staff", () => {
       ok: false,
       fieldErrors: { phone: ["Someone here already uses this phone."] },
     })
+  })
+
+  it("gives a login with one of the institute's own roles", async () => {
+    await createRoleFor(admin, {
+      name: "Librarian",
+      description: "",
+      base: "front_desk",
+    })
+    const res = await createStaffFor(admin, {
+      ...member,
+      loginRole: "custom_librarian",
+    })
+    expect(res).toMatchObject({ ok: true, data: { role: "Librarian" } })
+    if (!res.ok) return
+    expect(await getStaffMember(admin, res.data.id)).toMatchObject({
+      login: "Librarian",
+    })
+    for (const loginRole of ["super_admin", "trainer", "nobody"])
+      expect(
+        await createStaffFor(admin, {
+          ...member,
+          email: "y@example.com",
+          phone: "+92 302 1112223",
+          loginRole,
+        }),
+      ).toMatchObject({
+        ok: false,
+        fieldErrors: { loginRole: [expect.any(String)] },
+      })
   })
 
   it("marks a contract ending within 30 days", async () => {

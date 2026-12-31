@@ -33,13 +33,20 @@ export function appUrl(path: string): string {
   return `${base}${path}`
 }
 
+export type InviteLink = {
+  url: string
+  /** The address the invite is for. */
+  email: string
+  emailed: boolean
+  /** Why the email did not go: no email service here, or the service's reason. */
+  problem: "off" | { reason: string } | null
+}
+
 /**
  * Makes a fresh invite link for an invited login (the old link stops
  * working) and emails it. Returns the link so the office can also share it.
  */
-export async function issueInvite(
-  userId: string,
-): Promise<{ url: string; emailed: boolean }> {
+export async function issueInvite(userId: string): Promise<InviteLink> {
   const login = await prisma.user.findUnique({
     where: { id: userId },
     select: {
@@ -90,7 +97,17 @@ export async function issueInvite(
   })
   if (process.env.NODE_ENV === "development")
     console.info(`[dev] invite link for ${login.email}: ${url}`)
-  return { url, emailed: sent.status === "SENT" }
+  return {
+    url,
+    email: login.email,
+    emailed: sent.status === "SENT",
+    problem:
+      sent.status === "SENT"
+        ? null
+        : sent.status === "LOGGED"
+          ? "off"
+          : { reason: sent.error ?? "unknown error" },
+  }
 }
 
 /** The invite stored for this token, if it is still open. */

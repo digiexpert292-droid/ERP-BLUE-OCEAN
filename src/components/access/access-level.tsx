@@ -65,9 +65,9 @@ export function AccessLevelSelect({
     return (
       <span
         className="inline-flex items-center gap-1"
-        title="Super Admin always has full access"
+        title="This can't be changed here"
       >
-        <AccessBadge level="full" />
+        <AccessBadge level={value === "default" ? roleDefault! : value} />
         <Lock className="size-3 text-muted-foreground" />
       </span>
     )
@@ -120,12 +120,15 @@ export function AccessLevelSelect({
 
 type TrainerSwitchListProps = {
   values: Record<TrainerPermissionKey, boolean>
+  /** Shown but not changeable. */
+  disabled?: boolean
   onChange: (key: TrainerPermissionKey, value: boolean) => void
 }
 
 /** The 13 per-trainer switches from the plan, each with its usage hint. */
 export function TrainerSwitchList({
   values,
+  disabled,
   onChange,
 }: TrainerSwitchListProps) {
   return (
@@ -141,6 +144,7 @@ export function TrainerSwitchList({
           <Switch
             id={`sw-${p.key}`}
             checked={values[p.key]}
+            disabled={disabled}
             onCheckedChange={(checked) => onChange(p.key, checked)}
           />
         </li>

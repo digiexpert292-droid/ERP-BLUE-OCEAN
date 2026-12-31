@@ -222,6 +222,28 @@ describe("trainers", () => {
     expect(profile?.switches).not.toHaveProperty("unknown")
   })
 
+  it("lets HR add a trainer but not choose or change permissions", async () => {
+    const hr = await buildContext({ authUserId: await makeMember("hr") })
+    const res = await createTrainerFor(hr, {
+      ...details,
+      switches: { "results.publish": true },
+      batchIds: [],
+    })
+    if (!res.ok) throw new Error(res.error)
+    expect(
+      await setTrainerSwitchesFor(hr, {
+        trainerId: res.data.id,
+        switches: { "results.publish": true },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: "You don't have permission to do this.",
+    })
+    expect(
+      (await getTrainer(admin, res.data.id))?.switches["results.publish"],
+    ).toBe(false)
+  })
+
   it("assigns co-trainers and passes the main role on when the main one leaves", async () => {
     const first = await addTrainer({ batchIds: [batchId] })
     const second = await addTrainer({
