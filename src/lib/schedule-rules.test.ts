@@ -25,16 +25,30 @@ const slot = (over: Partial<SlotLike> = {}): SlotLike => ({
 describe("findClashes", () => {
   it("finds a batch, room and trainer clash for an overlapping class", () => {
     const clashes = findClashes(
-      slot({ id: undefined, start: "10:00", end: "12:00" }),
-      [slot()],
+      slot({ id: undefined, batchId: "b2", start: "10:00", end: "12:00" }),
+      [slot({ trainers: ["Ali Raza"] })],
     )
     expect(clashes).toEqual([
       {
-        kind: "Batch",
-        detail: "Batch already has a class: C1 · Mon 09:00–11:00",
+        kind: "Room",
+        detail: "Room not available: Lab 2 is in use (C1 · Mon 09:00–11:00)",
       },
-      { kind: "Room", detail: "Lab 2 is booked: C1 · Mon 09:00–11:00" },
-      { kind: "Trainer", detail: "Trainer is teaching: C1 · Mon 09:00–11:00" },
+      {
+        kind: "Trainer",
+        detail:
+          "Trainer not available: Ali Raza is teaching (C1 · Mon 09:00–11:00)",
+      },
+    ])
+    expect(
+      findClashes(slot({ id: undefined, start: "10:00", end: "12:00" }), [
+        slot(),
+      ]),
+    ).toEqual([
+      {
+        kind: "Batch",
+        detail:
+          "Time not available: this batch already has a class (C1 · Mon 09:00–11:00)",
+      },
     ])
   })
 

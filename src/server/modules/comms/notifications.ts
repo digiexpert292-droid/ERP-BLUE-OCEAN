@@ -356,7 +356,8 @@ const daysBetween = (from: string, to: string) =>
   )
 
 /**
- * Fee instalments due in 3 days or today, fees overdue (every 7 days),
+ * Fee instalments due in 3 days or today, fees overdue (every 7 days), to
+ * the student and to guardians with portal access;
  * assignments due tomorrow and not handed in, and attendance below 75%.
  * Safe to run more than once a day: each (rule, item, person, day) sends once.
  */
@@ -371,7 +372,6 @@ export async function runDailyReminders(tenantId: string, today: string) {
       dueOn: { lte: new Date(addDays(today, 3)) },
       invoice: {
         status: { in: ["ISSUED", "PARTIAL", "OVERDUE"] },
-        student: { userId: { not: null } },
       },
     },
     select: {
@@ -379,29 +379,60 @@ export async function runDailyReminders(tenantId: string, today: string) {
       dueOn: true,
       amount: true,
       paid: true,
-      invoice: { select: { student: { select: { userId: true } } } },
+      lateFee: true,
+      invoice: {
+        select: {
+          currency: true,
+          student: {
+            select: {
+              name: true,
+              userId: true,
+              guardians: {
+                where: { portalAccess: true },
+                select: { guardian: { select: { userId: true } } },
+              },
+            },
+          },
+        },
+      },
     },
   })
   for (const i of open) {
     const due = isoDate(i.dueOn)
-    const owed = Number(i.amount) - Number(i.paid)
+    const owed = Number(i.amount) + Number(i.lateFee) - Number(i.paid)
     if (owed <= 0) continue
-    const values = { amount: formatMoney(owed), due_date: formatDate(due) }
-    const userIds = [i.invoice.student.userId!]
-    if (due === today || due === addDays(today, 3))
-      sent.fees += await sendRule(db, tenantId, "fee-due", {
-        userIds,
+    const key: RuleKey | null =
+      due === today || due === addDays(today, 3)
+        ? "fee-due"
+        : due < today && daysBetween(due, today) % 7 === 0
+          ? "fee-overdue"
+          : null
+    if (!key) continue
+    const { student, currency } = i.invoice
+    const values = {
+      student_name: student.name,
+      amount: formatMoney(owed, currency),
+      due_date: formatDate(due),
+    }
+    const guardians = student.guardians.map((g) => g.guardian.userId)
+    let count = 0
+    for (const [userIds, link] of [
+      [[student.userId], "/student/fees"],
+      [guardians, "/parent/fees"],
+    ] as const)
+      count += await sendRule(db, tenantId, key, {
+        userIds: userIds.flatMap((id) => id ?? []),
         values,
-        link: "/student/fees",
-        once: `fee-due:${i.id}:${today}`,
+        link,
+        once: `${key}:${i.id}:${today}`,
       })
-    else if (due < today && daysBetween(due, today) % 7 === 0)
-      sent.overdue += await sendRule(db, tenantId, "fee-overdue", {
-        userIds,
-        values,
-        link: "/student/fees",
-        once: `fee-overdue:${i.id}:${today}`,
-      })
+    if (!count) continue
+    await db.instalment.update({
+      where: { id: i.id },
+      data: { remindedAt: new Date() },
+    })
+    if (key === "fee-due") sent.fees += count
+    else sent.overdue += count
   }
 
   // Assignments due tomorrow that a student has not handed in.

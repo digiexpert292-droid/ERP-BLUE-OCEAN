@@ -426,12 +426,15 @@ export function RefundsManager({
   invoices,
   canDecide,
   today,
+  cashDate,
 }: {
   rows: RefundRow[]
   invoices: AdjustableInvoice[]
   canDecide: boolean
   /** Campus date, used as the paid-out date. */
   today: string
+  /** The paid-out date for cash: tomorrow once the viewer has closed today. */
+  cashDate: string
 }) {
   const router = useRouter()
   const [view, setView] = useState<RefundLabel | "All">("Pending")
@@ -442,17 +445,15 @@ export function RefundsManager({
 
   const markPaid = (r: RefundRow) =>
     startPaying(async () => {
-      const result = await markRefundPaid({
-        refundId: r.id,
-        method: r.method ?? "Bank transfer",
-        paidOn: today,
-      })
+      const method = r.method ?? "Bank transfer"
+      const paidOn = method === "Cash" ? cashDate : today
+      const result = await markRefundPaid({ refundId: r.id, method, paidOn })
       if (!result.ok) {
         toast.error(result.error)
         return
       }
       toast.success(`${r.number} marked paid`, {
-        description: `${formatMoney(r.amount, r.currency)} to ${r.student}.`,
+        description: `${formatMoney(r.amount, r.currency)} to ${r.student}${paidOn > today ? `, dated ${formatDate(paidOn)} because you closed today` : ""}.`,
       })
       router.refresh()
     })

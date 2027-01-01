@@ -135,6 +135,8 @@ export type UninvoicedEnrolment = {
   id: string
   batch: string
   course: string
+  student: { id: string; studentNo: string; name: string }
+  /** The course's active fee plans; empty until one is set up. */
   plans: { value: string; label: string }[]
 }
 
@@ -142,16 +144,25 @@ export type UninvoicedEnrolment = {
  * A student's enrolments that never got an invoice although their course now
  * has an active fee plan, e.g. enrolled before the plan was set up.
  */
-export async function uninvoicedEnrolments(
+export const uninvoicedEnrolments = async (ctx: Context, studentId: string) =>
+  (await unbilledEnrolments(ctx, studentId)).filter((e) => e.plans.length)
+
+/** Enrolments with no invoice, their course having a fee plan or not. */
+export async function unbilledEnrolments(
   ctx: Context,
-  studentId: string,
+  studentId?: string,
 ): Promise<UninvoicedEnrolment[]> {
   await requirePermission(ctx, "fees", "full")
   const rows = await ctx.db.enrolment.findMany({
-    where: { studentId, ...seated, invoice: { is: null } },
+    where: {
+      ...(studentId ? { studentId } : {}),
+      ...seated,
+      invoice: { is: null },
+    },
     orderBy: { enrolledOn: "asc" },
     select: {
       id: true,
+      student: { select: { id: true, studentNo: true, name: true } },
       batch: {
         select: {
           code: true,
@@ -169,14 +180,13 @@ export async function uninvoicedEnrolments(
       },
     },
   })
-  return rows
-    .filter((e) => e.batch.course.feePlans.length)
-    .map((e) => ({
-      id: e.id,
-      batch: e.batch.code,
-      course: e.batch.course.name,
-      plans: e.batch.course.feePlans.map(planChoice),
-    }))
+  return rows.map((e) => ({
+    id: e.id,
+    batch: e.batch.code,
+    course: e.batch.course.name,
+    student: e.student,
+    plans: e.batch.course.feePlans.map(planChoice),
+  }))
 }
 
 export const enrolmentInvoiceSchema = z.object({

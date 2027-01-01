@@ -101,6 +101,7 @@ const adminNav: NavGroup[] = [
           { title: "Holidays", href: "/admin/holidays" },
         ],
       },
+      { title: "My leave & pay", href: "/admin/my-leave", icon: CalendarCheck },
     ],
   },
   {

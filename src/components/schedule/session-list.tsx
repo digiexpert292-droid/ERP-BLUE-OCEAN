@@ -63,6 +63,9 @@ export function SessionList({
               )}
               <p className="truncate text-xs text-muted-foreground">
                 {s.batch} · {s.room}
+                {attendanceAction && s.status === "Completed" && !s.marked && (
+                  <span className="text-warning"> · Attendance not marked</span>
+                )}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">

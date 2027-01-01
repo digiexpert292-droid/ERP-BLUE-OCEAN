@@ -39,7 +39,7 @@ async function Content({ params }: { params: Promise<{ month: string }> }) {
       </div>
       <PageHeader
         title={`Payroll · ${monthName(month)}`}
-        description={`Salary plus contract allowances; full-time trainers get extra pay above ${TEACHING_LOAD} h; visiting trainers are paid hours × rate (10% withholding). Unpaid leave is deducted at salary ÷ ${SALARY_DAYS} per day.`}
+        description={`Salary plus contract allowances; full-time trainers get extra pay above ${TEACHING_LOAD} h; visiting trainers are paid hours × rate (10% withholding). Unpaid leave is deducted at salary ÷ ${SALARY_DAYS} per day; someone who joined during the month is paid from their joining date.`}
       />
       <PayrollRunView
         month={month}

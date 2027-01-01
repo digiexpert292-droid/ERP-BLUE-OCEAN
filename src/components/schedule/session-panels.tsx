@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   CalendarClock,
   CheckCircle2,
+  Lock,
   Save,
   XCircle,
 } from "lucide-react"
@@ -37,12 +38,15 @@ export function ClassRecordPanel({
   recordingUrl,
   notes,
   editable,
+  switchedOff,
 }: {
   sessionId: string
   topic: string
   recordingUrl: string | null
   notes: string | null
   editable: boolean
+  /** The viewer may never change these, so say why the fields are closed. */
+  switchedOff?: boolean
 }) {
   const router = useRouter()
   const [title, setTitle] = useState(topic)
@@ -76,6 +80,12 @@ export function ClassRecordPanel({
     <Card>
       <CardContent className="grid gap-4">
         <h2 className="font-semibold">Recording & notes</h2>
+        {switchedOff && (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Lock className="size-4 shrink-0" /> Changing class details is
+            switched off for your account.
+          </p>
+        )}
         <Field>
           <FieldLabel htmlFor="rec-topic">Topic</FieldLabel>
           <Input

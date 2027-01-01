@@ -315,4 +315,27 @@ describe("discounts, waivers and refunds", () => {
     await expect(listInvoices(student)).rejects.toThrow()
     await expect(listDiscounts(student)).rejects.toThrow()
   })
+
+  it("refuses a discount above the unpaid fee when it is asked for", async () => {
+    const ask = (percent: number) =>
+      requestDiscountFor(accounts, {
+        invoiceId,
+        kind: "Sibling",
+        percent,
+        reason: "Brother is enrolled",
+      })
+    await pay(50000)
+    expect(await ask(10)).toMatchObject({
+      ok: false,
+      fieldErrors: { percent: ["This discount is more than the unpaid fee."] },
+    })
+    expect((await ask(9)).ok).toBe(true)
+    await pay(5000)
+    expect(await ask(1)).toMatchObject({
+      ok: false,
+      fieldErrors: {
+        percent: ["This invoice has no unpaid fee left to discount."],
+      },
+    })
+  })
 })

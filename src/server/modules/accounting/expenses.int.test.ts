@@ -14,7 +14,7 @@ import {
   voidExpenseFor,
 } from "./expenses"
 import { listEntries, postVoucherFor } from "./journal"
-import { postEarlierFor } from "./postings"
+import { booksGap, postEarlierFor } from "./postings"
 
 const today = campusToday()
 const yy = today.slice(2, 4)
@@ -115,11 +115,14 @@ describe("expenses", () => {
   it("records without a chart and posts later, once", async () => {
     const e = await recordExpenseFor(admin, rent())
     expect(e).toMatchObject({ ok: true, data: { posted: false } })
+    expect(await booksGap(admin)).toMatchObject({ chart: false, expenses: 1 })
     await setUpStandardChartFor(admin)
+    expect(await booksGap(admin)).toMatchObject({ chart: true, expenses: 1 })
     expect(await postEarlierFor(admin)).toMatchObject({
       ok: true,
       data: { expenses: 1 },
     })
+    expect(await booksGap(admin)).toMatchObject({ expenses: 0 })
     expect(await postEarlierFor(admin)).toMatchObject({
       ok: true,
       data: { expenses: 0 },
@@ -134,5 +137,52 @@ describe("expenses", () => {
       ok: false,
       error: "You don't have permission to do this.",
     })
+  })
+
+  it("counts vendor bills and paid payroll in the month's spending", async () => {
+    await recordExpenseFor(admin, rent())
+    const { tenantId } = admin
+    const user = await prisma.user.findFirstOrThrow({ where: { tenantId } })
+    const vendor = await prisma.vendor.create({
+      data: { tenantId, name: "Paper House", payableAccount: "2100" },
+    })
+    await prisma.bill.create({
+      data: {
+        tenantId,
+        vendorId: vendor.id,
+        number: "PH-1",
+        date: new Date(today),
+        due: new Date(today),
+        lines: [],
+        total: 7000,
+      },
+    })
+    const run = await prisma.payrollRun.create({
+      data: {
+        tenantId,
+        month: new Date(`${today.slice(0, 7)}-01`),
+        status: "APPROVED",
+        payslips: {
+          create: {
+            tenantId,
+            number: "PS-1",
+            userId: user.id,
+            payBasis: "MONTHLY",
+            basic: 50000,
+            adjustments: [],
+            tax: 2000,
+            gross: 50000,
+            net: 48000,
+          },
+        },
+      },
+    })
+    const month = today.slice(0, 7)
+    expect(await spentInMonth(admin, month)).toBe(52000)
+    await prisma.payrollRun.update({
+      where: { id: run.id },
+      data: { status: "PAID", paidOn: new Date(today) },
+    })
+    expect(await spentInMonth(admin, month)).toBe(102000)
   })
 })

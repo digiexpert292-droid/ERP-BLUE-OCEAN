@@ -19,7 +19,7 @@ import type { Context } from "@/server/context/context"
 import type { TenantDb, TenantTx } from "@/server/db/tenant-scope"
 import { AccessError, canDo } from "@/server/guards/guards"
 import { deliverAfterCommit, notifyUsers } from "@/server/modules/comms/deliver"
-import { dateOf, isoDay, latestContracts, loadPeople } from "./people"
+import { contractsOn, dateOf, isoDay, loadPeople, ownHrLinks } from "./people"
 import { runSelfAction } from "./self"
 
 // Leave for the calendar year (Call 4). People apply for and cancel their
@@ -68,8 +68,8 @@ async function balancesFor(
   userId: string,
   year: string,
 ): Promise<LeaveBalance[]> {
-  const [contracts, rows] = await Promise.all([
-    latestContracts(db, [userId]),
+  const [{ current, next }, rows] = await Promise.all([
+    contractsOn(db, campusToday(), [userId]),
     db.leaveRequest.findMany({
       where: {
         userId,
@@ -82,7 +82,9 @@ async function balancesFor(
       select: { type: true, status: true, days: true },
     }),
   ])
-  const policy = policyFrom(contracts.get(userId)?.leavePolicy)
+  const policy = policyFrom(
+    (current.get(userId) ?? next.get(userId))?.leavePolicy,
+  )
   return (Object.keys(policy) as PaidLeaveType[]).map((type) => {
     const sum = (status: string) =>
       rows
@@ -150,7 +152,7 @@ export async function leaveRows(ctx: Context): Promise<LeaveRow[]> {
       decidedBy: { select: { name: true } },
     },
   })
-  const people = await loadPeople(ctx.db)
+  const people = await loadPeople(ctx.db, { left: true })
   const year = campusToday().slice(0, 4)
   const balances = new Map<string, Record<string, number>>()
   for (const id of new Set(rows.map((r) => r.userId)))
@@ -293,7 +295,10 @@ export const decideSchema = z.object({
   note: z.string().trim().max(255).optional(),
 })
 
-/** HR approves or rejects a pending request; the requester is told by portal and email. */
+/**
+ * HR approves or rejects a pending request, never their own; the requester is
+ * told by portal and email.
+ */
 export async function decideLeaveFor(
   ctx: Context,
   raw: unknown,
@@ -327,6 +332,10 @@ export async function decideLeaveFor(
         },
       })
       if (!leave) throw new ActionError("This request no longer exists.")
+      if (leave.userId === ctx.viewer!.membershipId)
+        throw new ActionError(
+          "You can't decide your own leave. Ask an admin or someone else in HR.",
+        )
       const done = await tx.leaveRequest.updateMany({
         where: { id: leave.id, status: "PENDING" },
         data: {
@@ -344,7 +353,7 @@ export async function decideLeaveFor(
         type: "Leave",
         title: `Your ${typeLabel[leave.type]!.toLowerCase()} leave was ${word}`,
         detail: `${dates}${input.note ? ` — ${input.note}` : ""}`,
-        link: "/trainer/leave-pay",
+        link: (await ownHrLinks(tx, [leave.userId]))(leave.userId),
         channels: ["Portal", "Email"],
         source: "Leave",
         sourceId: leave.id,
@@ -397,22 +406,36 @@ export function cancelLeaveFor(
   )
 }
 
-/** Approved unpaid leave days that start in a month, per user. */
+/**
+ * Approved unpaid leave days that fall in a month, per user. Leave that runs
+ * into the next month is split: each month's payroll takes its own days.
+ */
 export async function unpaidDaysIn(db: Db, month: string) {
-  const rows = await db.leaveRequest.findMany({
-    where: {
-      type: "UNPAID",
-      status: "APPROVED",
-      fromDate: {
-        gte: dateOf(monthStart(month)),
-        lte: dateOf(monthEnd(month)),
+  const first = monthStart(month)
+  const last = monthEnd(month)
+  const [rows, holidays] = await Promise.all([
+    db.leaveRequest.findMany({
+      where: {
+        type: "UNPAID",
+        status: "APPROVED",
+        fromDate: { lte: dateOf(last) },
+        toDate: { gte: dateOf(first) },
       },
-    },
-    select: { userId: true, days: true },
-  })
+      select: { userId: true, fromDate: true, toDate: true },
+    }),
+    holidayDates(db, first, last),
+  ])
   const days = new Map<string, number>()
-  for (const r of rows)
-    days.set(r.userId, (days.get(r.userId) ?? 0) + Number(r.days))
+  for (const r of rows) {
+    const from = isoDay(r.fromDate)
+    const to = isoDay(r.toDate)
+    const n = countWorkingDays(
+      from < first ? first : from,
+      to > last ? last : to,
+      holidays,
+    )
+    days.set(r.userId, (days.get(r.userId) ?? 0) + n)
+  }
   return days
 }
 

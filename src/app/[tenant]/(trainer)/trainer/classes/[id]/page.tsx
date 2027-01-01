@@ -22,9 +22,10 @@ async function ClassContent({ params }: { params: Promise<{ id: string }> }) {
     <SessionDetail
       session={session}
       portal="trainer"
+      canTake={me.switches["attendance.take"]}
       canEditLate={me.switches["attendance.edit_late"]}
       canSchedule={me.switches["classes.schedule"]}
-      canEditLink={me.switches["lessons.manage"]}
+      canEditRecord={me.switches["lessons.manage"]}
     />
   )
 }

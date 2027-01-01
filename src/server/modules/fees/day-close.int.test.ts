@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { SEED_ACCOUNTS, seed } from "../../../../prisma/seed/seed"
-import { campusToday } from "@/lib/time"
+import { addDays, campusToday, formatDate } from "@/lib/time"
 import { buildContext, type Context } from "@/server/context/context"
 import { prisma } from "@/server/db/prisma"
 import {
@@ -16,8 +16,9 @@ import { createStudentFor } from "@/server/modules/students/students"
 import { resetDb } from "@/test/db-reset"
 import { makeMember } from "@/test/factories"
 import { decideFor, markRefundPaidFor, requestRefundFor } from "./adjustments"
+import { setUpStandardChartFor } from "@/server/modules/accounting/accounts"
 import { closeDayFor, dayCloseSummary, listDayCloses } from "./day-close"
-import { recordPaymentFor } from "./payments"
+import { recordPaymentFor, voidReceiptFor } from "./payments"
 import { createFeePlanFor } from "./plans"
 
 const today = campusToday()
@@ -238,5 +239,74 @@ describe("cashier day close", () => {
       ok: false,
       error: "You don't have permission to do this.",
     })
+  })
+
+  it("sends cash to the next day once the cashier has closed today", async () => {
+    await setUpStandardChartFor(admin)
+    const tomorrow = addDays(today, 1)
+    const take = (ctx: Context, extra: Record<string, unknown> = {}) =>
+      recordPaymentFor(ctx, {
+        invoiceId,
+        amount: 1000,
+        method: "Cash",
+        reference: "",
+        paidOn: today,
+        ...extra,
+      })
+    // Before the close: today only.
+    expect(await take(admin, { paidOn: tomorrow })).toMatchObject({
+      ok: false,
+      fieldErrors: { paidOn: ["The date received cannot be in the future."] },
+    })
+    expect((await take(admin, { amount: 6000 })).ok).toBe(true)
+    expect(
+      (await closeDayFor(admin, { date: today, countedCash: 6000 })).ok,
+    ).toBe(true)
+
+    const refused = `You already closed ${formatDate(today)}. Use ${formatDate(tomorrow)} for this cash.`
+    expect(await take(admin)).toMatchObject({
+      ok: false,
+      fieldErrors: { paidOn: [refused] },
+    })
+    const next = await take(admin, { paidOn: tomorrow })
+    if (!next.ok) throw new Error(next.error)
+    expect((await take(admin, { paidOn: addDays(today, 2) })).ok).toBe(false)
+    // Other methods, and a cashier who has not closed, still use today.
+    const bank = { method: "Bank transfer", reference: "HBL-1" }
+    expect((await take(admin, bank)).ok).toBe(true)
+    expect((await take(admin, { ...bank, paidOn: tomorrow })).ok).toBe(false)
+    const accounts = await buildContext({
+      authUserId: await makeMember("accounts"),
+    })
+    expect((await take(accounts)).ok).toBe(true)
+    // The closed day still counts what it counted.
+    expect((await dayCloseSummary(admin, today)).totals.expectedCash).toBe(6000)
+
+    // A cash refund follows the same rule.
+    const r = await requestRefundFor(accounts, {
+      invoiceId,
+      amount: 500,
+      method: "Cash",
+      reason: "Charged too much",
+    })
+    if (!r.ok) throw new Error(r.error)
+    await decideFor(admin, { kind: "refund", id: r.data.id, approve: true })
+    const payOut = (paidOn: string) =>
+      markRefundPaidFor(admin, { refundId: r.data.id, method: "Cash", paidOn })
+    expect(await payOut(today)).toMatchObject({
+      ok: false,
+      fieldErrors: { paidOn: [refused] },
+    })
+    expect((await payOut(tomorrow)).ok).toBe(true)
+
+    // A receipt dated tomorrow can still be voided today.
+    expect(
+      (
+        await voidReceiptFor(admin, {
+          paymentId: next.data.paymentId,
+          reason: "Wrong student",
+        })
+      ).ok,
+    ).toBe(true)
   })
 })

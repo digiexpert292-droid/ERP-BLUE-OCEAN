@@ -2,6 +2,7 @@ import { RecordPaymentDialog } from "@/components/finance/record-payment-dialog"
 import { campusToday } from "@/lib/time"
 import { getContext } from "@/server/context/context"
 import { canDo } from "@/server/guards/guards"
+import { cashDate } from "@/server/modules/fees/cash-day"
 import { payableInvoices } from "@/server/modules/fees/payments"
 
 /**
@@ -20,12 +21,16 @@ export async function RecordPaymentAction({
 }) {
   const ctx = await getContext()
   if (!(await canDo(ctx, "fees", "full"))) return null
-  const options = await payableInvoices(ctx, { invoiceId })
+  const [options, nextCashDate] = await Promise.all([
+    payableInvoices(ctx, { invoiceId }),
+    cashDate(ctx.db, ctx.viewer!.membershipId),
+  ])
   if (invoiceId && !options.length) return null
   return (
     <RecordPaymentDialog
       options={options}
       today={campusToday()}
+      cashDate={nextCashDate}
       defaultInvoiceId={invoiceId}
       size={size}
       variant={variant}

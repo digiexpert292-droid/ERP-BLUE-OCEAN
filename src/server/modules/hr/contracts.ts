@@ -15,10 +15,10 @@ import {
 import type { Context } from "@/server/context/context"
 import { requirePermission } from "@/server/guards/guards"
 import { parseKey } from "@/server/storage/rules"
-import { dateOf, isoDay, latestContracts, loadPeople } from "./people"
+import { contractsOn, dateOf, isoDay, loadPeople } from "./people"
 
-// Contracts: the terms payroll uses. Renewing adds a new row; earlier rows
-// stay as history. Permission row: "staff" (full to save).
+// Contracts: the terms payroll uses from their start date. Renewing adds a new
+// row; earlier rows stay as history. Permission row: "staff" (full to save).
 
 const kindLabel: Record<string, ContractKind> = {
   PERMANENT: "Permanent",
@@ -35,12 +35,21 @@ export async function listContracts(ctx: Context): Promise<ContractRow[]> {
   await requirePermission(ctx, "staff", "view")
   const today = campusToday()
   const people = await loadPeople(ctx.db)
-  const latest = await latestContracts(
+  const { current, next } = await contractsOn(
     ctx.db,
+    today,
     people.map((p) => p.id),
   )
   return people.map((p): ContractRow => {
-    const c = latest.get(p.id)
+    const stateNow = (end?: string) => {
+      const state = contractState({ end }, today)
+      // Already renewed: nothing to chase.
+      return state === "Ending soon" && next.has(p.id) ? "Active" : state
+    }
+    const later = next.get(p.id)
+    // A first contract that has not started yet is shown as it is.
+    const c = current.get(p.id) ?? later
+    const started = current.has(p.id)
     const end = c?.endDate ? isoDay(c.endDate) : undefined
     return {
       userId: p.id,
@@ -59,7 +68,17 @@ export async function listContracts(ctx: Context): Promise<ContractRow[]> {
       leave: policyFrom(c?.leavePolicy),
       bankAccount: p.bank,
       fileKey: c?.fileUrl ?? undefined,
-      state: c ? contractState({ end }, today) : "No contract",
+      state: !c ? "No contract" : started ? stateNow(end) : "Not started",
+      ...(later
+        ? {
+            next: {
+              start: isoDay(later.startDate),
+              payBasis: later.payBasis === "HOURLY" ? "Hourly" : "Monthly",
+              salary: later.salary ? Number(later.salary) : undefined,
+              rate: later.hourlyRate ? Number(later.hourlyRate) : undefined,
+            },
+          }
+        : {}),
     }
   })
 }

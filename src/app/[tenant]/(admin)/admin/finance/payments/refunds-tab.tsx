@@ -12,6 +12,7 @@ import {
   listRefunds,
   type RefundRow,
 } from "@/server/modules/fees/adjustments"
+import { cashDate } from "@/server/modules/fees/cash-day"
 
 const sum = (rows: RefundRow[]) =>
   rows.reduce((n, r) => n + toPkr(r.amount, r.currency), 0)
@@ -19,10 +20,11 @@ const sum = (rows: RefundRow[]) =>
 export async function RefundsTab() {
   const ctx = await getContext()
   const today = campusToday()
-  const [rows, invoices, canDecide] = await Promise.all([
+  const [rows, invoices, canDecide, nextCashDate] = await Promise.all([
     listRefunds(ctx),
     adjustableInvoices(ctx),
     canDo(ctx, "fees", "full"),
+    cashDate(ctx.db, ctx.viewer!.membershipId),
   ])
   return (
     <>
@@ -58,6 +60,7 @@ export async function RefundsTab() {
         invoices={invoices}
         canDecide={canDecide}
         today={today}
+        cashDate={nextCashDate}
       />
     </>
   )

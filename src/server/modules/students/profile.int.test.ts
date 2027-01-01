@@ -161,6 +161,25 @@ describe("student profile", () => {
       ok: false,
       fieldErrors: { email: ["A student with this email already exists."] },
     })
+
+    await makeMember("accounts")
+    const taken = {
+      ...details,
+      id: other.data.id,
+      email: "accounts@test.local",
+      cnic: "34101-7654321-2",
+      status: "Active",
+    }
+    expect(await updateStudentFor(admin, taken)).toMatchObject({
+      ok: false,
+      fieldErrors: { email: [expect.stringContaining("Accounts Officer")] },
+    })
+    // A student saved with such an email earlier can still be edited.
+    await prisma.student.update({
+      where: { id: other.data.id },
+      data: { email: "accounts@test.local" },
+    })
+    expect(await updateStudentFor(admin, taken)).toMatchObject({ ok: true })
   })
 
   it("adds a staff note with its author, newest first", async () => {

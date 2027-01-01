@@ -106,6 +106,7 @@ describe("students CSV import", () => {
 
   it("previews every problem: repeats, registered, unknown batch, full batch", async () => {
     await importStudentsFor(admin, rows(values(1)))
+    await makeMember("hr")
     const preview = await previewStudentImport(
       admin,
       rows(
@@ -117,6 +118,7 @@ describe("students CSV import", () => {
         values(5, { batch_code: "C1" }),
         values(6, { batch_code: "C1" }),
         values(7, { phone: "0300" }),
+        values(8, { email: "hr@test.local" }),
       ),
     )
     expect(preview.map((r) => r.errors)).toEqual([
@@ -128,6 +130,7 @@ describe("students CSV import", () => {
       [],
       ["Batch is full"],
       ["Enter a Pakistani number: +92 and 10 digits, e.g. +92 300 1234567"],
+      ["Email already belongs to a login here"],
     ])
   })
 

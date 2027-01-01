@@ -36,6 +36,8 @@ export type SlotLike = {
   /** Online rooms host many meetings at once, so they never clash. */
   roomOnline: boolean
   trainerIds: string[]
+  /** Their names, in the same order, to say who is busy. */
+  trainers?: string[]
   /** How the clashing class is described, e.g. "C1 · Mon 09:00–11:00". */
   label: string
 }
@@ -55,11 +57,14 @@ export function findClashes(
       !overlaps(candidate.start, candidate.end, s.start, s.end)
     )
       continue
-    if (s.batchId === candidate.batchId)
+    // The same batch says it all; its room and trainer are the same anyway.
+    if (s.batchId === candidate.batchId) {
       clashes.push({
         kind: "Batch",
-        detail: `Batch already has a class: ${s.label}`,
+        detail: `Time not available: this batch already has a class (${s.label})`,
       })
+      continue
+    }
     if (
       candidate.roomId &&
       s.roomId === candidate.roomId &&
@@ -67,12 +72,17 @@ export function findClashes(
     )
       clashes.push({
         kind: "Room",
-        detail: `${s.roomName} is booked: ${s.label}`,
+        detail: `Room not available: ${s.roomName} is in use (${s.label})`,
       })
-    if (s.trainerIds.some((t) => candidate.trainerIds.includes(t)))
+    const busy = s.trainerIds.flatMap((t, i) =>
+      candidate.trainerIds.includes(t)
+        ? [s.trainers?.[i] ?? "the trainer"]
+        : [],
+    )
+    if (busy.length)
       clashes.push({
         kind: "Trainer",
-        detail: `Trainer is teaching: ${s.label}`,
+        detail: `Trainer not available: ${busy.join(", ")} is teaching (${s.label})`,
       })
   }
   return clashes

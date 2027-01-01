@@ -1,4 +1,5 @@
 import "server-only"
+import { roles } from "@/lib/rbac"
 import { ActionError } from "@/server/actions/define-action"
 import type { TenantTx } from "@/server/db/tenant-scope"
 
@@ -52,9 +53,16 @@ export async function assertLoginEmailFree(
       ...(exceptUserId ? { id: { not: exceptUserId } } : {}),
       email: { equals: email, mode: "insensitive" },
     },
-    select: { id: true },
+    select: { status: true, role: { select: { key: true, label: true } } },
   })
-  if (clash) throw fieldError("email", "This email already has a login here.")
+  if (!clash) return
+  const owner = hasLogin(clash)
+    ? `${roles.find((r) => r.key === clash.role.key)?.label ?? clash.role.label} login`
+    : "staff member"
+  throw fieldError(
+    "email",
+    `This email is already used here (${owner}). Use another email.`,
+  )
 }
 
 /**

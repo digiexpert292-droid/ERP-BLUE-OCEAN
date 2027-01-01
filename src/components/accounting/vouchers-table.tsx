@@ -23,6 +23,7 @@ import { StatusBadge } from "@/components/shared/status-badge"
 import { Amount, sourceTone } from "@/components/accounting/shared"
 import { VoucherPrint } from "@/components/accounting/voucher-print"
 import {
+  reversalBlock,
   voucherKinds,
   type Account,
   type EntrySource,
@@ -212,26 +213,29 @@ export function VouchersTable({
                 />
               </div>
               <SheetFooter className="flex-row flex-wrap justify-end border-t">
-                {canEdit &&
-                  viewing.sourceLabel !== "Year close" &&
-                  !viewing.reversedBy && (
-                    <>
-                      <Input
-                        aria-label="Reason for the reversal"
-                        placeholder="Reason for the reversal"
-                        className="w-56"
-                        value={reason}
-                        onChange={(e) => setReason(e.target.value)}
-                      />
-                      <Button
-                        variant="outline"
-                        disabled={reason.trim().length < 3 || saving}
-                        onClick={() => reverse(viewing)}
-                      >
-                        <Undo2 /> Reverse
-                      </Button>
-                    </>
-                  )}
+                {canEdit && !viewing.reversedBy && reversalBlock(viewing) && (
+                  <p className="w-full text-sm text-muted-foreground">
+                    {reversalBlock(viewing)}
+                  </p>
+                )}
+                {canEdit && !viewing.reversedBy && !reversalBlock(viewing) && (
+                  <>
+                    <Input
+                      aria-label="Reason for the reversal"
+                      placeholder="Reason for the reversal"
+                      className="w-56"
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                    <Button
+                      variant="outline"
+                      disabled={reason.trim().length < 3 || saving}
+                      onClick={() => reverse(viewing)}
+                    >
+                      <Undo2 /> Reverse
+                    </Button>
+                  </>
+                )}
                 <PrintButton targetId="voucher-print" />
               </SheetFooter>
             </>

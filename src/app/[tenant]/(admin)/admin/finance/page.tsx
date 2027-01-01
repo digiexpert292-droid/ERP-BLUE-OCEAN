@@ -20,6 +20,8 @@ import {
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
+import { BooksBehind } from "@/components/finance/books-behind"
+import { MissingInvoices } from "@/components/finance/missing-invoices"
 import { PaymentsTable } from "@/components/finance/finance-tables"
 import { IncomeExpenseChart } from "@/components/finance/finance-charts"
 import { RecordPaymentAction } from "@/components/finance/record-payment-action"
@@ -28,7 +30,9 @@ import { campusToday } from "@/lib/time"
 import { getContext } from "@/server/context/context"
 import { canDo } from "@/server/guards/guards"
 import { spentInMonth } from "@/server/modules/accounting/expenses"
+import { booksGap } from "@/server/modules/accounting/postings"
 import { monthlyIncomeExpense } from "@/server/modules/accounting/statements"
+import { unbilledEnrolments } from "@/server/modules/enrolments/enrolments"
 import { financeOverview } from "@/server/modules/fees/stats"
 
 export const metadata: Metadata = { title: "Finance" }
@@ -40,9 +44,16 @@ async function Overview() {
   const f = await financeOverview(ctx, month)
   // Spending only for viewers with expense access (the front desk has none).
   const seeBooks = await canDo(ctx, "expenses", "view")
-  const [spent, months] = seeBooks
-    ? await Promise.all([spentInMonth(ctx, month), monthlyIncomeExpense(ctx)])
-    : [null, null]
+  const [spent, months, gap] = seeBooks
+    ? await Promise.all([
+        spentInMonth(ctx, month),
+        monthlyIncomeExpense(ctx),
+        booksGap(ctx),
+      ])
+    : [null, null, null]
+  const unbilled = (await canDo(ctx, "fees", "full"))
+    ? await unbilledEnrolments(ctx)
+    : []
   const change = f.collectedLastMonth
     ? Math.round(
         ((f.collected - f.collectedLastMonth) / f.collectedLastMonth) * 100,
@@ -90,7 +101,9 @@ async function Overview() {
           value={spent === null ? "—" : formatMoney(spent)}
           icon={TrendingDown}
           tone="danger"
-          hint={spent === null ? "no expense access" : "expenses and payroll"}
+          hint={
+            spent === null ? "no expense access" : "expenses, bills and payroll"
+          }
         />
         <StatCard
           label="Outstanding dues"
@@ -127,6 +140,7 @@ async function Overview() {
             </Button>
           </CardHeader>
           <CardContent>
+            {gap && <BooksBehind gap={gap} />}
             {months ? (
               <IncomeExpenseChart data={months} />
             ) : (
@@ -185,6 +199,22 @@ async function Overview() {
           </CardContent>
         </Card>
       </div>
+
+      {unbilled.length > 0 && (
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle>
+              Students without an invoice ({unbilled.length})
+            </CardTitle>
+            <CardDescription>
+              Enrolled, but no fee has been billed, so they are not in the dues.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="max-h-96 overflow-y-auto">
+            <MissingInvoices enrolments={unbilled} showStudent />
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="gap-0 py-0">
         <div className="flex items-center justify-between gap-2 border-b p-4">

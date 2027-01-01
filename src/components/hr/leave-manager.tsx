@@ -256,7 +256,12 @@ export function LeaveManager({
                     Cancel request
                   </Button>
                 )}
-                {canDecide && !self && r.status === "Pending" && (
+                {canDecide && !self && r.isOwn && r.status === "Pending" && (
+                  <p className="self-center text-xs text-muted-foreground">
+                    Someone else must decide your own leave.
+                  </p>
+                )}
+                {canDecide && !self && !r.isOwn && r.status === "Pending" && (
                   <>
                     <Button
                       size="sm"

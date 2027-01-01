@@ -21,7 +21,7 @@ import { Progress } from "@/components/ui/progress"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { SessionList } from "@/components/schedule/session-list"
-import { addDays, campusToday, formatDate } from "@/lib/time"
+import { addDays, campusInstant, campusToday, formatDate } from "@/lib/time"
 import { getContext } from "@/server/context/context"
 import { trainerLearning } from "@/server/modules/lms/stats"
 import { batchRates } from "@/server/modules/schedule/attendance-stats"
@@ -35,7 +35,7 @@ async function TrainerTodayContent() {
   const TODAY = campusToday()
   // Only the signed-in trainer's own batches (scoped on the server).
   const [mine, me, rates, work] = await Promise.all([
-    listSessions(ctx, { from: TODAY, to: addDays(TODAY, 6) }),
+    listSessions(ctx, { from: addDays(TODAY, -1), to: addDays(TODAY, 6) }),
     getOwnTrainer(ctx),
     batchRates(ctx),
     trainerLearning(ctx),
@@ -44,9 +44,23 @@ async function TrainerTodayContent() {
   const nextDays = mine.filter(
     (s) => s.date > TODAY && s.status !== "Cancelled",
   )
-  const toMark = today.filter(
-    (s) => (s.status === "Completed" || s.status === "Live") && s.marked === 0,
+  // A trainer may mark a class until 24 hours after it ends, so yesterday's
+  // unmarked classes stay here until then.
+  const dayAgo = new Date().getTime() - 24 * 3_600_000
+  const late = mine.filter(
+    (s) =>
+      s.date < TODAY &&
+      s.status === "Completed" &&
+      s.marked === 0 &&
+      campusInstant(s.date, s.end).getTime() > dayAgo,
   )
+  const toMark = [
+    ...late,
+    ...today.filter(
+      (s) =>
+        (s.status === "Completed" || s.status === "Live") && s.marked === 0,
+    ),
+  ]
   const next = today.find((s) => s.status === "Scheduled") ?? nextDays[0]
   const batches = me?.batches ?? []
   const unmarked = work.submissions + work.writtenAnswers
@@ -120,6 +134,24 @@ async function TrainerTodayContent() {
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
         <div className="grid gap-4 lg:col-span-2">
+          {late.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Attendance still to mark</CardTitle>
+                <CardDescription>
+                  Mark it within 24 hours of the end of the class.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <SessionList
+                  sessions={late}
+                  hrefBase="/trainer/classes"
+                  showDate
+                  attendanceAction
+                />
+              </CardContent>
+            </Card>
+          )}
           <Card>
             <CardHeader>
               <CardTitle>My classes today</CardTitle>

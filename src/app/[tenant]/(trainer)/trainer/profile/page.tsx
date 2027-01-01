@@ -9,13 +9,19 @@ import { InfoList, SectionTitle } from "@/components/shared/info-list"
 import { ProfileHeader } from "@/components/shared/profile-header"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { formatMoney } from "@/lib/format"
+import { campusToday } from "@/lib/time"
 import { getContext } from "@/server/context/context"
+import { myHoursTaught } from "@/server/modules/hr/attendance"
 import { getOwnTrainer } from "@/server/modules/trainers/trainers"
 
 export const metadata: Metadata = { title: "My profile" }
 
 async function Profile() {
-  const t = await getOwnTrainer(await getContext())
+  const ctx = await getContext()
+  const [t, hours] = await Promise.all([
+    getOwnTrainer(ctx),
+    myHoursTaught(ctx, [campusToday().slice(0, 7)]),
+  ])
   if (!t)
     return (
       <EmptyState
@@ -52,7 +58,10 @@ async function Profile() {
                     ? `${formatMoney(t.monthlySalary)} / month`
                     : `${formatMoney(t.ratePerHour)} / hour`,
                 },
-                { label: "Hours this month", value: "—" },
+                {
+                  label: "Hours this month",
+                  value: `${hours[0]?.hours ?? 0} h`,
+                },
                 { label: "Joined", value: t.joined },
                 { label: "City", value: t.city || "—" },
               ]}

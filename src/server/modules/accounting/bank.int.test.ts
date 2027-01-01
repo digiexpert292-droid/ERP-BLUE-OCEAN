@@ -94,6 +94,21 @@ describe("bank reconciliation", () => {
     })
   })
 
+  it("keeps two equal rows of one day, and skips them the second time", async () => {
+    const fee = { date: day(3), description: "SMS FEE", amount: -25 }
+    const load = (rows: unknown[]) =>
+      importStatementFor(admin, { accountCode: bank, rows })
+    expect(await load([fee, fee])).toMatchObject({
+      data: { added: 2, skipped: 0 },
+    })
+    expect(await load([fee, fee])).toMatchObject({
+      data: { added: 0, skipped: 2 },
+    })
+    expect(await load([fee, fee, fee])).toMatchObject({
+      data: { added: 1, skipped: 2 },
+    })
+  })
+
   it("posts the bank's charges once", async () => {
     await importStatementFor(admin, { accountCode: bank, rows: statement })
     expect(

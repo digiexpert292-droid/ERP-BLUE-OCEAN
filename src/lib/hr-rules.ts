@@ -1,4 +1,4 @@
-import { addDays, weekdayIndex } from "@/lib/time"
+import { addDays, formatDate, weekdayIndex } from "@/lib/time"
 
 // Pure HR rules and types, safe to import in client components (no data).
 
@@ -101,7 +101,7 @@ export const hoursBetween = (checkIn: string, checkOut: string) =>
 // ---------- Contracts ----------
 
 export type ContractKind = "Permanent" | "Fixed term" | "Visiting"
-export type ContractState = "Active" | "Ending soon" | "Expired"
+export type ContractState = "Active" | "Ending soon" | "Expired" | "Not started"
 
 export const contractState = (
   c: { end?: string },
@@ -119,7 +119,12 @@ export const contractState = (
 
 export type PayrollStatus = "Draft" | "Approved" | "Paid"
 
-export type PayLine = { label: string; amount: number }
+export type PayLine = {
+  label: string
+  amount: number
+  /** Stored payslips only, on a zero line: first paid day of a new joiner. */
+  from?: string
+}
 
 export type Payslip = {
   number: string
@@ -133,6 +138,10 @@ export type Payslip = {
   gross: number
   tax: number
   net: number
+  /** First paid day, when the person joined during this month. */
+  from?: string
+  /** The account the payslip was made for; "" when none was on file. */
+  bank?: string
   daysWorked?: number
   late?: number
 }
@@ -164,7 +173,27 @@ export const SALARY_DAYS = 26
 
 const money = (n: number) => n.toLocaleString("en-US")
 
-/** One month's pay for one person, in whole rupees. */
+/** The basic salary line; a new joiner's says from which day it counts. */
+export const basicLabel = (from?: string) =>
+  from
+    ? `Basic salary (from ${formatDate(from, { day: "numeric", month: "short" })})`
+    : "Basic salary"
+
+/**
+ * The part of a month's salary someone has earned by their joining date:
+ * working days (Mon–Sat) from joining over all working days of the month.
+ */
+export function joiningShare(month: string, joined: string): number {
+  const first = monthStart(month)
+  const last = monthEnd(month)
+  if (joined <= first) return 1
+  return countWorkingDays(joined, last, []) / countWorkingDays(first, last, [])
+}
+
+/**
+ * One month's pay for one person, in whole rupees. Income tax is on what is
+ * left after unpaid leave, so pay never goes below zero.
+ */
 export function buildPayslip(p: {
   payBasis: PayBasis
   salary?: number
@@ -173,6 +202,12 @@ export function buildPayslip(p: {
   hours: number
   isTrainer: boolean
   unpaidDays: number
+  /** Part of the month earned (see `joiningShare`); the whole month by default. */
+  share?: number
+  /** First paid day, when they joined during the month. */
+  from?: string
+  /** Days they should have worked; on unpaid leave for all of them, no salary is due. */
+  workingDays?: number
 }): {
   earnings: PayLine[]
   deductions: PayLine[]
@@ -183,6 +218,8 @@ export function buildPayslip(p: {
   const earnings: PayLine[] = []
   const deductions: PayLine[] = []
   const rate = p.rate ?? 0
+  const share = p.share ?? 1
+  let unpaid = 0
   if (p.payBasis === "Hourly") {
     earnings.push({
       label: `Teaching ${p.hours} h × ${money(rate)}`,
@@ -190,26 +227,30 @@ export function buildPayslip(p: {
     })
   } else {
     const salary = p.salary ?? 0
-    earnings.push({ label: "Basic salary", amount: Math.round(salary) })
-    if (p.allowances > 0)
-      earnings.push({
-        label: "Allowances",
-        amount: Math.round(p.allowances),
-      })
+    const basic = Math.round(salary * share)
+    earnings.push({ label: basicLabel(p.from), amount: basic })
+    const allowances = Math.round(p.allowances * share)
+    if (allowances > 0)
+      earnings.push({ label: "Allowances", amount: allowances })
     const extra = p.isTrainer ? p.hours - TEACHING_LOAD : 0
     if (extra > 0 && rate > 0)
       earnings.push({
         label: `Extra teaching ${extra} h × ${money(rate)}`,
         amount: Math.round(extra * rate),
       })
-    if (p.unpaidDays > 0)
+    if (p.unpaidDays > 0) {
+      unpaid =
+        p.unpaidDays >= (p.workingDays ?? Infinity)
+          ? basic
+          : Math.min(basic, Math.round((salary / SALARY_DAYS) * p.unpaidDays))
       deductions.push({
         label: `Unpaid leave ${p.unpaidDays} day${p.unpaidDays > 1 ? "s" : ""}`,
-        amount: Math.round((salary / SALARY_DAYS) * p.unpaidDays),
+        amount: unpaid,
       })
+    }
   }
   const gross = earnings.reduce((n, l) => n + l.amount, 0)
-  const tax = monthlyTax(gross, p.payBasis)
+  const tax = monthlyTax(gross - unpaid, p.payBasis)
   deductions.unshift({
     label: p.payBasis === "Hourly" ? "Withholding tax (10%)" : "Income tax",
     amount: tax,
@@ -229,7 +270,7 @@ export function monthEnd(month: string) {
   return addDays(next, -1)
 }
 
-/** A person's latest contract (or none yet), for the contracts screen. */
+/** A person's contract in force (or none yet), for the contracts screen. */
 export type ContractRow = {
   userId: string
   name: string
@@ -249,6 +290,8 @@ export type ContractRow = {
   /** Stored file key of the signed copy. */
   fileKey?: string
   state: ContractState | "No contract"
+  /** Saved terms that start later; payroll uses them from then. */
+  next?: { start: string; payBasis: PayBasis; salary?: number; rate?: number }
 }
 
 // ---------- Onboarding & appraisals ----------

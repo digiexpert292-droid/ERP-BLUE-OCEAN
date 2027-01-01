@@ -267,7 +267,7 @@ export const trainerPermissions = [
   },
   {
     key: "classes.schedule",
-    label: "Schedule or reschedule classes",
+    label: "Reschedule or cancel classes",
     hint: "Off by default; on for senior trainers.",
     default: false,
   },
@@ -280,24 +280,6 @@ export const trainerPermissions = [
   {
     key: "messages.send",
     label: "Message students and parents",
-    hint: "On / off.",
-    default: true,
-  },
-  {
-    key: "students.contacts",
-    label: "See student contact details",
-    hint: "Off by default (privacy).",
-    default: false,
-  },
-  {
-    key: "students.fees",
-    label: "See student fee status",
-    hint: "Off by default.",
-    default: false,
-  },
-  {
-    key: "reports.download",
-    label: "Download reports for their batches",
     hint: "On / off.",
     default: true,
   },

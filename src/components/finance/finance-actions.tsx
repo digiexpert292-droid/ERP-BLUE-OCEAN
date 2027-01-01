@@ -102,12 +102,14 @@ function useRequest() {
 
 /** Discount or scholarship request; the invoice changes only once someone else approves it. */
 export function RequestDiscountDialog({
-  options,
+  options: all,
   defaultInvoiceId,
 }: {
   options: AdjustableInvoice[]
   defaultInvoiceId?: string
 }) {
+  // A discount only comes off fee that is still unpaid.
+  const options = all.filter((o) => o.unpaidFee > 0)
   const [open, setOpen] = useState(false)
   const [invoiceId, setInvoiceId] = useState(
     defaultInvoiceId ?? options[0]?.id ?? "",
@@ -119,7 +121,8 @@ export function RequestDiscountDialog({
   const picked = options.find((o) => o.id === invoiceId)
   const pct = Math.min(100, Number(percent) || 0)
   const amount = picked ? Math.round((picked.subtotal * pct) / 100) : 0
-  const valid = !!picked && pct > 0 && reason.trim().length >= 5
+  const tooMuch = !!picked && amount > picked.unpaidFee
+  const valid = !!picked && pct > 0 && !tooMuch && reason.trim().length >= 5
 
   const submit = () =>
     send(
@@ -185,11 +188,14 @@ export function RequestDiscountDialog({
               id="dsc-pct"
               inputMode="numeric"
               value={percent}
+              aria-invalid={tooMuch || undefined}
               onChange={(e) => setPercent(e.target.value.replace(/\D/g, ""))}
             />
             {picked && (
-              <FieldDescription>
+              <FieldDescription className={tooMuch ? "text-destructive" : ""}>
                 = {formatMoney(amount, picked.currency)}
+                {tooMuch &&
+                  `, more than the unpaid fee of ${formatMoney(picked.unpaidFee, picked.currency)}`}
               </FieldDescription>
             )}
           </Field>

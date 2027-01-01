@@ -11,6 +11,7 @@ import { buildContext, type Context } from "@/server/context/context"
 import { prisma } from "@/server/db/prisma"
 import { resetDb } from "@/test/db-reset"
 import { listAccounts, setUpStandardChartFor } from "./accounts"
+import { listEntries, reverseEntryFor } from "./journal"
 import {
   disposeAssetFor,
   listAssets,
@@ -84,6 +85,35 @@ describe("fixed assets", () => {
       error: "Depreciation runs once the month has ended.",
     })
     expect(await balance(accountCodes.depreciation)).toBe(10000)
+  })
+
+  it("lets the last run be reversed and run again, but not an asset's purchase", async () => {
+    const second = addMonths(`${firstMonth}-01`, 1).slice(0, 7)
+    for (const month of [firstMonth, second])
+      expect(await runDepreciationFor(admin, { month })).toMatchObject({
+        ok: true,
+      })
+    const undo = (entryId: string) =>
+      reverseEntryFor(admin, { entryId, date: today, reason: "Wrong asset" })
+    const entries = await listEntries(admin)
+    const runOf = (month: string) =>
+      entries.find((e) => e.source === "Depreciation" && e.sourceId === month)!
+    expect(await undo(runOf(firstMonth).id)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("later depreciation runs first"),
+    })
+    expect(await undo(runOf(second).id)).toMatchObject({ ok: true })
+    expect(await balance(accountCodes.depreciation)).toBe(10000)
+    expect(await nextRunMonth(admin)).toBe(second)
+    expect(await runDepreciationFor(admin, { month: second })).toMatchObject({
+      ok: true,
+    })
+    expect(
+      await undo(entries.find((e) => e.sourceId === assetId)!.id),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("fixed asset"),
+    })
   })
 
   it("refuses a disposal before depreciation is run, then posts the gain above book value", async () => {

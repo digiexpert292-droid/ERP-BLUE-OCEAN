@@ -8,7 +8,7 @@ import {
   type SlotLike,
   type Weekday,
 } from "@/lib/schedule-rules"
-import { campusInstant, campusToday } from "@/lib/time"
+import { campusClock, campusInstant, campusToday } from "@/lib/time"
 import {
   ActionError,
   runAction,
@@ -46,6 +46,29 @@ export type SlotView = SlotLike & {
   room: string
   trainers: string[]
 }
+
+/** What the class box on the timetable shows besides the slot itself. */
+export type SlotDetails = {
+  mode: string
+  intake: string
+  /** The batch's first and last day, "YYYY-MM-DD". */
+  from: string
+  to: string
+  /** Where the room is, e.g. "Ground floor". */
+  location: string | null
+  /** Null for students and parents. */
+  students: number | null
+  capacity: number
+  /** Classes still to come from this slot, and the first of them. */
+  upcoming: number
+  next: { date: string; start: string; end: string } | null
+}
+
+const modeLabel = {
+  FULL_TIME: "Full-time",
+  PART_TIME: "Part-time",
+  BLENDED: "Blended",
+} as const
 
 const slotInclude = {
   room: { select: { name: true, type: true } },
@@ -112,8 +135,97 @@ async function readSlots(db: TenantDb | TenantTx, batchIds?: string[] | null) {
   return rows.map(toView)
 }
 
-export async function listSlots(ctx: Context): Promise<SlotView[]> {
-  return readSlots(ctx.db, await ownBatchIds(ctx, "timetable"))
+/**
+ * What a batch's weekly classes would clash with after it got a trainer or
+ * another room. Call it inside the transaction, once the change is written;
+ * clashes the change did not cause are left out.
+ */
+export async function batchClash(
+  tx: TenantTx,
+  batchId: string,
+  change: { trainerId: string } | "room",
+): Promise<string | null> {
+  const slots = await readSlots(tx)
+  const others = slots.filter((s) => s.batchId !== batchId)
+  const details = slots
+    .filter((s) => s.batchId === batchId)
+    .flatMap((s) =>
+      change === "room"
+        ? findClashes(s, others).filter((c) => c.kind === "Room")
+        : findClashes({ ...s, trainerIds: [change.trainerId] }, others).filter(
+            (c) => c.kind === "Trainer",
+          ),
+    )
+    .map((c) => c.detail)
+  return details.length ? [...new Set(details)].join(". ") : null
+}
+
+export async function listSlots(
+  ctx: Context,
+): Promise<(SlotView & { details: SlotDetails })[]> {
+  const scope = await ownBatchIds(ctx, "timetable")
+  const seesCount = scope === null || ctx.viewer?.role === "trainer"
+  const toCome = {
+    status: "SCHEDULED" as const,
+    startsAt: { gt: new Date() },
+  }
+  const room = { select: { location: true } }
+  const [slots, rows] = await Promise.all([
+    readSlots(ctx.db, scope),
+    ctx.db.timetableSlot.findMany({
+      where: { ...currentSlots(), batchId: inScope(scope) },
+      select: {
+        id: true,
+        room,
+        _count: { select: { sessions: { where: toCome } } },
+        sessions: {
+          where: toCome,
+          orderBy: { startsAt: "asc" },
+          take: 1,
+          select: { startsAt: true, endsAt: true },
+        },
+        batch: {
+          select: {
+            mode: true,
+            capacity: true,
+            startDate: true,
+            endDate: true,
+            room,
+            intake: { select: { name: true } },
+            _count: {
+              select: {
+                enrolments: { where: { status: { not: "CANCELLED" } } },
+              },
+            },
+          },
+        },
+      },
+    }),
+  ])
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  return slots.flatMap((s) => {
+    const r = byId.get(s.id)
+    if (!r) return []
+    const next = r.sessions[0]
+    const details: SlotDetails = {
+      mode: modeLabel[r.batch.mode],
+      intake: r.batch.intake.name,
+      from: isoDay(r.batch.startDate),
+      to: isoDay(r.batch.endDate),
+      location: (r.room ?? r.batch.room)?.location || null,
+      students: seesCount ? r.batch._count.enrolments : null,
+      capacity: r.batch.capacity,
+      upcoming: r._count.sessions,
+      next: next
+        ? {
+            date: campusClock(next.startsAt).date,
+            start: campusClock(next.startsAt).time,
+            end: campusClock(next.endsAt).time,
+          }
+        : null,
+    }
+    return [{ ...s, details }]
+  })
 }
 
 export type TimetableChoices = {
@@ -267,7 +379,8 @@ export function createSlotFor(
         },
         await readSlots(tx),
       )
-      if (clashes.length) throw fieldError("start", clashes[0]!.detail)
+      if (clashes.length)
+        throw fieldError("start", clashes.map((c) => c.detail).join(". "))
 
       const today = campusToday()
       const from = [today, isoDay(batch.startDate)].sort().at(-1)!

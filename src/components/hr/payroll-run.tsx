@@ -9,6 +9,7 @@ import {
   Landmark,
   Printer,
   RefreshCw,
+  Undo2,
 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -43,10 +44,12 @@ import {
   type Payslip,
 } from "@/lib/hr-rules"
 import { formatMoney } from "@/lib/format"
+import { formatDate } from "@/lib/time"
 import {
   approvePayroll,
   markPayrollPaid,
   preparePayroll,
+  reopenPayroll,
 } from "@/server/modules/hr/actions"
 
 /**
@@ -123,7 +126,7 @@ export function PayrollRunView({
       ...slips.map((s) => [
         s.employeeId,
         emp(s.employeeId).name,
-        emp(s.employeeId).bank,
+        s.bank || emp(s.employeeId).bank,
         s.net,
         s.number,
       ]),
@@ -174,6 +177,20 @@ export function PayrollRunView({
               <CheckCircle2 /> Approve payroll
             </Button>
           )}
+          {canPrepare && status === "Approved" && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                run(
+                  () => reopenPayroll({ month }),
+                  "Payroll is a draft again; prepare it again after your changes",
+                )
+              }
+            >
+              <Undo2 /> Send back to draft
+            </Button>
+          )}
           {canPay && status === "Approved" && (
             <Button disabled={busy} onClick={() => setPaying(true)}>
               <Landmark /> Mark as paid
@@ -185,7 +202,7 @@ export function PayrollRunView({
       {!slips.length && (
         <EmptyState
           title={status ? "No payslips in this run" : "Not prepared yet"}
-          description="Payroll uses each person's contract, hours taught and unpaid leave. People need a login to be on HR."
+          description="Payroll uses each person's contract, hours taught and unpaid leave. Someone who joined during the month is paid from their joining date."
         />
       )}
 
@@ -219,6 +236,11 @@ export function PayrollRunView({
                         : s.hours !== undefined && s.hours > TEACHING_LOAD
                           ? `Salary + ${s.hours - TEACHING_LOAD} h extra`
                           : "Salary"}
+                      {s.from && (
+                        <span className="block text-xs">
+                          from {formatDate(s.from)}
+                        </span>
+                      )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {formatMoney(s.gross)}

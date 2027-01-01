@@ -1,11 +1,13 @@
 import "server-only"
 import type { Employee, PayBasis } from "@/lib/hr-rules"
+import { actingRole, portalForRole } from "@/lib/rbac"
+import { campusToday } from "@/lib/time"
 import type { Context } from "@/server/context/context"
 import type { TenantDb, TenantTx } from "@/server/db/tenant-scope"
 import { requirePermission } from "@/server/guards/guards"
 
 // The people HR works with: active staff members and trainers with a
-// membership, a login or a record-only one for staff such as a guard (Call 1). Pay comes from the latest contract, else the staff or
+// membership, a login or a record-only one for staff such as a guard (Call 1). Pay comes from the contract in force, else the staff or
 // trainer record with no allowances (Call 2).
 
 export const isoDay = (d: Date) => d.toISOString().slice(0, 10)
@@ -24,7 +26,31 @@ const basisLabel: Record<"MONTHLY" | "HOURLY", PayBasis> = {
   HOURLY: "Hourly",
 }
 
-/** The latest contract of each user, newest first. */
+/**
+ * Each user's contract in force on a day (the latest one that has started)
+ * and their next one, if terms that start later are already saved.
+ */
+export async function contractsOn(db: Db, day: string, userIds: string[]) {
+  const rows = await db.contract.findMany({
+    where: { userId: { in: userIds } },
+    orderBy: [{ startDate: "desc" }, { createdAt: "desc" }],
+  })
+  type Row = (typeof rows)[number]
+  const current = new Map<string, Row>()
+  const next = new Map<string, Row>()
+  for (const c of rows) {
+    if (isoDay(c.startDate) <= day) {
+      if (!current.has(c.userId)) current.set(c.userId, c)
+      continue
+    }
+    // Newest first: keep moving to an earlier start, not to an older copy.
+    const n = next.get(c.userId)
+    if (!n || c.startDate < n.startDate) next.set(c.userId, c)
+  }
+  return { current, next }
+}
+
+/** The latest saved contract of each user, also one that starts later. */
 export async function latestContracts(db: Db, userIds?: string[]) {
   const rows = await db.contract.findMany({
     where: userIds ? { userId: { in: userIds } } : {},
@@ -35,14 +61,18 @@ export async function latestContracts(db: Db, userIds?: string[]) {
   return latest
 }
 
-/** Everyone on HR (no permission check; callers check). */
+/**
+ * Everyone on HR (no permission check; callers check). `on` is the day whose
+ * contract terms are used (today by default); `left` also returns people who
+ * have left, so old payslips and leave keep their names.
+ */
 export async function loadPeople(
   db: Db,
-  only?: { userId: string },
+  opts: { userId?: string; on?: string; left?: boolean } = {},
 ): Promise<Employee[]> {
   const where = {
-    userId: only ? only.userId : { not: null },
-    status: { not: "INACTIVE" as const },
+    userId: opts.userId ?? { not: null },
+    ...(opts.left ? {} : { status: { not: "INACTIVE" as const } }),
   }
   const user = { select: { status: true } }
   const [staff, trainers] = await Promise.all([
@@ -50,7 +80,11 @@ export async function loadPeople(
     db.trainer.findMany({ where, include: { user } }),
   ])
   const ids = [...staff, ...trainers].map((p) => p.userId!)
-  const contracts = await latestContracts(db, ids)
+  const { current: contracts } = await contractsOn(
+    db,
+    opts.on ?? campusToday(),
+    ids,
+  )
   const status = (s: keyof typeof statusLabel, u: { status: string } | null) =>
     s === "ACTIVE" && u?.status === "INVITED" ? "Invited" : statusLabel[s]
   const num = (v: unknown) => (v == null ? undefined : Number(v))
@@ -103,7 +137,33 @@ export async function loadPeople(
       }
     }),
   ]
-  return people.sort((a, b) => a.name.localeCompare(b.name))
+  // Someone who left one job and holds another is shown by the one they hold.
+  const held = new Set(
+    people.filter((p) => p.status !== statusLabel.INACTIVE).map((p) => p.id),
+  )
+  return people
+    .filter((p) => p.status !== statusLabel.INACTIVE || !held.has(p.id))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Where each person sees their own leave and payslips, for notice links. */
+export async function ownHrLinks(db: Db, userIds: string[]) {
+  const users = await db.user.findMany({
+    where: { id: { in: userIds } },
+    select: { id: true, role: { select: { key: true, base: true } } },
+  })
+  const links = new Map(
+    users.map((u) => {
+      const role = actingRole(u.role)
+      return [
+        u.id,
+        role && portalForRole(role) === "trainer"
+          ? "/trainer/leave-pay"
+          : "/admin/my-leave",
+      ] as const
+    }),
+  )
+  return (userId: string) => links.get(userId)
 }
 
 /** Staff and trainers on HR. Needs "staff" view. */

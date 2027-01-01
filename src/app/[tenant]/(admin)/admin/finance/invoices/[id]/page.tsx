@@ -163,7 +163,7 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
                 <div className="flex justify-between">
                   <dt className="text-muted-foreground">Paid</dt>
                   <dd className="text-success tabular-nums">
-                    {money(inv.paid)}
+                    {money(inv.paid + inv.refunded)}
                   </dd>
                 </div>
                 {inv.refunded > 0 && (

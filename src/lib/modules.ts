@@ -198,7 +198,7 @@ export const moduleDefs: ModuleDef[] = [
     "HR",
     "People & HR",
     "Recruitment, onboarding, appraisals, staff documents, attendance, leave and contracts.",
-    ["/admin/hr"],
+    ["/admin/hr", "/admin/my-leave"],
   ),
   m(
     "payroll",

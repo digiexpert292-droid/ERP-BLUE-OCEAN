@@ -28,7 +28,7 @@ import { createStudentFor } from "@/server/modules/students/students"
 import { resetDb } from "@/test/db-reset"
 import { makeMember } from "@/test/factories"
 import { listAccounts, setUpStandardChartFor } from "./accounts"
-import { listEntries } from "./journal"
+import { listEntries, reverseEntryFor } from "./journal"
 import { postEarlierFor } from "./postings"
 
 const today = campusToday()
@@ -192,6 +192,14 @@ describe("fee postings", () => {
     const inv = await invoice("SAR", 9000)
     const paid = await pay(inv, 1000)
     expect(await balance(accountCodes.cash)).toBe(1000 * fxToPkr.SAR)
+    // By hand the receipt would stay paid with no income in the books.
+    expect(
+      await reverseEntryFor(admin, {
+        entryId: (await listEntries(admin))[0]!.id,
+        date: today,
+        reason: "Wrong student",
+      }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("void it") })
     expect(
       (
         await voidReceiptFor(admin, {

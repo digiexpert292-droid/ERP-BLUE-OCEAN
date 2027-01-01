@@ -2,7 +2,10 @@ import "server-only"
 import { z } from "zod"
 import { postings } from "@/lib/accounting-rules"
 import {
+  basicLabel,
   buildPayslip,
+  countWorkingDays,
+  joiningShare,
   monthEnd,
   monthStart,
   VISITING_WHT,
@@ -25,13 +28,13 @@ import { nextId } from "@/server/ids/next-id"
 import { postEntry } from "@/server/modules/accounting/journal"
 import { deliverAfterCommit, notifyUsers } from "@/server/modules/comms/deliver"
 import { hoursTaught } from "./attendance"
-import { unpaidDaysIn } from "./leave"
-import { dateOf, isoDay, loadPeople } from "./people"
+import { holidayDates, unpaidDaysIn } from "./leave"
+import { dateOf, isoDay, loadPeople, ownHrLinks } from "./people"
 
 // Monthly payroll (Call 3): HR prepares a Draft (re-preparing replaces its
-// payslips), Admin or HR approves, Accounts marks it paid — which posts one
-// journal entry (Dr Salaries, Cr Bank, Cr Tax payable) and emails payslips.
-// A paid run is frozen.
+// payslips), Admin or HR approves (and may send it back to Draft until it is
+// paid), Accounts marks it paid — which posts one journal entry (Dr Salaries,
+// Cr Bank, Cr Tax payable) and emails payslips. A paid run is frozen.
 
 type Db = TenantDb | TenantTx
 
@@ -100,6 +103,7 @@ type SlipRow = {
   tax: unknown
   gross: unknown
   net: unknown
+  bankAccount: string | null
 }
 
 /** A stored payslip back in the screen's shape. */
@@ -108,6 +112,7 @@ function toPayslip(month: string, s: SlipRow): Payslip {
   const hours = s.hours == null ? undefined : num(s.hours)
   const rate = s.rate == null ? undefined : num(s.rate)
   const extra = (Array.isArray(s.adjustments) ? s.adjustments : []) as PayLine[]
+  const from = extra.find((l) => l.from)?.from
   const earnings: PayLine[] =
     basis === "Hourly"
       ? [
@@ -116,7 +121,7 @@ function toPayslip(month: string, s: SlipRow): Payslip {
             amount: num(s.basic),
           },
         ]
-      : [{ label: "Basic salary", amount: num(s.basic) }]
+      : [{ label: basicLabel(from), amount: num(s.basic) }]
   if (num(s.allowances) > 0)
     earnings.push({ label: "Allowances", amount: num(s.allowances) })
   earnings.push(...extra.filter((l) => l.amount > 0))
@@ -144,6 +149,8 @@ function toPayslip(month: string, s: SlipRow): Payslip {
     gross: num(s.gross),
     tax: num(s.tax),
     net: num(s.net),
+    from,
+    bank: s.bankAccount ?? "",
   }
 }
 
@@ -170,7 +177,7 @@ export async function payrollRun(
     },
   })
   if (!run) return null
-  const people = await loadPeople(ctx.db)
+  const people = await loadPeople(ctx.db, { on: monthEnd(month), left: true })
   return {
     month,
     status: statusLabel[run.status]!,
@@ -215,7 +222,9 @@ export function preparePayrollFor(
       })
       if (existing && existing.status !== "DRAFT")
         throw new ActionError(
-          "This month is already approved. Fix mistakes in next month's run.",
+          existing.status === "PAID"
+            ? "This month is already paid. Fix mistakes in next month's run."
+            : "This month is already approved. Send it back to draft to change it.",
         )
       const run =
         existing ??
@@ -225,17 +234,25 @@ export function preparePayrollFor(
         }))
       await tx.payslip.deleteMany({ where: { runId: run.id } })
 
-      const [people, taught, unpaid] = await Promise.all([
-        loadPeople(tx),
+      // The terms in force at the end of the month; a raise that starts later waits.
+      const last = monthEnd(month)
+      const [people, taught, unpaid, holidays] = await Promise.all([
+        loadPeople(tx, { on: last }),
         hoursTaught(tx, month),
         unpaidDaysIn(tx, month),
+        holidayDates(tx, monthStart(month), last),
       ])
       let count = 0
       for (const p of people) {
-        if (p.joined > monthEnd(month)) continue
+        if (p.joined > last) continue
         const hours = taught.get(p.id) ?? 0
         if (p.payBasis === "Hourly" && (!hours || !p.rate)) continue
         if (p.payBasis === "Monthly" && !p.salary) continue
+        // A monthly salary counts from the joining date.
+        const share =
+          p.payBasis === "Monthly" ? joiningShare(month, p.joined) : 1
+        if (!share) continue
+        const from = share < 1 ? p.joined : undefined
         const slip = buildPayslip({
           payBasis: p.payBasis,
           salary: p.salary,
@@ -244,15 +261,23 @@ export function preparePayrollFor(
           hours,
           isTrainer: p.kind === "Trainer",
           unpaidDays: p.payBasis === "Monthly" ? (unpaid.get(p.id) ?? 0) : 0,
+          share,
+          from,
+          workingDays: countWorkingDays(
+            from ?? monthStart(month),
+            last,
+            holidays,
+          ),
         })
         const allowances =
-          p.payBasis === "Monthly" ? Math.round(p.allowances) : 0
+          p.payBasis === "Monthly" ? Math.round(p.allowances * share) : 0
         const fixed = allowances > 0 ? 2 : 1
         const adjustments = [
           ...slip.earnings.slice(fixed),
           ...slip.deductions
             .slice(1)
             .map((l) => ({ label: l.label, amount: -l.amount })),
+          ...(from ? [{ label: "Joined this month", amount: 0, from }] : []),
         ]
         await tx.payslip.create({
           data: {
@@ -330,6 +355,49 @@ export function approvePayrollFor(
   )
 }
 
+/**
+ * Sends an Approved run back to Draft so a mistake can be fixed before it is
+ * paid; its payslips leave the portals until it is approved again. Needs
+ * "staff" full.
+ */
+export function reopenPayrollFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      input: monthInput,
+      module: "payroll",
+      permission: { module: "staff", level: "full" },
+      audit: (input, r) => ({
+        action: "update",
+        module: "expenses",
+        recordType: "payroll_run",
+        recordId: r.id,
+        summary: `Payroll for ${input.month} sent back to draft`,
+      }),
+    },
+    async ({ tx }, { month }) => {
+      const run = await tx.payrollRun.findFirst({
+        where: { month: dateOf(monthStart(month)) },
+        select: { id: true },
+      })
+      if (!run) throw new ActionError("There is no payroll for this month.")
+      const done = await tx.payrollRun.updateMany({
+        where: { id: run.id, status: "APPROVED" },
+        data: { status: "DRAFT", approvedById: null, approvedAt: null },
+      })
+      if (!done.count)
+        throw new ActionError(
+          "Only an approved payroll that is not paid yet can go back to draft.",
+        )
+      return { id: run.id }
+    },
+    raw,
+  )
+}
+
 export const paidSchema = monthInput.extend({
   paidOn: z.iso.date("Enter the payment date."),
 })
@@ -400,6 +468,10 @@ export async function markPayrollPaidFor(
         posted = true
       }
       const outbox: string[] = []
+      const linkFor = await ownHrLinks(
+        tx,
+        run.payslips.map((p) => p.userId),
+      )
       for (const p of run.payslips)
         outbox.push(
           ...(await notifyUsers(tx, {
@@ -407,7 +479,7 @@ export async function markPayrollPaidFor(
             type: "Payroll",
             title: `Your payslip for ${month} is ready`,
             detail: `${p.number} · net pay PKR ${num(p.net).toLocaleString("en-US")}, paid on ${paidOn}`,
-            link: "/trainer/leave-pay",
+            link: linkFor(p.userId),
             channels: ["Portal", "Email"],
             source: "Payroll",
             sourceId: run.id,
@@ -556,7 +628,7 @@ export async function payrollExport(ctx: Context) {
       include: { run: { select: { month: true, status: true } } },
       orderBy: [{ run: { month: "desc" } }, { number: "asc" }],
     }),
-    loadPeople(ctx.db),
+    loadPeople(ctx.db, { left: true }),
   ])
   return slips.map((p) => ({
     Month: monthOf(p.run.month),

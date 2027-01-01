@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/card"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
+import { BooksBehind } from "@/components/finance/books-behind"
 import { ReportExport } from "@/components/reports/report-export"
 import { StatCard } from "@/components/shared/stat-card"
 import {
@@ -24,6 +25,7 @@ import { Lock } from "lucide-react"
 import { EmptyState } from "@/components/shared/empty-state"
 import { getContext } from "@/server/context/context"
 import { canDo } from "@/server/guards/guards"
+import { booksGap } from "@/server/modules/accounting/postings"
 import {
   expensesByAccount,
   feeIncomeByProgramme,
@@ -46,10 +48,11 @@ async function Report() {
     )
   const fy = financialYearFor(today)
   const period = { from: fy.startsOn, to: today }
-  const [months, byProgramme, byAccount] = await Promise.all([
+  const [months, byProgramme, byAccount, gap] = await Promise.all([
     monthlyIncomeExpense(ctx, yearMonths(today)),
     feeIncomeByProgramme(ctx, period),
     expensesByAccount(ctx, period),
+    booksGap(ctx),
   ])
   const income = months.reduce((n, m) => n + m.income, 0)
   const spent = months.reduce((n, m) => n + m.expenses, 0)
@@ -106,6 +109,7 @@ async function Report() {
         }
       />
       <div id="report" className="grid gap-0">
+        <BooksBehind gap={gap} />
         <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
             label="Income"
@@ -127,7 +131,7 @@ async function Report() {
           />
           <StatCard
             label="Margin"
-            value={income ? `${Math.round((net / income) * 100)}%` : "—"}
+            value={income > 0 ? `${Math.round((net / income) * 100)}%` : "—"}
             icon={Scale}
             hint="net ÷ income"
           />

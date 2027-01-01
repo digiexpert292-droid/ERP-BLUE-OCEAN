@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
-import { CheckCircle2, Circle, Plus } from "lucide-react"
+import { CheckCircle2, Circle, Lock, Plus } from "lucide-react"
 import { toast } from "sonner"
 import { saveLessonPlan } from "@/server/modules/engagement/actions"
 import { Button } from "@/components/ui/button"
@@ -34,12 +34,15 @@ export function LessonPlanner({
   plans: initial,
   syllabus,
   weeks,
+  canEdit,
 }: {
   batches: { id: string; code: string; courseId: string }[]
   plans: PlanRow[]
   /** courseId → units with topics */
   syllabus: Record<string, { unit: string; topics: string[] }[]>
   weeks: { start: string; label: string }[]
+  /** Trainer switch "Add lessons and upload materials". */
+  canEdit: boolean
 }) {
   const router = useRouter()
   const [pending, start] = useTransition()
@@ -85,6 +88,12 @@ export function LessonPlanner({
 
   return (
     <div className="grid gap-4">
+      {!canEdit && (
+        <p className="flex items-center gap-2 rounded-lg border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+          <Lock className="size-4 shrink-0" /> Changing lesson plans is switched
+          off for your account.
+        </p>
+      )}
       <div className="flex flex-wrap items-end gap-3">
         <Field className="w-48">
           <FieldLabel htmlFor="pl-batch">Batch</FieldLabel>
@@ -146,6 +155,7 @@ export function LessonPlanner({
                         key={t}
                         type="button"
                         aria-pressed={planned}
+                        disabled={!canEdit}
                         onClick={() => togglePlanned(t)}
                         className={
                           planned
@@ -178,6 +188,7 @@ export function LessonPlanner({
                     <li key={t}>
                       <button
                         type="button"
+                        disabled={!canEdit}
                         onClick={() =>
                           savePlan({
                             ...plan,
@@ -215,6 +226,7 @@ export function LessonPlanner({
             {plan && (
               <Textarea
                 aria-label="Notes"
+                disabled={!canEdit}
                 rows={3}
                 placeholder="Notes for the week"
                 value={plan.notes}
@@ -223,7 +235,7 @@ export function LessonPlanner({
             )}
             <Button
               className="w-fit"
-              disabled={!plan || pending}
+              disabled={!canEdit || !plan || pending}
               onClick={() =>
                 plan &&
                 start(async () => {

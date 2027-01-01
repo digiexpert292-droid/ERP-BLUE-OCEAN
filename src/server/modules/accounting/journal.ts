@@ -1,6 +1,8 @@
 import "server-only"
 import { z } from "zod"
 import {
+  monthEnd,
+  reversalBlock,
   reverseEntry,
   voucherError,
   voucherKinds,
@@ -195,7 +197,8 @@ export async function reverseEntryTx(
       narration: `${reversal.narration} (${reason})`.slice(0, 300),
       lines: reversal.lines,
       source: sourceLabel[original.source],
-      sourceId: original.sourceId,
+      // A cancelled depreciation month is free to run again.
+      sourceId: original.source === "DEPRECIATION" ? null : original.sourceId,
     },
     { reversal: true },
   )
@@ -391,6 +394,44 @@ export const reverseSchema = z.object({
   reason: z.string().trim().min(3, "Say why it is reversed.").max(120),
 })
 
+/** Takes a cancelled payment off its bill, so the bill is owed again. */
+async function undoBillPayment(tx: TenantTx, entryId: string, billId: string) {
+  // Updating the bill first locks its row, as in paying it.
+  await tx.bill.update({ where: { id: billId }, data: { status: "OPEN" } })
+  const gone = await tx.billPayment.deleteMany({ where: { entryId, billId } })
+  if (!gone.count)
+    throw new ActionError("This voucher is not a payment of an open bill.")
+  if (await tx.billPayment.count({ where: { billId } }))
+    await tx.bill.update({
+      where: { id: billId },
+      data: { status: "PART_PAID" },
+    })
+}
+
+/** Only the last depreciation run can go, and not once an asset was sold on it. */
+async function checkDepreciationUndo(tx: TenantTx, month: string) {
+  const later = await tx.journalEntry.findFirst({
+    where: {
+      source: "DEPRECIATION",
+      sourceId: { gt: month },
+      reversedById: null,
+    },
+    select: { number: true },
+  })
+  if (later)
+    throw new ActionError(
+      `Reverse the later depreciation runs first (${later.number}).`,
+    )
+  const sold = await tx.fixedAsset.findFirst({
+    where: { disposedOn: { gt: new Date(monthEnd(month)) } },
+    select: { tag: true },
+  })
+  if (sold)
+    throw new ActionError(
+      `${sold.tag} was disposed of using this depreciation, so it can't be reversed.`,
+    )
+}
+
 export function reverseEntryFor(
   ctx: Context,
   raw: unknown,
@@ -411,7 +452,26 @@ export function reverseEntryFor(
     async ({ tx }, input) => {
       if (input.date > campusToday())
         throw new ActionError("A reversal cannot be dated in the future.")
-      return reverseEntryTx(tx, ctx, input.entryId, input.date, input.reason)
+      const entry = await tx.journalEntry.findFirst({
+        where: { id: input.entryId },
+        select: { id: true, kind: true, source: true, sourceId: true },
+      })
+      if (!entry) throw new ActionError("This voucher no longer exists.")
+      const source = sourceLabel[entry.source]
+      const block = reversalBlock({ ...entry, source })
+      if (block) throw new ActionError(block)
+      if (source === "Depreciation")
+        await checkDepreciationUndo(tx, entry.sourceId!)
+      const posted = await reverseEntryTx(
+        tx,
+        ctx,
+        entry.id,
+        input.date,
+        input.reason,
+      )
+      if (source === "Bills")
+        await undoBillPayment(tx, entry.id, entry.sourceId!)
+      return posted
     },
     raw,
   )

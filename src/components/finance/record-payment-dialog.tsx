@@ -29,6 +29,7 @@ import {
   type PaymentMethod,
 } from "@/lib/finance-rules"
 import { formatMoney } from "@/lib/format"
+import { formatDate } from "@/lib/time"
 import { useTenant } from "@/components/layout/tenant-provider"
 import { recordPayment } from "@/server/modules/fees/actions"
 import type { PayableInvoice } from "@/server/modules/fees/payments"
@@ -39,6 +40,7 @@ export type { PayableInvoice }
 export function RecordPaymentDialog({
   options,
   today,
+  cashDate,
   defaultInvoiceId,
   size = "default",
   variant = "default",
@@ -46,6 +48,8 @@ export function RecordPaymentDialog({
   options: PayableInvoice[]
   /** Campus date: the latest date a payment can be received on. */
   today: string
+  /** The date cash goes on now: tomorrow once the viewer has closed today. */
+  cashDate: string
   defaultInvoiceId?: string
   size?: "default" | "sm"
   variant?: "default" | "outline"
@@ -60,19 +64,22 @@ export function RecordPaymentDialog({
   const [amount, setAmount] = useState("")
   const [method, setMethod] = useState<PaymentMethod>("Cash")
   const [reference, setReference] = useState("")
-  const [date, setDate] = useState(today)
+  const [date, setDate] = useState(cashDate)
   const [saving, startSaving] = useTransition()
 
   const value = Number(amount) || 0
   const plan = inv ? allocate(inv, value) : null
   const tooMuch = !!inv && value > inv.balance
   const needsRef = method !== "Cash"
+  const latest = method === "Cash" ? cashDate : today
+  const dayClosed = method === "Cash" && cashDate > today && date === today
   const valid =
     !!inv &&
     value > 0 &&
     !tooMuch &&
     !!date &&
-    date <= today &&
+    date <= latest &&
+    !dayClosed &&
     (!needsRef || !!reference.trim())
 
   function reset(next: boolean) {
@@ -81,7 +88,7 @@ export function RecordPaymentDialog({
       setAmount("")
       setReference("")
       setMethod("Cash")
-      setDate(today)
+      setDate(cashDate)
     }
   }
 
@@ -185,17 +192,32 @@ export function RecordPaymentDialog({
             <Input
               id="pay-date"
               type="date"
-              max={today}
+              max={latest}
               value={date}
+              aria-invalid={dayClosed || undefined}
               onChange={(e) => setDate(e.target.value)}
             />
+            {method === "Cash" && cashDate > today && (
+              <FieldDescription
+                className={dayClosed ? "text-destructive" : undefined}
+              >
+                You closed {formatDate(today)}. Cash taken now goes on{" "}
+                {formatDate(cashDate)}.
+              </FieldDescription>
+            )}
           </Field>
           <Field>
             <FieldLabel htmlFor="pay-method">Method</FieldLabel>
             <Select
               value={method}
               items={paymentMethods.map((m) => ({ value: m, label: m }))}
-              onValueChange={(v) => v && setMethod(v as PaymentMethod)}
+              onValueChange={(v) => {
+                if (!v) return
+                setMethod(v as PaymentMethod)
+                // After a day close cash goes on tomorrow, the rest on today.
+                if (cashDate > today && (date === today || date === cashDate))
+                  setDate(v === "Cash" ? cashDate : today)
+              }}
             >
               <SelectTrigger id="pay-method" className="w-full">
                 <SelectValue />

@@ -40,7 +40,7 @@ export async function personHr(
 ): Promise<PersonHr | null> {
   await requirePermission(ctx, "staff", "view")
   if (!userId) return null
-  const [employee] = await loadPeople(ctx.db, { userId })
+  const [employee] = await loadPeople(ctx.db, { userId, left: true })
   if (!employee) return null
   const [attendance, balances, leave, hours, payslips] = await Promise.all([
     attendanceOf(ctx.db, userId),

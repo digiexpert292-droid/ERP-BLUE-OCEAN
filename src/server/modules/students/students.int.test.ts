@@ -13,6 +13,7 @@ import {
 } from "@/server/modules/academics/courses"
 import {
   addEnrolmentInvoiceFor,
+  unbilledEnrolments,
   uninvoicedEnrolments,
 } from "@/server/modules/enrolments/enrolments"
 import { createFeePlanFor } from "@/server/modules/fees/plans"
@@ -212,6 +213,10 @@ describe("students", () => {
     if (!res.ok) throw new Error(res.error)
     expect(await invoiceOf("ayesha@example.com")).toBeNull()
     expect(await uninvoicedEnrolments(admin, res.data.id)).toEqual([])
+    // Finance lists them even before the course has a plan.
+    expect(await unbilledEnrolments(admin)).toMatchObject([
+      { student: { name: "Ayesha Khan" }, batch: "C1", plans: [] },
+    ])
 
     const planId = await addPlan(courseId, "Standard", 100000)
     const [missing] = await uninvoicedEnrolments(admin, res.data.id)
@@ -228,6 +233,7 @@ describe("students", () => {
       data: { student: "BO-0001 Ayesha Khan" },
     })
     expect(await uninvoicedEnrolments(admin, res.data.id)).toEqual([])
+    expect(await unbilledEnrolments(admin)).toEqual([])
     // A second try is refused: the enrolment has its invoice now.
     expect(
       await addEnrolmentInvoiceFor(admin, {
@@ -238,6 +244,36 @@ describe("students", () => {
       ok: false,
       error: "This enrolment already has an invoice.",
     })
+  })
+
+  it("refuses an email that a login or staff member already uses", async () => {
+    await makeMember("front_desk")
+    expect(
+      await createStudentFor(admin, {
+        ...student,
+        email: "Front_Desk@test.local",
+      }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: {
+        email: [
+          "This email is already used here (Front Desk login). Use another email.",
+        ],
+      },
+    })
+    expect(
+      await createStudentFor(admin, {
+        ...student,
+        guardianName: "Imran Khan",
+        guardianPhone: "+92 301 7654321",
+        guardianEmail: student.email,
+        parentPortal: true,
+      }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: { guardianEmail: [expect.any(String)] },
+    })
+    expect(await prisma.student.count()).toBe(0)
   })
 
   it("refuses a repeated email or CNIC, a full batch, and a guardian without a phone", async () => {

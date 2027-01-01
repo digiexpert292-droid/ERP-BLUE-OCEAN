@@ -14,8 +14,11 @@ import {
   payrollRun,
   payrollRuns,
   preparePayrollFor,
+  reopenPayrollFor,
   trainerReport,
 } from "./payroll"
+import { saveContractFor } from "./contracts"
+import { applyLeaveFor, decideLeaveFor } from "./leave"
 import {
   addStaff,
   addStaffWithoutLogin,
@@ -187,6 +190,125 @@ describe("payroll", () => {
     const mine = await myPayslips(sara.ctx)
     expect(mine.map((p) => p.employeeId)).toEqual([sara.userId])
     await expect(payrollRun(sara.ctx, MONTH)).rejects.toThrow()
+  })
+
+  const slipOf = async (month: string, userId: string) =>
+    (await payrollRun(admin, month))!.payslips.find(
+      (p) => p.employeeId === userId,
+    )
+
+  it("keeps the old pay until a new contract starts", async () => {
+    const contract = (startDate: string, salary: number) =>
+      saveContractFor(admin, {
+        userId: sara.userId,
+        kind: "Permanent",
+        designation: "Officer",
+        startDate,
+        payBasis: "Monthly",
+        salary,
+        leavePolicy: { annual: 18, casual: 10, sick: 8 },
+        bankAccount: "PK-1",
+      })
+    // Only a future contract: the staff record's own salary still counts.
+    must(await contract("2099-07-01", 200000))
+    must(await preparePayrollFor(admin, { month: MONTH }))
+    expect((await slipOf(MONTH, sara.userId))?.gross).toBe(90000)
+    // A raise from 1 December counts in December, not in November.
+    must(await contract("2026-01-05", 95000))
+    must(await contract("2026-12-01", 120000))
+    must(await preparePayrollFor(admin, { month: MONTH }))
+    must(await preparePayrollFor(admin, { month: "2026-12" }))
+    expect(await slipOf(MONTH, sara.userId)).toMatchObject({
+      gross: 95000,
+      bank: "PK-1",
+    })
+    expect((await slipOf("2026-12", sara.userId))?.gross).toBe(120000)
+  })
+
+  it("splits unpaid leave between the months it covers", async () => {
+    const { id } = must(
+      await applyLeaveFor(sara.ctx, {
+        type: "Unpaid",
+        from: "2026-10-26",
+        to: "2026-11-07",
+        reason: "Travel",
+      }),
+    )
+    must(await decideLeaveFor(admin, { id, status: "APPROVED" }))
+    const leaveIn = async (month: string) => {
+      must(await preparePayrollFor(admin, { month }))
+      return (await slipOf(month, sara.userId))!.deductions[1]
+    }
+    // 26–31 Oct is 6 working days, 2–7 Nov is 6 (the 1st is a Sunday).
+    const part = { label: "Unpaid leave 6 days", amount: 20769 }
+    expect(await leaveIn("2026-10")).toEqual(part)
+    expect(await leaveIn(MONTH)).toEqual(part)
+  })
+
+  it("pays a new joiner from the joining date", async () => {
+    const late = await addStaff(admin, "Late Joiner", {
+      salary: 50000,
+      joined: "2026-11-16",
+    })
+    must(await preparePayrollFor(admin, { month: MONTH }))
+    // 16–30 Nov is 13 of the month's 25 working days.
+    expect(await slipOf(MONTH, late.userId)).toMatchObject({
+      gross: 26000,
+      from: "2026-11-16",
+      earnings: [{ label: "Basic salary (from 16 Nov)", amount: 26000 }],
+    })
+  })
+
+  it("sends an approved run back to draft, but never a paid one", async () => {
+    expect(await reopenPayrollFor(admin, { month: MONTH })).toMatchObject({
+      ok: false,
+    })
+    must(await preparePayrollFor(admin, { month: MONTH }))
+    must(await approvePayrollFor(admin, { month: MONTH }))
+    const accounts = await addStaff(admin, "Ali Raza", { role: "accounts" })
+    expect(
+      await reopenPayrollFor(accounts.ctx, { month: MONTH }),
+    ).toMatchObject({ ok: false })
+    must(await reopenPayrollFor(admin, { month: MONTH }))
+    expect(await payrollRun(admin, MONTH)).toMatchObject({
+      status: "Draft",
+      approvedBy: undefined,
+    })
+    expect(await myPayslips(sara.ctx)).toEqual([])
+    must(await preparePayrollFor(admin, { month: MONTH }))
+    must(await approvePayrollFor(admin, { month: MONTH }))
+    must(
+      await markPayrollPaidFor(admin, { month: MONTH, paidOn: campusToday() }),
+    )
+    expect(await reopenPayrollFor(admin, { month: MONTH })).toMatchObject({
+      ok: false,
+    })
+  })
+
+  it("keeps the name of someone who has left on their old payslips", async () => {
+    must(await preparePayrollFor(admin, { month: MONTH }))
+    await prisma.staffMember.update({
+      where: { id: sara.recordId },
+      data: { status: "INACTIVE" },
+    })
+    expect(
+      (await payrollRun(admin, MONTH))!.employees.map((e) => e.name),
+    ).toContain("Sara Malik")
+    // They are not paid again.
+    must(await preparePayrollFor(admin, { month: MONTH }))
+    expect(await slipOf(MONTH, sara.userId)).toBeUndefined()
+  })
+
+  it("links the payslip notice to each person's own page", async () => {
+    must(await preparePayrollFor(admin, { month: MONTH }))
+    must(await approvePayrollFor(admin, { month: MONTH }))
+    must(
+      await markPayrollPaidFor(admin, { month: MONTH, paidOn: campusToday() }),
+    )
+    const linkOf = async (userId: string) =>
+      (await admin.db.notification.findFirst({ where: { userId } }))?.link
+    expect(await linkOf(sara.userId)).toBe("/admin/my-leave")
+    expect(await linkOf(usman.userId)).toBe("/trainer/leave-pay")
   })
 
   it("lets HR prepare but not pay, and Accounts pay but not prepare", async () => {

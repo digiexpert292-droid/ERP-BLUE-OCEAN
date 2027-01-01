@@ -25,12 +25,14 @@ import type { SessionDetail as Detail } from "@/server/modules/schedule/sessions
 type SessionDetailProps = {
   session: Detail
   portal: "admin" | "trainer"
+  /** May take attendance (trainer switch "Take attendance"). */
+  canTake: boolean
   /** Trainer switch "Edit attendance after 24 hours". */
   canEditLate?: boolean
-  /** Trainer switch "Reschedule / cancel classes" (admins always may). */
-  canSchedule?: boolean
-  /** May set the class's meeting link (admins always may). */
-  canEditLink?: boolean
+  /** Trainer switch "Reschedule or cancel classes". */
+  canSchedule: boolean
+  /** May set the class's meeting link, topic, notes and recording. */
+  canEditRecord: boolean
   /** Allergy or condition alerts by student id (health module on). */
   healthAlerts?: Record<string, string>
 }
@@ -38,10 +40,12 @@ type SessionDetailProps = {
 function lockReason(
   s: Detail,
   portal: SessionDetailProps["portal"],
+  canTake: boolean,
   canEditLate: boolean,
 ) {
   if (s.status === "Cancelled")
     return "This class was cancelled, so attendance is not taken."
+  if (!canTake) return "Taking attendance is switched off for your account."
   if (s.status === "Scheduled") return "Attendance opens when the class starts."
   if (portal === "trainer" && s.hoursSinceEnd > 24 && !canEditLate)
     return "More than 24 hours have passed. Ask the coordinator to change this attendance."
@@ -52,9 +56,10 @@ function lockReason(
 export function SessionDetail({
   session: s,
   portal,
+  canTake,
   canEditLate = false,
-  canSchedule = portal === "admin",
-  canEditLink = portal === "admin",
+  canSchedule,
+  canEditRecord,
   healthAlerts,
 }: SessionDetailProps) {
   const upcoming = s.status === "Scheduled" || s.status === "Live"
@@ -92,7 +97,7 @@ export function SessionDetail({
                 <Video /> {s.status === "Live" ? "Join now" : "Join link"}
               </Button>
             )}
-            {upcoming && canEditLink && (
+            {upcoming && canEditRecord && (
               <JoinLinkButton sessionId={s.id} joinUrl={s.joinUrl} />
             )}
             {s.status === "Scheduled" && canSchedule && (
@@ -143,7 +148,7 @@ export function SessionDetail({
         <AttendanceMarker
           sessionId={s.id}
           initial={s.roster}
-          lockedReason={lockReason(s, portal, canEditLate)}
+          lockedReason={lockReason(s, portal, canTake, canEditLate)}
           linkStudents={portal === "admin"}
           healthAlerts={healthAlerts}
         />
@@ -152,7 +157,10 @@ export function SessionDetail({
           topic={s.topic}
           recordingUrl={s.recordingUrl}
           notes={s.notes}
-          editable={s.status === "Completed" || s.status === "Live"}
+          editable={
+            canEditRecord && (s.status === "Completed" || s.status === "Live")
+          }
+          switchedOff={!canEditRecord}
         />
       </div>
     </>

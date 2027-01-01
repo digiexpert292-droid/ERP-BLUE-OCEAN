@@ -11,10 +11,11 @@ export const metadata: Metadata = { title: "Timetable" }
 
 async function Timetable() {
   const ctx = await getContext()
-  const [slots, choices, editable] = await Promise.all([
+  const [slots, choices, editable, canOpenBatch] = await Promise.all([
     listSlots(ctx),
     timetableChoices(ctx),
     canDo(ctx, "timetable", "full"),
+    canDo(ctx, "courses", "view"),
   ])
   return (
     <TimetableGrid
@@ -23,6 +24,7 @@ async function Timetable() {
       trainers={choices.trainers}
       rooms={choices.rooms}
       editable={editable}
+      canOpenBatch={canOpenBatch}
     />
   )
 }

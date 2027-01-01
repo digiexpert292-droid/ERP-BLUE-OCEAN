@@ -15,6 +15,7 @@ import {
   approvePayrollFor,
   markPayrollPaidFor,
   preparePayrollFor,
+  reopenPayrollFor,
 } from "./payroll"
 
 type Id = ActionResult<{ id: string }>
@@ -107,6 +108,10 @@ export async function preparePayroll(
 
 export async function approvePayroll(raw: unknown): Promise<Id> {
   return approvePayrollFor(await getContext(), raw)
+}
+
+export async function reopenPayroll(raw: unknown): Promise<Id> {
+  return reopenPayrollFor(await getContext(), raw)
 }
 
 export async function markPayrollPaid(

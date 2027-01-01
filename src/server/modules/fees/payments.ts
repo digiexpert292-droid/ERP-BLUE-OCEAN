@@ -21,6 +21,7 @@ import {
   postFeePayment,
   reverseFeePayment,
 } from "@/server/modules/accounting/postings"
+import { checkMoneyDate } from "./cash-day"
 import { refreshInvoice } from "./invoices"
 
 // Payments: money received against an invoice. It is spread over unpaid
@@ -214,10 +215,12 @@ export async function recordPaymentTx(
   ctx: Context,
   input: z.infer<typeof paymentSchema>,
 ): Promise<{ paymentId: string; receipt: string }> {
-  if (input.paidOn > campusToday())
-    throw new ActionError("The date received cannot be in the future.", {
-      paidOn: ["The date received cannot be in the future."],
-    })
+  await checkMoneyDate(
+    tx,
+    ctx,
+    input,
+    "The date received cannot be in the future.",
+  )
   if (input.method !== "Cash" && !input.reference)
     throw new ActionError("Enter the reference for this payment.", {
       reference: ["Enter the cheque number or transaction ID."],
@@ -341,11 +344,24 @@ export function voidReceiptFor(
       }),
     },
     async ({ tx }, input) => {
+      const target = await tx.payment.findFirst({
+        where: { id: input.paymentId },
+        select: { invoiceId: true },
+      })
+      if (!target) throw new ActionError("This receipt no longer exists.")
+      // Locks the invoice, so a refund paid out meanwhile is seen here.
+      const inv = await tx.invoice.update({
+        where: { id: target.invoiceId },
+        data: { paid: { increment: 0 } },
+        select: { paid: true },
+      })
       const payment = await tx.payment.findFirst({
         where: { id: input.paymentId },
         select: {
           id: true,
           invoiceId: true,
+          amount: true,
+          paidOn: true,
           receipt: { select: { id: true, number: true, voidedAt: true } },
           allocations: { select: { instalmentId: true, amount: true } },
         },
@@ -354,11 +370,33 @@ export function voidReceiptFor(
         throw new ActionError("This receipt no longer exists.")
       if (payment.receipt.voidedAt)
         throw new ActionError("This receipt is already voided.")
+      if (num(payment.amount) > num(inv.paid))
+        throw new ActionError(
+          "Money from this receipt was already refunded, so it can't be voided.",
+        )
+      // Off the instalments it paid; what a refund already took from those
+      // comes off the latest other paid ones.
+      const rows = await tx.instalment.findMany({
+        where: { invoiceId: payment.invoiceId },
+        orderBy: { seq: "desc" },
+        select: { id: true, paid: true },
+      })
+      const paid = new Map(rows.map((i) => [i.id, num(i.paid)]))
+      let left = 0
+      const takeOff = async (id: string, wanted: number) => {
+        const take = Math.min(wanted, paid.get(id) ?? 0)
+        if (take > 0) {
+          paid.set(id, paid.get(id)! - take)
+          await tx.instalment.update({
+            where: { id },
+            data: { paid: { decrement: take } },
+          })
+        }
+        return wanted - take
+      }
       for (const a of payment.allocations)
-        await tx.instalment.update({
-          where: { id: a.instalmentId },
-          data: { paid: { decrement: a.amount } },
-        })
+        left += await takeOff(a.instalmentId, num(a.amount))
+      for (const i of rows) if (left > 0) left = await takeOff(i.id, left)
       await tx.paymentAllocation.deleteMany({
         where: { paymentId: payment.id },
       })
@@ -368,7 +406,15 @@ export function voidReceiptFor(
       })
       await refreshInvoice(tx, payment.invoiceId)
       await syncEnrolment(tx, payment.invoiceId)
-      await reverseFeePayment(tx, ctx, payment.id, campusToday())
+      // Cash taken after a day close is dated tomorrow; its reversal can't be earlier.
+      const today = campusToday()
+      const paidOn = iso(payment.paidOn)
+      await reverseFeePayment(
+        tx,
+        ctx,
+        payment.id,
+        paidOn > today ? paidOn : today,
+      )
       return { paymentId: payment.id, receipt: payment.receipt.number }
     },
     raw,

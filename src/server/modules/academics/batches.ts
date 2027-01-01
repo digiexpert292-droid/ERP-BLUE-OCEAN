@@ -17,6 +17,7 @@ import {
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import { requirePermission } from "@/server/guards/guards"
+import { batchClash } from "@/server/modules/schedule/slots"
 
 // Intakes (Spring / Fall admission rounds) and batches (one class group of a
 // course in an intake). Status comes from the dates (src/lib/academic-rules).
@@ -536,6 +537,7 @@ export function updateBatchFor(
         where: { id: input.id },
         select: {
           courseId: true,
+          roomId: true,
           _count: { select: { enrolments: { where: seated } } },
         },
       })
@@ -551,11 +553,16 @@ export function updateBatchFor(
           "capacity",
           `${b._count.enrolments} students are enrolled; capacity can't be lower.`,
         )
-      return tx.batch.update({
+      const saved = await tx.batch.update({
         where: { id: input.id },
         data: batchData(input),
         select: { id: true },
       })
+      if (input.roomId && input.roomId !== b.roomId) {
+        const clash = await batchClash(tx, input.id, "room")
+        if (clash) throw fieldError("roomId", clash)
+      }
+      return saved
     },
     raw,
   )

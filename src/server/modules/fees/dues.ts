@@ -17,7 +17,7 @@ import { requireFeesDesk } from "./access"
 import { refreshInvoice } from "./invoices"
 
 // Dues: every instalment with money still owed, as it stands today.
-// Late fees are charged by an audited action (until the B5 daily job):
+// Late fees are charged by an audited action (never by itself):
 // once per instalment, after its due date plus the plan's grace days.
 // Permission row: "fees".
 

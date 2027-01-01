@@ -48,7 +48,16 @@ async function checkRows(
   }))
   const students = shaped.flatMap((r) => (r.ok ? [r.student] : []))
 
-  const [taken, batches] = await Promise.all([
+  const [logins, taken, batches] = await Promise.all([
+    db.user.findMany({
+      where: {
+        email: {
+          in: students.map((s) => s.email.toLowerCase()),
+          mode: "insensitive",
+        },
+      },
+      select: { email: true },
+    }),
     db.student.findMany({
       where: {
         OR: [
@@ -89,6 +98,7 @@ async function checkRows(
       },
     }),
   ])
+  const loginEmails = new Set(logins.map((u) => u.email.toLowerCase()))
   const takenEmails = new Set(taken.map((t) => t.email.toLowerCase()))
   const takenIds = new Set(taken.map((t) => t.idNumber))
   const batchByCode = new Map(batches.map((b) => [b.code.toLowerCase(), b]))
@@ -101,6 +111,8 @@ async function checkRows(
     const errors: string[] = []
     const email = r.student.email.toLowerCase()
     if (takenEmails.has(email)) errors.push("Email already registered")
+    else if (loginEmails.has(email))
+      errors.push("Email already belongs to a login here")
     else if (seenEmails.has(email)) errors.push("Email repeated in the file")
     if (takenIds.has(r.student.cnic)) errors.push("CNIC already registered")
     else if (seenIds.has(r.student.cnic))

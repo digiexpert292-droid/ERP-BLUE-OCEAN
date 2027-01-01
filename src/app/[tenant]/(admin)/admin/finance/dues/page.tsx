@@ -75,31 +75,38 @@ async function Dues() {
           <CardContent className="grid gap-4 text-sm">
             <SectionTitle
               title="Reminder & late-fee rules"
-              description="Late fees are charged with the button on the list until the daily job runs them."
+              description="Reminders go out by themselves each day, to people with a portal login. Late fees are added only when you press the button on the list."
             />
             <ul className="grid gap-3">
               <li>
                 <p className="font-medium">3 days before due</p>
                 <p className="text-muted-foreground">
-                  “Fee due” reminder to student and guardian.
+                  “Fee due” reminder to the student, and to a guardian with
+                  parent portal access.
                 </p>
               </li>
               <li>
                 <p className="font-medium">On the due date</p>
                 <p className="text-muted-foreground">
-                  Second reminder; shows on the student dashboard.
+                  Second reminder to the same people.
+                </p>
+              </li>
+              <li>
+                <p className="font-medium">Every 7 days while overdue</p>
+                <p className="text-muted-foreground">
+                  “Fee overdue” reminder, if that rule is switched on.
                 </p>
               </li>
               <li>
                 <p className="font-medium">After the grace days</p>
                 <p className="text-muted-foreground">
-                  The fee plan&apos;s late fee is added once per instalment;
-                  amount and grace days are set per fee plan.
+                  “Charge late fees” adds the plan&apos;s late fee, once per
+                  instalment; amount and grace days are set per fee plan.
                 </p>
               </li>
             </ul>
             <p className="text-xs text-muted-foreground">
-              Change channels and timing in{" "}
+              Switch reminders on or off in{" "}
               <Link
                 href="/admin/notifications"
                 className="text-ocean-600 hover:underline dark:text-wave-400"

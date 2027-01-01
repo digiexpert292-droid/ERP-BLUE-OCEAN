@@ -176,7 +176,11 @@ describe("class sessions", () => {
       }),
     ).toMatchObject({
       ok: false,
-      fieldErrors: { start: [`Lab 2 is booked: C2 · ${tue} 14:00–16:00`] },
+      fieldErrors: {
+        start: [
+          `Room not available: Lab 2 is in use (C2 · ${tue} 14:00–16:00)`,
+        ],
+      },
     })
     expect(
       await rescheduleSessionFor(admin, {

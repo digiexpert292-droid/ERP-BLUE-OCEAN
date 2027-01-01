@@ -97,6 +97,8 @@ export const studentSchema = z
   })
 export type StudentFormValues = z.infer<typeof studentSchema>
 
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the date")
+
 /** Trainer fields; use `trainerSchema` (or extend this and add `salaryRule`). */
 export const trainerFields = z.object({
   name: z.string().trim().min(3, "Enter the full name").max(120),
@@ -116,6 +118,8 @@ export const trainerFields = z.object({
   /** Full-time only, whole PKR; "" for a visiting trainer. */
   monthlySalary: z.string().regex(/^\d{0,8}$/, "Enter the salary in whole PKR"),
   city: z.string().trim().min(2, "Enter the city").max(80),
+  /** A monthly salary counts from this day; today when adding without one. */
+  joined: isoDate.optional(),
 })
 
 /** A full-time trainer needs a monthly salary; a visiting one is paid per hour only. */
@@ -149,8 +153,6 @@ export const staffDepartments = [
   "HR",
   "Support",
 ] as const
-
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the date")
 
 const staffDetails = {
   name: z.string().trim().min(3, "Enter the full name").max(120),

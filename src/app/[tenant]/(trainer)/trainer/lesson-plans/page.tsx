@@ -6,6 +6,7 @@ import { LessonPlanner } from "@/components/lms/lesson-planner"
 import { addDays, campusToday, formatDate, startOfWeek } from "@/lib/time"
 import { getContext } from "@/server/context/context"
 import { plannerView } from "@/server/modules/engagement/syllabus"
+import { trainerSwitchOn } from "@/server/modules/lms/scope"
 
 export const metadata: Metadata = { title: "Lesson plans" }
 
@@ -14,7 +15,10 @@ const weekLabel = (start: string) =>
 
 async function Planner() {
   const ctx = await getContext()
-  const { batches, syllabus, plans } = await plannerView(ctx)
+  const [{ batches, syllabus, plans }, canEdit] = await Promise.all([
+    plannerView(ctx),
+    trainerSwitchOn(ctx, "lessons.manage"),
+  ])
   const thisWeek = startOfWeek(campusToday())
   const weeks = [-14, -7, 0, 7].map((d) => {
     const start = addDays(thisWeek, d)
@@ -29,6 +33,7 @@ async function Planner() {
       }))}
       syllabus={syllabus}
       weeks={weeks}
+      canEdit={canEdit}
       plans={plans.map((p) => ({ ...p, weekLabel: weekLabel(p.weekStart) }))}
     />
   )

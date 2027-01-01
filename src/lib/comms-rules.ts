@@ -177,23 +177,24 @@ export const notificationRuleCatalogue: RuleDefinition[] = [
     key: "fee-due",
     label: "Fee instalment due",
     timing: "3 days before and on the due date",
-    audience: "Student",
+    audience: "Student and guardian",
     type: "Fees",
     channels: ["Portal", "Email"],
     enabled: true,
     title: "Instalment of {{amount}} due {{due_date}}",
-    detail: "Pay at the accounts office or by bank transfer.",
+    detail:
+      "For {{student_name}}. Pay at the accounts office or by bank transfer.",
   },
   {
     key: "fee-overdue",
     label: "Fee overdue",
     timing: "Every 7 days",
-    audience: "Student",
+    audience: "Student and guardian",
     type: "Fees",
     channels: ["Portal", "Email"],
     enabled: false,
     title: "Fee of {{amount}} is overdue",
-    detail: "It was due on {{due_date}}.",
+    detail: "For {{student_name}}. It was due on {{due_date}}.",
   },
 ]
 

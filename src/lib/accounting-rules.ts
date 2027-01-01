@@ -536,7 +536,7 @@ export const accountCodes = {
 const isCash = (method: string) => method === "Cash"
 const rupees = Math.round
 
-/** Account codes the app posts to by itself; they can be switched off but never deleted. */
+/** Account codes the app posts to by itself; they can be renamed but never switched off or deleted. */
 export function isSystemAccount(code: string): boolean {
   return (
     Object.values(accountCodes).includes(code) ||
@@ -723,6 +723,42 @@ export function voucherFixedSide(
 }
 
 /** The journal voucher that cancels `e`, dated `date`. */
+/**
+ * Why a voucher can't be reversed by hand, or null when it can. A voucher the
+ * app posted belongs to a record (a receipt, an expense, a bill…), so it is
+ * undone there; reversing only the books would leave the two disagreeing.
+ * `sourceId` is the record it came from.
+ */
+export function reversalBlock(e: {
+  kind: VoucherKind
+  source?: EntrySource
+  sourceId: string | null
+}): string | null {
+  switch (e.source) {
+    case "Fees":
+      return "This voucher comes from a fee receipt or refund. To cancel a receipt, void it in Finance › Payments & refunds; the books follow by themselves."
+    case "Expenses":
+      return "This voucher comes from an expense. Void the expense in Finance › Expenses & bills; the books follow by themselves."
+    case "Payroll":
+      return "This voucher comes from a paid payroll, which is final. Correct a mistake in next month's payroll."
+    case "Bills":
+      // A bill and every reversal are journal vouchers; a payment is not.
+      return e.kind === "JV"
+        ? "This voucher comes from a bill. Delete the bill in Finance › Expenses & bills; if it has payments, reverse their vouchers first."
+        : null
+    case "Depreciation":
+      return e.sourceId
+        ? null
+        : "This voucher already cancels a depreciation run. Run that month again in Fixed assets instead."
+    case "Year close":
+      return "A year-close entry cannot be reversed."
+    default:
+      return e.sourceId
+        ? "This voucher comes from a fixed asset. Delete or dispose of the asset in Accounting › Fixed assets."
+        : null
+  }
+}
+
 export function reverseEntry(e: JournalEntry, date: string): JournalEntry {
   return {
     id: `rev-${e.id}`,

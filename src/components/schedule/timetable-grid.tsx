@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState, useTransition } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { AlertTriangle, CheckCircle2, Plus, Video } from "lucide-react"
 import { toast } from "sonner"
@@ -35,18 +36,20 @@ import {
 import {
   addDays,
   campusToday,
+  formatDate,
   minutes,
   startOfWeek,
   zonedTime,
 } from "@/lib/time"
 import { createSlot, deleteSlot } from "@/server/modules/schedule/actions"
 import type {
+  SlotDetails,
   SlotView,
   TimetableChoices,
 } from "@/server/modules/schedule/slots"
 import { cn } from "@/lib/utils"
 
-type Slot = SlotView
+type Slot = SlotView & { details: SlotDetails }
 export type BatchInfo = TimetableChoices["batches"][number]
 type Option = { value: string; label: string }
 type RoomOption = TimetableChoices["rooms"][number]
@@ -74,6 +77,8 @@ type TimetableGridProps = {
   rooms: RoomOption[]
   /** Admin view: filter switcher and "Add class slot" with clash check. */
   editable?: boolean
+  /** The viewer may open batch pages, so the class box links to them. */
+  canOpenBatch?: boolean
 }
 
 export function TimetableGrid({
@@ -82,6 +87,7 @@ export function TimetableGrid({
   trainers,
   rooms,
   editable,
+  canOpenBatch,
 }: TimetableGridProps) {
   const zone = useTimeZone()
   const router = useRouter()
@@ -90,13 +96,29 @@ export function TimetableGrid({
   const [filter, setFilter] = useState<string>("all")
   const [selected, setSelected] = useState<Slot | null>(null)
   const [adding, setAdding] = useState(false)
+  const [showClashes, setShowClashes] = useState(false)
 
   const batchMap = useMemo(
     () => new Map(batches.map((b) => [b.id, b])),
     [batches],
   )
-  const colorOf = (batchId: string) =>
-    palette[batches.findIndex((b) => b.id === batchId) % palette.length]!
+  // Colour and first line follow the chosen view, so the same trainer (or
+  // room) is easy to follow across batches.
+  const colorOf = (s: Slot) => {
+    const i =
+      view === "trainer"
+        ? trainers.findIndex((t) => t.value === s.trainerIds[0])
+        : view === "room"
+          ? rooms.findIndex((r) => r.value === s.roomId)
+          : batches.findIndex((b) => b.id === s.batchId)
+    return palette[Math.max(0, i) % palette.length]!
+  }
+  const titleOf = (s: Slot) =>
+    view === "trainer"
+      ? s.trainers.join(", ") || "No trainer"
+      : view === "room"
+        ? s.room
+        : s.batch
   const today = campusToday()
   const weekStart = startOfWeek(today)
   const dateOf = (day: Weekday) => addDays(weekStart, allWeekdays.indexOf(day))
@@ -123,11 +145,23 @@ export function TimetableGrid({
   // Saved slots should never clash; this flags any that do (e.g. a batch's
   // room changed after its classes were set). Each pair is counted once.
   const clashing = slots.flatMap((a) =>
-    slots
-      .filter((b) => a.id < b.id && findClashes(a, [b]).length)
-      .map((b) => [a.id, b.id]),
+    slots.flatMap((b) => {
+      const kinds = a.id < b.id ? findClashes(a, [b]).map((c) => c.kind) : []
+      if (!kinds.length) return []
+      const shared = a.trainers.filter((_, i) =>
+        b.trainerIds.includes(a.trainerIds[i]!),
+      )
+      const reasons = kinds.map((k) =>
+        k === "Trainer"
+          ? `Same trainer: ${shared.join(", ")}`
+          : k === "Room"
+            ? `Same room: ${a.room}`
+            : `Same batch: ${a.batch}`,
+      )
+      return [{ a, b, reasons }]
+    }),
   )
-  const clashIds = new Set(clashing.flat())
+  const clashIds = new Set(clashing.flatMap((c) => [c.a.id, c.b.id]))
   const clashPairs = clashing.length
   // Sunday shows only when a class meets on it.
   const weekdays = visible.some((s) => s.day === "Sun")
@@ -192,11 +226,14 @@ export function TimetableGrid({
               ))}
             </SelectContent>
           </Select>
-          <span
+          <button
+            type="button"
+            disabled={!clashPairs}
+            onClick={() => setShowClashes(true)}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium",
+              "inline-flex w-fit items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium",
               clashPairs
-                ? "bg-destructive/10 text-destructive"
+                ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
                 : "bg-success/10 text-success",
             )}
           >
@@ -206,9 +243,9 @@ export function TimetableGrid({
               <CheckCircle2 className="size-3.5" />
             )}
             {clashPairs
-              ? `${clashPairs} clash${clashPairs > 1 ? "es" : ""}`
+              ? `${clashPairs} clash${clashPairs > 1 ? "es" : ""} · See why`
               : "No clashes"}
-          </span>
+          </button>
           <Button className="lg:ml-auto" onClick={() => setAdding(true)}>
             <Plus /> Add class slot
           </Button>
@@ -297,7 +334,7 @@ export function TimetableGrid({
                       }}
                       className={cn(
                         "absolute overflow-hidden rounded-lg px-2 py-1.5 text-left text-xs ring-1 transition-shadow hover:shadow-md",
-                        colorOf(s.batchId),
+                        colorOf(s),
                         clash && "ring-2 ring-destructive",
                       )}
                     >
@@ -305,9 +342,11 @@ export function TimetableGrid({
                         {zonedTime(dateOf(d), s.start, zone)}–
                         {zonedTime(dateOf(d), s.end, zone)}
                       </p>
-                      <p className="truncate font-medium">{s.batch}</p>
+                      <p className="truncate font-medium">{titleOf(s)}</p>
                       {height > 70 && (
-                        <p className="truncate opacity-75">{s.room}</p>
+                        <p className="truncate opacity-75">
+                          {view === "batch" ? s.room : s.batch}
+                        </p>
                       )}
                       {(s.roomOnline || b?.online) && height > 90 && (
                         <p className="mt-0.5 inline-flex items-center gap-1 opacity-75">
@@ -322,6 +361,53 @@ export function TimetableGrid({
           ))}
         </div>
       </Card>
+
+      <Dialog open={showClashes} onOpenChange={setShowClashes}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Classes that clash</DialogTitle>
+            <DialogDescription>
+              These classes meet at the same time but share a trainer, room or
+              batch. Remove one slot and add it again at another time, or change
+              the batch&apos;s trainer or room.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="grid gap-3">
+            {clashing.map(({ a, b, reasons }) => (
+              <li
+                key={`${a.id}-${b.id}`}
+                className="grid gap-2 rounded-xl border p-3 text-sm"
+              >
+                <p className="font-medium text-destructive">
+                  {reasons.join(" · ")}
+                </p>
+                {[a, b].map((s) => (
+                  <div
+                    key={s.id}
+                    className="flex items-center justify-between gap-3"
+                  >
+                    <span>
+                      {s.batch} · {s.day}{" "}
+                      {zonedTime(dateOf(s.day), s.start, zone)}–
+                      {zonedTime(dateOf(s.day), s.end, zone)}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setShowClashes(false)
+                        setSelected(s)
+                      }}
+                    >
+                      Open
+                    </Button>
+                  </div>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
         <DialogContent className="sm:max-w-md">
@@ -339,33 +425,89 @@ export function TimetableGrid({
                   {zonedTime(dateOf(selected.day), selected.end, zone)}
                 </dd>
                 <dt className="text-muted-foreground">Room</dt>
-                <dd>{selected.room}</dd>
+                <dd>
+                  {[selected.room, selected.details.location]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  {selected.roomOnline && " (online)"}
+                </dd>
                 <dt className="text-muted-foreground">Trainer</dt>
-                <dd>{selected.trainers.join(", ") || "Not assigned"}</dd>
+                <dd>
+                  {selected.trainers
+                    .map((t, i) =>
+                      selected.trainers.length > 1
+                        ? `${t} (${i === 0 ? "main" : "co-trainer"})`
+                        : t,
+                    )
+                    .join(", ") || (
+                    <span className="text-destructive">Not assigned</span>
+                  )}
+                </dd>
+                {selected.details.students !== null && (
+                  <>
+                    <dt className="text-muted-foreground">Students</dt>
+                    <dd>
+                      {selected.details.students} of {selected.details.capacity}{" "}
+                      seats
+                    </dd>
+                  </>
+                )}
+                <dt className="text-muted-foreground">Study mode</dt>
+                <dd>{selected.details.mode}</dd>
+                <dt className="text-muted-foreground">Intake</dt>
+                <dd>{selected.details.intake}</dd>
+                <dt className="text-muted-foreground">Batch dates</dt>
+                <dd>
+                  {formatDate(selected.details.from)} –{" "}
+                  {formatDate(selected.details.to)}
+                </dd>
+                <dt className="text-muted-foreground">Next class</dt>
+                <dd>
+                  {selected.details.next
+                    ? `${formatDate(selected.details.next.date)}, ${zonedTime(selected.details.next.date, selected.details.next.start, zone)}–${zonedTime(selected.details.next.date, selected.details.next.end, zone)}`
+                    : "None left"}
+                </dd>
+                <dt className="text-muted-foreground">Classes left</dt>
+                <dd>{selected.details.upcoming}</dd>
               </dl>
-              {editable && (
+              {(editable || canOpenBatch) && (
                 <DialogFooter>
-                  <Button
-                    variant="outline"
-                    disabled={removing}
-                    onClick={() =>
-                      startRemoving(async () => {
-                        const result = await deleteSlot({ slotId: selected.id })
-                        if (!result.ok) {
-                          toast.error(result.error)
-                          return
-                        }
-                        const n = result.data.removed
-                        toast.success("Class slot removed", {
-                          description: `${n} upcoming class${n === 1 ? "" : "es"} removed; held classes stay.`,
+                  {canOpenBatch && (
+                    <Button
+                      variant="outline"
+                      nativeButton={false}
+                      render={
+                        <Link href={`/admin/batches/${selected.batchId}`} />
+                      }
+                    >
+                      Open batch
+                    </Button>
+                  )}
+                  {editable && (
+                    <Button
+                      variant="outline"
+                      disabled={removing}
+                      onClick={() =>
+                        startRemoving(async () => {
+                          const result = await deleteSlot({
+                            slotId: selected.id,
+                          })
+                          if (!result.ok) {
+                            toast.error(result.error)
+                            return
+                          }
+                          const n = result.data.removed
+                          toast.success("Class slot removed", {
+                            description: `${n} upcoming class${n === 1 ? "" : "es"} removed; held classes stay.`,
+                          })
+                          setSelected(null)
+                          router.refresh()
                         })
-                        setSelected(null)
-                        router.refresh()
-                      })
-                    }
-                  >
-                    Remove slot
-                  </Button>
+                      }
+                    >
+                      Remove slot
+                    </Button>
+                  )}
                 </DialogFooter>
               )}
             </>
@@ -571,8 +713,8 @@ function AddSlotDialog({
             {clashes.length ? (
               <>
                 <p className="flex items-center gap-1.5 font-medium">
-                  <AlertTriangle className="size-4" /> {clashes.length} clash
-                  {clashes.length > 1 ? "es" : ""} found
+                  <AlertTriangle className="size-4" /> Not available on {day}{" "}
+                  {start}–{end}
                 </p>
                 <ul className="mt-1 list-disc pl-6 text-xs">
                   {clashes.map((c, i) => (
@@ -582,8 +724,8 @@ function AddSlotDialog({
               </>
             ) : (
               <p className="flex items-center gap-1.5 font-medium">
-                <CheckCircle2 className="size-4" /> No clashes for batch, room
-                or trainer.
+                <CheckCircle2 className="size-4" /> Batch, room and trainer are
+                all free at this time.
               </p>
             )}
           </div>

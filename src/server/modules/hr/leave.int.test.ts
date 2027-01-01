@@ -127,6 +127,15 @@ describe("leave", () => {
     expect(sick).toMatchObject({ pending: 0, taken: r.days, left: 8 - r.days })
   })
 
+  it("stops HR from deciding their own leave", async () => {
+    const hina = await addStaff(admin, "Hina Shah", { role: "hr" })
+    const { id } = must(await applyLeaveFor(hina.ctx, leave()))
+    expect(
+      await decideLeaveFor(hina.ctx, { id, status: "APPROVED" }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("your own") })
+    must(await decideLeaveFor(admin, { id, status: "APPROVED" }))
+  })
+
   it("lets the requester cancel pending leave only", async () => {
     const { id } = must(await applyLeaveFor(sara.ctx, leave()))
     const ali = await addStaff(admin, "Ali Raza")

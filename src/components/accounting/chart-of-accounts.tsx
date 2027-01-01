@@ -9,6 +9,7 @@ import {
   Landmark,
   Pencil,
   Plus,
+  Power,
   Wallet,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -59,6 +60,7 @@ type Draft = {
   name: string
   type: string
   kind: string
+  active: boolean
 }
 const blank: Draft = {
   isNew: true,
@@ -66,6 +68,7 @@ const blank: Draft = {
   name: "",
   type: "",
   kind: "Ordinary",
+  active: true,
 }
 const kindOf = (r: AccountRow) =>
   r.isBank ? "Bank" : r.isCash ? "Cash" : "Ordinary"
@@ -102,6 +105,7 @@ export function ChartOfAccounts({
   const { saving, run } = useSave()
   const [draft, setDraft] = useState<Draft | null>(null)
   const [tried, setTried] = useState(false)
+  const fixed = !!draft && !draft.isNew && isSystemAccount(draft.code)
   const error =
     draft?.isNew &&
     accountError(
@@ -152,7 +156,7 @@ export function ChartOfAccounts({
           name: draft.name,
           type: draft.type,
           kind: draft.kind,
-          active: true,
+          active: draft.active,
         }),
       (r) => {
         toast.success(
@@ -164,8 +168,8 @@ export function ChartOfAccounts({
     )
   }
 
-  const deactivate = (r: AccountRow) => {
-    if (r.balance !== 0) {
+  const switchTo = (r: AccountRow, active: boolean) => {
+    if (!active && r.balance !== 0) {
       toast.error(`${r.code} still has a balance`, {
         description: `Move ${formatAmount(r.balance)} to another account with a journal voucher first.`,
       })
@@ -179,9 +183,9 @@ export function ChartOfAccounts({
           name: r.name,
           type: r.type,
           kind: kindOf(r),
-          active: false,
+          active,
         }),
-      () => toast.success(`${r.code} switched off`),
+      () => toast.success(`${r.code} switched ${active ? "on" : "off"}`),
     )
   }
 
@@ -284,17 +288,28 @@ export function ChartOfAccounts({
                                   name: r.name,
                                   type: r.type,
                                   kind: kindOf(r),
+                                  active: r.active,
                                 })
                               }
                             >
                               <Pencil />
                             </Button>
-                            {r.active && (
+                            {!r.active && (
                               <Button
                                 variant="ghost"
                                 size="sm"
                                 disabled={saving}
-                                onClick={() => deactivate(r)}
+                                onClick={() => switchTo(r, true)}
+                              >
+                                <Power /> Switch on
+                              </Button>
+                            )}
+                            {r.active && !isSystemAccount(r.code) && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={saving}
+                                onClick={() => switchTo(r, false)}
                               >
                                 <Ban /> Switch off
                               </Button>
@@ -323,7 +338,11 @@ export function ChartOfAccounts({
         open={!!draft}
         onOpenChange={(o) => !o && setDraft(null)}
         title={draft?.isNew ? "Add account" : `Edit account ${draft?.code}`}
-        description="Codes group by type: 1 assets, 2 liabilities, 3 equity, 4 income, 5 expenses. An account with postings keeps its type."
+        description={
+          fixed
+            ? "The app posts to this account by itself, so only its name can change."
+            : "Codes group by type: 1 assets, 2 liabilities, 3 equity, 4 income, 5 expenses. An account with postings keeps its type."
+        }
         saveLabel={saving ? "Saving…" : "Save"}
         onSave={save}
       >
@@ -344,20 +363,24 @@ export function ChartOfAccounts({
               value={draft.name}
               onChange={(name) => setDraft({ ...draft, name })}
             />
-            <ChoiceField
-              id="acc-type"
-              label="Type"
-              value={draft.type}
-              options={accountTypes}
-              onChange={(type) => setDraft({ ...draft, type })}
-            />
-            <ChoiceField
-              id="acc-kind"
-              label="Kind"
-              value={draft.kind}
-              options={[...kinds]}
-              onChange={(kind) => setDraft({ ...draft, kind })}
-            />
+            {!fixed && (
+              <>
+                <ChoiceField
+                  id="acc-type"
+                  label="Type"
+                  value={draft.type}
+                  options={accountTypes}
+                  onChange={(type) => setDraft({ ...draft, type })}
+                />
+                <ChoiceField
+                  id="acc-kind"
+                  label="Kind"
+                  value={draft.kind}
+                  options={[...kinds]}
+                  onChange={(kind) => setDraft({ ...draft, kind })}
+                />
+              </>
+            )}
             {tried && error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}

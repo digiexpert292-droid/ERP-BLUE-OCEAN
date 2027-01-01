@@ -242,6 +242,21 @@ export function saveAccountFor(
       if (!account) throw new ActionError("This account no longer exists.")
       if (!input.name) throw new ActionError("Give the account a name.")
       const t = (await totalsByAccount(tx, ctx.tenantId)).get(account.code)
+      if (isSystemAccount(account.code)) {
+        // Switched off or retyped, fee receipts, expenses and payroll would stop posting.
+        if (!input.active && account.active)
+          throw new ActionError(
+            `The app posts to account ${account.code} by itself, so it can't be switched off. You can rename it.`,
+          )
+        if (
+          typeEnum[input.type] !== account.type ||
+          flags.isBank !== account.isBank ||
+          flags.isCash !== account.isCash
+        )
+          throw new ActionError(
+            `The app posts to account ${account.code} by itself, so only its name can change.`,
+          )
+      }
       if (t && typeEnum[input.type] !== account.type)
         throw new ActionError(
           "This account has postings, so its type cannot change.",
@@ -380,7 +395,7 @@ export function deleteAccountFor(
       if (!account) throw new ActionError("This account no longer exists.")
       if (isSystemAccount(code))
         throw new ActionError(
-          "The app posts to this account by itself, so it can't be deleted. Mark it inactive instead.",
+          "The app posts to this account by itself, so it can't be deleted. You can rename it.",
         )
       const [lines, budgets, statement, heads] = await Promise.all([
         tx.journalLine.count({
@@ -392,7 +407,7 @@ export function deleteAccountFor(
       ])
       if (lines + budgets + statement + heads > 0)
         throw new ActionError(
-          "This account is already used in the books. Mark it inactive instead.",
+          "This account is already used in the books. Switch it off instead.",
         )
       await tx.ledgerAccount.delete({ where: { id: account.id } })
       return { code }

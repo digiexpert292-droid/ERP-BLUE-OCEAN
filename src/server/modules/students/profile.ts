@@ -309,7 +309,7 @@ export function updateStudentFor(
     async ({ tx }, input) => {
       const current = await tx.student.findFirst({
         where: { id: input.id },
-        select: { id: true, userId: true },
+        select: { id: true, userId: true, email: true },
       })
       if (!current) throw notFound()
       const [sameEmail, sameId] = await Promise.all([
@@ -333,6 +333,9 @@ export function updateStudentFor(
           "A student with this CNIC / passport already exists.",
         )
 
+      if (input.email.toLowerCase() !== current.email.toLowerCase())
+        await assertLoginEmailFree(tx, input.email, current.userId)
+
       const saved = await tx.student.update({
         where: { id: input.id },
         data: {
@@ -352,7 +355,6 @@ export function updateStudentFor(
       })
       // The portal login follows the record; a withdrawn student can't sign in.
       if (current.userId) {
-        await assertLoginEmailFree(tx, input.email, current.userId)
         await syncLogin(tx, current.userId, {
           name: input.name,
           email: input.email.toLowerCase(),

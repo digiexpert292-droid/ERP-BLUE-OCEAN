@@ -6,6 +6,7 @@ import { prisma } from "@/server/db/prisma"
 import {
   createBatchFor,
   createIntakeFor,
+  updateBatchFor,
 } from "@/server/modules/academics/batches"
 import {
   createCourseFor,
@@ -13,7 +14,10 @@ import {
 } from "@/server/modules/academics/courses"
 import { createRoomFor } from "@/server/modules/academics/rooms"
 import { createStudentFor } from "@/server/modules/students/students"
-import { createTrainerFor } from "@/server/modules/trainers/trainers"
+import {
+  assignTrainerFor,
+  createTrainerFor,
+} from "@/server/modules/trainers/trainers"
 import { resetDb } from "@/test/db-reset"
 import { makeAccount, makeMember } from "@/test/factories"
 import { addLead } from "@/test/lead-trainer"
@@ -126,6 +130,17 @@ describe("timetable slots", () => {
         day: "Mon",
         room: "Lab 2",
         roomOnline: false,
+        details: {
+          mode: "Full-time",
+          intake: expect.any(String),
+          from: START,
+          to: END,
+          location: "Ground",
+          students: 0,
+          capacity: 25,
+          upcoming: mondays.length,
+          next: { date: mondays[0], start: "09:00", end: "11:00" },
+        },
       }),
     ])
     expect(
@@ -144,14 +159,18 @@ describe("timetable slots", () => {
     ).toMatchObject({
       ok: false,
       fieldErrors: {
-        start: ["Batch already has a class: C1 · Mon 09:00–11:00"],
+        start: [
+          "Time not available: this batch already has a class (C1 · Mon 09:00–11:00)",
+        ],
       },
     })
     expect(
       await createSlotFor(admin, slot({ batchId: c2, roomId: lab })),
     ).toMatchObject({
       ok: false,
-      fieldErrors: { start: ["Lab 2 is booked: C1 · Mon 09:00–11:00"] },
+      fieldErrors: {
+        start: ["Room not available: Lab 2 is in use (C1 · Mon 09:00–11:00)"],
+      },
     })
     expect(
       await createSlotFor(admin, slot({ batchId: c2, roomId: zoom })),
@@ -162,6 +181,48 @@ describe("timetable slots", () => {
       ok: false,
       fieldErrors: { end: ["End time must be after the start time."] },
     })
+  })
+
+  it("refuses a trainer or room given to a batch later when it would clash", async () => {
+    await createSlotFor(admin, slot())
+    await createSlotFor(admin, slot({ batchId: c2 }))
+    const lead = await prisma.batchTrainer.findFirstOrThrow({
+      where: { batchId: c1 },
+      include: { trainer: { select: { name: true } } },
+    })
+    expect(
+      await assignTrainerFor(admin, { batchId: c2, trainerId: lead.trainerId }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: {
+        trainerId: [
+          `C2: Trainer not available: ${lead.trainer.name} is teaching (C1 · Mon 09:00–11:00)`,
+        ],
+      },
+    })
+    expect(await prisma.batchTrainer.count({ where: { batchId: c2 } })).toBe(1)
+
+    const b2 = await prisma.batch.findFirstOrThrow({ where: { id: c2 } })
+    const update = (roomId: string) =>
+      updateBatchFor(admin, {
+        id: c2,
+        code: "C2",
+        courseId,
+        intakeId: b2.intakeId,
+        roomId,
+        mode: "Full-time",
+        capacity: b2.capacity,
+        start: START,
+        end: END,
+      })
+    expect(await update(lab)).toMatchObject({
+      ok: false,
+      fieldErrors: {
+        roomId: ["Room not available: Lab 2 is in use (C1 · Mon 09:00–11:00)"],
+      },
+    })
+    expect(await update(zoom)).toMatchObject({ ok: true })
+    expect(await listSlots(admin)).toHaveLength(2)
   })
 
   it("skips holidays and removes only upcoming classes with the slot", async () => {
@@ -261,7 +322,9 @@ describe("timetable slots", () => {
       data: { userId: user.id },
     })
     const student = await buildContext({ authUserId: studentAccount.id })
-    expect((await listSlots(student)).map((x) => x.batch)).toEqual(["C1"])
+    const seen = await listSlots(student)
+    expect(seen.map((x) => x.batch)).toEqual(["C1"])
+    expect(seen[0]!.details.students).toBeNull()
     // A student cannot add classes.
     expect(await createSlotFor(student, slot({ day: "Wed" }))).toMatchObject({
       ok: false,

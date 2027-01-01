@@ -120,6 +120,7 @@ async function TrainerProfilePageContent({
                 ratePerHour: String(t.ratePerHour),
                 monthlySalary: t.monthlySalary ? String(t.monthlySalary) : "",
                 city: t.city,
+                joined: t.joinedOn,
                 status: t.employment,
               }}
             />

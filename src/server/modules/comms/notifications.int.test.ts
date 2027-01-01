@@ -133,4 +133,81 @@ describe("notifications", () => {
     expect(mine.items[0]?.detail).toContain("cancelled")
     expect((await myNotifications(other.ctx, {})).items).toHaveLength(0)
   })
+
+  it("reminds the student and a guardian with portal access of a fee, once", async () => {
+    const s = await signInStudent(world, 1)
+    const tenantId = world.admin.tenantId
+    const role = await prisma.role.findFirstOrThrow({
+      where: { key: "parent" },
+    })
+    const addGuardian = async (n: number, portalAccess: boolean) => {
+      const email = `g${n}@example.com`
+      const user = await prisma.user.create({
+        data: {
+          tenantId,
+          name: `G${n}`,
+          email,
+          status: "ACTIVE",
+          roleId: role.id,
+        },
+      })
+      await prisma.guardian.create({
+        data: {
+          tenantId,
+          userId: user.id,
+          name: `G${n}`,
+          phone: "1",
+          students: {
+            create: {
+              tenantId,
+              studentId: s.id,
+              relation: "Father",
+              portalAccess,
+            },
+          },
+        },
+      })
+      return user.id
+    }
+    const parent = await addGuardian(1, true)
+    const noAccess = await addGuardian(2, false)
+    const invoice = await prisma.invoice.create({
+      data: {
+        tenantId,
+        number: "INV-T-1",
+        studentId: s.id,
+        status: "ISSUED",
+        issuedOn: new Date("2090-09-01"),
+        lines: [],
+        subtotal: 9000,
+        total: 9000,
+        instalments: {
+          create: {
+            tenantId,
+            seq: 1,
+            label: "First",
+            dueOn: new Date(TODAY),
+            amount: 9000,
+          },
+        },
+      },
+      include: { instalments: true },
+    })
+    const first = await runDailyReminders(tenantId, TODAY)
+    expect(first.fees).toBe(2)
+    expect((await runDailyReminders(tenantId, TODAY)).fees).toBe(0)
+    const sent = await prisma.notification.findMany({ where: { type: "Fees" } })
+    expect(sent.map((n) => n.userId).sort()).toEqual(
+      [s.ctx.viewer!.membershipId, parent].sort(),
+    )
+    expect(sent.map((n) => n.userId)).not.toContain(noAccess)
+    expect(sent.find((n) => n.userId === parent)).toMatchObject({
+      link: expect.stringMatching(/^\/parent\/fees/),
+      detail: expect.stringContaining("Student 1"),
+    })
+    const row = await prisma.instalment.findUniqueOrThrow({
+      where: { id: invoice.instalments[0]!.id },
+    })
+    expect(row.remindedAt).not.toBeNull()
+  })
 })

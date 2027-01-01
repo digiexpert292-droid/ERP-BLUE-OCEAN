@@ -176,20 +176,23 @@ export function importStatementFor(
       })
       const key = (r: { date: string; description: string; amount: number }) =>
         `${r.date}|${r.description}|${r.amount}`
-      const seen = new Set(
-        existing.map((e) =>
-          key({
-            date: iso(e.date),
-            description: e.description,
-            amount: num(e.amount),
-          }),
-        ),
-      )
+      // A bank can list two equal rows on one day (two fees of the same
+      // amount), so equal rows are counted: each stored one skips one.
+      const stored = new Map<string, number>()
+      for (const e of existing) {
+        const k = key({
+          date: iso(e.date),
+          description: e.description,
+          amount: num(e.amount),
+        })
+        stored.set(k, (stored.get(k) ?? 0) + 1)
+      }
       const fresh = input.rows.filter((r) => {
         const k = key(r)
-        if (seen.has(k)) return false
-        seen.add(k)
-        return true
+        const left = stored.get(k) ?? 0
+        if (!left) return true
+        stored.set(k, left - 1)
+        return false
       })
       if (fresh.length)
         await tx.bankStatementLine.createMany({

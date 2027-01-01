@@ -20,6 +20,7 @@ import { nextId } from "@/server/ids/next-id"
 import { requireFeesDesk } from "./access"
 import { postRefund } from "@/server/modules/accounting/postings"
 import { refreshInvoice } from "./invoices"
+import { checkMoneyDate } from "./cash-day"
 import { instalmentsOf, reduceInvoice } from "./reduce"
 
 // Discounts, waivers and refunds change what a student owes or gets back, so
@@ -66,6 +67,14 @@ const fieldError = (field: string, message: string) =>
 
 const me = (ctx: Context) => ctx.viewer!.membershipId
 
+/** What a discount can still take off: the unpaid fee, without late fees. */
+const unpaidFee = (
+  instalments: { amount: unknown; paid: unknown; status: string }[],
+) =>
+  instalments
+    .filter((i) => i.status !== "WAIVED")
+    .reduce((n, i) => n + Math.max(0, num(i.amount) - num(i.paid)), 0)
+
 /** Refunds that still count against what was paid (not rejected). */
 const liveRefund = { status: { not: "REJECTED" as const } }
 
@@ -80,6 +89,7 @@ async function openInvoice(tx: TenantTx, invoiceId: string) {
       total: true,
       paid: true,
       refunds: { where: liveRefund, select: { amount: true } },
+      instalments: { select: { amount: true, paid: true, status: true } },
     },
   })
   if (!inv) throw fieldError("invoiceId", "Choose an invoice.")
@@ -98,6 +108,8 @@ export type AdjustableInvoice = {
   currency: Currency
   subtotal: number
   balance: number
+  /** Unpaid fee a discount can still take off (late fees left out). */
+  unpaidFee: number
   /** Paid, less refunds already asked for. */
   refundable: number
 }
@@ -122,6 +134,7 @@ export async function adjustableInvoices(
       paid: true,
       student: { select: { name: true, studentNo: true } },
       refunds: { where: liveRefund, select: { amount: true } },
+      instalments: { select: { amount: true, paid: true, status: true } },
     },
   })
   return rows.map((r) => ({
@@ -132,6 +145,7 @@ export async function adjustableInvoices(
     currency: r.currency,
     subtotal: num(r.subtotal),
     balance: Math.max(0, num(r.total) - num(r.paid)),
+    unpaidFee: unpaidFee(r.instalments),
     refundable: Math.max(
       0,
       num(r.paid) - r.refunds.reduce((n, x) => n + num(x.amount), 0),
@@ -185,6 +199,14 @@ export function requestDiscountFor(
       await requireFeesDesk(ctx)
       const inv = await openInvoice(tx, input.invoiceId)
       const amount = Math.round((num(inv.subtotal) * input.percent) / 100)
+      const unpaid = unpaidFee(inv.instalments)
+      if (amount > unpaid)
+        throw fieldError(
+          "percent",
+          unpaid
+            ? "This discount is more than the unpaid fee."
+            : "This invoice has no unpaid fee left to discount.",
+        )
       const d = await tx.discount.create({
         data: {
           tenantId: ctx.tenantId,
@@ -444,8 +466,12 @@ export function markRefundPaidFor(
       }),
     },
     async ({ tx }, input) => {
-      if (input.paidOn > campusToday())
-        throw fieldError("paidOn", "The date paid cannot be in the future.")
+      await checkMoneyDate(
+        tx,
+        ctx,
+        input,
+        "The date paid cannot be in the future.",
+      )
       const r = await tx.refund.findFirst({
         where: { id: input.refundId },
         select: {
@@ -459,6 +485,12 @@ export function markRefundPaidFor(
       if (!r) throw new ActionError("This refund no longer exists.")
       if (r.status !== "APPROVED")
         throw new ActionError("Only an approved refund can be paid out.")
+      // Locks the invoice, so a receipt voided meanwhile is seen here.
+      await tx.invoice.update({
+        where: { id: r.invoiceId },
+        data: { paid: { increment: 0 } },
+        select: { id: true },
+      })
       // The money goes back off the latest paid instalments first.
       let left = num(r.amount)
       const rows = await instalmentsOf(tx, r.invoiceId)

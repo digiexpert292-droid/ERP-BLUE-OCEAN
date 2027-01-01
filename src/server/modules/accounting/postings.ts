@@ -7,7 +7,7 @@ import { campusToday } from "@/lib/time"
 import { runAction, type ActionResult } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
-import { write } from "./accounts"
+import { requireBooks, write } from "./accounts"
 import { postExpense } from "./expenses"
 import { postEntry, reverseEntryTx } from "./journal"
 
@@ -125,6 +125,46 @@ export async function postRefund(
     ],
   })
   return true
+}
+
+export type BooksGap = {
+  /** Whether the chart of accounts is set up. */
+  chart: boolean
+  payments: number
+  refunds: number
+  expenses: number
+}
+
+/** Standing receipts, paid refunds and expenses the books don't have yet. */
+export async function booksGap(ctx: Context): Promise<BooksGap> {
+  await requireBooks(ctx)
+  if (!ctx.modules.has("accounting"))
+    return { chart: true, payments: 0, refunds: 0, expenses: 0 }
+  const [accounts, posted, payments, refunds, expenses] = await Promise.all([
+    ctx.db.ledgerAccount.count(),
+    ctx.db.journalEntry.findMany({
+      where: { source: { in: ["FEES", "EXPENSES"] } },
+      select: { sourceId: true },
+    }),
+    ctx.db.payment.findMany({
+      where: { receipt: { voidedAt: null } },
+      select: { id: true },
+    }),
+    ctx.db.refund.findMany({ where: { status: "PAID" }, select: { id: true } }),
+    ctx.db.expense.findMany({
+      where: { status: { not: "REJECTED" } },
+      select: { id: true },
+    }),
+  ])
+  const done = new Set(posted.map((p) => p.sourceId))
+  const missing = (rows: { id: string }[]) =>
+    rows.filter((r) => !done.has(r.id)).length
+  return {
+    chart: accounts > 0,
+    payments: missing(payments),
+    refunds: missing(refunds),
+    expenses: missing(expenses),
+  }
 }
 
 export type CatchUp = {

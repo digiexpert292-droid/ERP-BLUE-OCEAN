@@ -97,6 +97,27 @@ describe("chart of accounts", () => {
     })
   })
 
+  it("keeps the accounts the app posts to switched on, but lets them be renamed", async () => {
+    await setUpStandardChartFor(admin)
+    const save = (change: object) =>
+      saveAccountFor(admin, {
+        isNew: false,
+        code: "4100",
+        name: "Tuition income",
+        type: "Income",
+        kind: "Ordinary",
+        active: true,
+        ...change,
+      })
+    expect(await save({ active: false })).toMatchObject({ ok: false })
+    expect(await save({ type: "Expense" })).toMatchObject({ ok: false })
+    expect(await save({ kind: "Cash" })).toMatchObject({ ok: false })
+    expect(await save({})).toMatchObject({ ok: true })
+    expect(
+      (await listAccounts(admin)).find((a) => a.code === "4100"),
+    ).toMatchObject({ name: "Tuition income", active: true })
+  })
+
   it("adds a cost centre and refuses a duplicate code", async () => {
     await setUpStandardChartFor(admin)
     expect(

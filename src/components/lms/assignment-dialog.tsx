@@ -109,12 +109,18 @@ function Form({
   )
 
   const batch = batches.find((b) => b.id === batchId)
-  const valid =
-    !!batch &&
-    !!unit &&
-    title.trim().length >= 3 &&
-    !!due &&
-    Number(maxMarks) > 0
+  // The first thing still missing, said next to the button it keeps off.
+  const missing = !batch
+    ? "Choose a batch."
+    : !unit
+      ? "Choose a unit."
+      : title.trim().length < 3
+        ? "Give a title of at least 3 characters."
+        : !due
+          ? "Choose a due date."
+          : !(Number(maxMarks) > 0)
+            ? "Max marks must be more than 0."
+            : null
   const batchItems = batches.map((b) => ({ value: b.id, label: b.code }))
   const unitItems = (batch?.units ?? []).map((u) => ({ value: u, label: u }))
   const rubricItems = [
@@ -297,11 +303,16 @@ function Form({
           <Switch checked={publish} onCheckedChange={setPublish} />
         </label>
       </div>
-      <DialogFooter>
+      <DialogFooter className="sm:items-center">
+        {missing && (
+          <p role="status" className="text-sm text-muted-foreground sm:me-auto">
+            {missing}
+          </p>
+        )}
         <Button variant="outline" onClick={onDone}>
           Cancel
         </Button>
-        <Button disabled={!valid || pending} onClick={save}>
+        <Button disabled={!!missing || pending} onClick={save}>
           {pending
             ? "Saving…"
             : initial

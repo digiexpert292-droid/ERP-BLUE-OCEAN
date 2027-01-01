@@ -15,6 +15,7 @@ export const contractTone: Record<ContractRow["state"], StatusTone> = {
   Active: "success",
   "Ending soon": "warning",
   Expired: "danger",
+  "Not started": "info",
   "No contract": "neutral",
 }
 

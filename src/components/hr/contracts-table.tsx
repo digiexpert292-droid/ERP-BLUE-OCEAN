@@ -138,7 +138,10 @@ export function ContractsTable({
         return
       }
       toast.success(`Contract saved for ${editing.name}`, {
-        description: "Payroll uses these terms from the next run.",
+        description:
+          form.startDate > today
+            ? `Payroll uses these terms from ${formatDate(form.startDate)}.`
+            : "Payroll uses these terms from the next run.",
       })
       setEditing(null)
       router.refresh()
@@ -185,7 +188,16 @@ export function ContractsTable({
     {
       id: "pay",
       header: "Pay",
-      cell: ({ row }) => payLabel(row.original),
+      cell: ({ row: { original: r } }) => (
+        <>
+          {payLabel(r)}
+          {r.next && (
+            <span className="block text-xs text-muted-foreground">
+              From {formatDate(r.next.start)}: {payLabel(r.next)}
+            </span>
+          )}
+        </>
+      ),
     },
     {
       id: "file",

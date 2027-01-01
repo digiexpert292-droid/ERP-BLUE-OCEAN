@@ -113,20 +113,33 @@ export async function listExpenses(
   }))
 }
 
-/** PKR spent in a month ("YYYY-MM"), voided expenses left out. */
+/**
+ * PKR spent in a month ("YYYY-MM"), counted the way the books do: expenses by
+ * the day paid (voided ones left out), vendor bills by bill date, and payroll
+ * (tax included) by the day it was paid.
+ */
 export async function spentInMonth(
   ctx: Context,
   month: string,
 ): Promise<number> {
   await requireBooks(ctx)
-  const rows = await ctx.db.expense.findMany({
-    where: {
-      status: { not: "REJECTED" },
-      spentOn: { gte: new Date(`${month}-01`), lt: nextMonth(month) },
-    },
-    select: { amount: true, currency: true },
-  })
-  return rows.reduce((n, e) => n + toPkr(num(e.amount), e.currency), 0)
+  const inMonth = { gte: new Date(`${month}-01`), lt: nextMonth(month) }
+  const [expenses, bills, payslips] = await Promise.all([
+    ctx.db.expense.findMany({
+      where: { status: { not: "REJECTED" }, spentOn: inMonth },
+      select: { amount: true, currency: true },
+    }),
+    ctx.db.bill.findMany({ where: { date: inMonth }, select: { total: true } }),
+    ctx.db.payslip.findMany({
+      where: { run: { status: "PAID", paidOn: inMonth } },
+      select: { net: true, tax: true },
+    }),
+  ])
+  return (
+    expenses.reduce((n, e) => n + toPkr(num(e.amount), e.currency), 0) +
+    bills.reduce((n, b) => n + num(b.total), 0) +
+    payslips.reduce((n, p) => n + num(p.net) + num(p.tax), 0)
+  )
 }
 
 const nextMonth = (month: string) => {

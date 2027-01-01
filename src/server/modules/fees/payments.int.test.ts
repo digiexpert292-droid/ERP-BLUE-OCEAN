@@ -15,6 +15,7 @@ import { enrolStudentFor } from "@/server/modules/enrolments/enrolments"
 import { createStudentFor } from "@/server/modules/students/students"
 import { resetDb } from "@/test/db-reset"
 import { makeMember } from "@/test/factories"
+import { decideFor, markRefundPaidFor, requestRefundFor } from "./adjustments"
 import { getInvoice } from "./invoices"
 import {
   getReceipt,
@@ -269,5 +270,44 @@ describe("payments and receipts", () => {
         paidOn: today,
       }),
     ).toEqual({ ok: false, error: "You don't have permission to do this." })
+  })
+
+  it("refuses voiding a receipt whose money was refunded, and never leaves a negative paid", async () => {
+    const accounts = await buildContext({
+      authUserId: await makeMember("accounts"),
+    })
+    const first = await pay(33000)
+    const second = await pay(20000)
+    if (!first.ok || !second.ok) throw new Error("not paid")
+    const r = await requestRefundFor(accounts, {
+      invoiceId,
+      amount: 5000,
+      method: "Bank transfer",
+      reason: "Paid too much",
+    })
+    if (!r.ok) throw new Error(r.error)
+    await decideFor(admin, { kind: "refund", id: r.data.id, approve: true })
+    expect(
+      (
+        await markRefundPaidFor(admin, {
+          refundId: r.data.id,
+          method: "Bank transfer",
+          paidOn: today,
+        })
+      ).ok,
+    ).toBe(true)
+    const voidIt = (paymentId: string) =>
+      voidReceiptFor(admin, { paymentId, reason: "Wrong student" })
+    // The second instalment holds 15,000 of the 20,000 now: the rest comes off the first.
+    expect((await voidIt(second.data.paymentId)).ok).toBe(true)
+    const inv = await getInvoice(admin, invoiceId)
+    expect(inv).toMatchObject({ paid: 28000, refunded: 5000, balance: 27000 })
+    expect(inv?.instalments.map((i) => i.paid)).toEqual([28000, 0])
+    expect(await voidIt(first.data.paymentId)).toMatchObject({
+      ok: false,
+      error:
+        "Money from this receipt was already refunded, so it can't be voided.",
+    })
+    expect(await getInvoice(admin, invoiceId)).toMatchObject({ paid: 28000 })
   })
 })

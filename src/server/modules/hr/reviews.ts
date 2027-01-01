@@ -50,7 +50,7 @@ export async function onboarding(ctx: Context): Promise<OnboardingRow[]> {
         ["Login active", p.status !== "Invited"],
         ["Contract", Boolean(c)],
         ["Signed copy", Boolean(c?.fileUrl)],
-        ["Salary account", Boolean(p.bank)],
+        ["Salary account", Boolean(p.bank || c?.bankAccount)],
         ["Documents", withDocs.has(p.recordId)],
       ]
       return {

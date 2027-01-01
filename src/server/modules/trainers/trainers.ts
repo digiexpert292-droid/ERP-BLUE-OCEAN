@@ -23,6 +23,7 @@ import {
   requireAccessManager,
 } from "@/server/guards/guards"
 import { hoursTaught } from "@/server/modules/hr/attendance"
+import { batchClash } from "@/server/modules/schedule/slots"
 import { assertLoginFree, inviteLogin, syncLogin } from "@/server/people/logins"
 
 // Trainers: the list, Add trainer (invited login with permission switches and
@@ -169,6 +170,8 @@ export type TrainerProfile = {
   /** Employment status for the edit form (Invited is a login state, not this). */
   employment: "Active" | "On leave" | "Inactive"
   joined: string
+  /** Joining date for the edit form (YYYY-MM-DD). */
+  joinedOn: string
   switches: Record<TrainerPermissionKey, boolean>
   batches: {
     id: string
@@ -266,6 +269,7 @@ async function loadTrainer(
     status: trainerStatus(t.status, t.user),
     employment: statusLabel[t.status],
     joined: dayLabel(t.joinedOn),
+    joinedOn: t.joinedOn.toISOString().slice(0, 10),
     switches: { ...defaultTrainerSwitches(), ...saved },
     batches: t.batches.map(({ isMain, batch: b }) => ({
       id: b.id,
@@ -364,6 +368,8 @@ async function assign(
   await tx.batchTrainer.create({
     data: { tenantId, batchId, trainerId, isMain: batch.trainers.length === 0 },
   })
+  const clash = await batchClash(tx, batchId, { trainerId })
+  if (clash) throw fieldError("trainerId", `${batch.code}: ${clash}`)
   return batch
 }
 
@@ -428,7 +434,7 @@ export function createTrainerFor(
           ratePerHour: Number(input.ratePerHour),
           monthlySalary: salaryOf(input),
           city: input.city,
-          joinedOn: new Date(campusToday()),
+          joinedOn: new Date(input.joined ?? campusToday()),
         },
         select: { id: true },
       })
@@ -480,6 +486,7 @@ export function updateTrainerFor(
           monthlySalary: salaryOf(input),
           city: input.city,
           status: fromStatus[input.status],
+          ...(input.joined ? { joinedOn: new Date(input.joined) } : {}),
         },
       })
       if (trainer.userId)

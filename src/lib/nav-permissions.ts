@@ -4,7 +4,7 @@ import type { ModuleKey } from "@/lib/rbac"
 // to. The menu hides screens a person has no access to at all, and the staff
 // portal shell refuses them when the URL is typed. Data-free.
 
-/** Longest prefix wins; screens not listed (Dashboard, Notifications, Messages, Tickets) are for everyone. */
+/** Longest prefix wins; screens not listed (Dashboard, My leave & pay, Notifications, Messages, Tickets) are for everyone. */
 const byPrefix: [string, ModuleKey][] = [
   ["/admin/calendar", "events"],
   ["/admin/events", "events"],

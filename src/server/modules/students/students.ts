@@ -25,6 +25,7 @@ import {
   openBatchOrThrow,
   seated,
 } from "@/server/modules/enrolments/enrolments"
+import { assertLoginEmailFree } from "@/server/people/logins"
 import {
   linkStudent,
   setParentLogin,
@@ -212,6 +213,16 @@ export async function insertStudent(
     throw fieldError(
       "cnic",
       "A student with this CNIC / passport already exists.",
+    )
+  // The student's own portal login will need this email to itself.
+  await assertLoginEmailFree(tx, input.email)
+  if (
+    input.parentPortal &&
+    input.guardianEmail.toLowerCase() === input.email.toLowerCase()
+  )
+    throw fieldError(
+      "guardianEmail",
+      "The parent's login needs a different email from the student's.",
     )
 
   // Check the batch first, so a full batch does not use up a student ID.

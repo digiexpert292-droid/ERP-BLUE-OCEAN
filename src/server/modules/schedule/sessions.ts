@@ -420,6 +420,7 @@ export async function rescheduleSessionFor(
         roomName: r.room?.name ?? "No room",
         roomOnline: r.room?.type === "ONLINE",
         trainerIds: r.batch.trainers.map((t) => t.trainerId),
+        trainers: r.batch.trainers.map((t) => t.trainer.name),
         label: `${r.batch.code} · ${input.date} ${start}–${end}`,
       })
       const me = await tx.classSession.findFirstOrThrow({

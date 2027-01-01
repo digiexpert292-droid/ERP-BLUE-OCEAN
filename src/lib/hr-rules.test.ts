@@ -7,6 +7,7 @@ import {
   DEFAULT_OFFICE,
   countWorkingDays,
   isLate,
+  joiningShare,
   lateBy,
   monthEnd,
   monthlyTax,
@@ -67,12 +68,54 @@ describe("hr rules", () => {
     })
     expect(slip.earnings.map((l) => l.amount)).toEqual([130_000, 8000, 8000])
     expect(slip.gross).toBe(146_000)
-    expect(slip.tax).toBe(monthlyTax(146_000, "Monthly"))
+    // Tax is on what is left after the unpaid days.
+    expect(slip.tax).toBe(monthlyTax(136_000, "Monthly"))
     expect(slip.deductions[1]).toEqual({
       label: "Unpaid leave 2 days",
       amount: 10_000,
     })
     expect(slip.net).toBe(146_000 - slip.tax - 10_000)
+  })
+
+  it("pays a new joiner from the joining date", () => {
+    // 28–31 Dec 2026 are 4 of the month's 27 working days.
+    expect(joiningShare("2026-12", "2026-12-28")).toBeCloseTo(4 / 27)
+    expect(joiningShare("2026-12", "2026-12-01")).toBe(1)
+    expect(joiningShare("2026-12", "2025-06-01")).toBe(1)
+    // 1 Nov 2026 is a Sunday: starting on Monday the 2nd is the whole month.
+    expect(joiningShare("2026-11", "2026-11-02")).toBe(1)
+    const slip = buildPayslip({
+      payBasis: "Monthly",
+      salary: 31_000,
+      allowances: 2700,
+      hours: 0,
+      isTrainer: false,
+      unpaidDays: 0,
+      share: 4 / 27,
+      from: "2026-12-28",
+    })
+    expect(slip.earnings).toEqual([
+      { label: "Basic salary (from 28 Dec)", amount: 4593 },
+      { label: "Allowances", amount: 400 },
+    ])
+    expect(slip.net).toBe(4993)
+  })
+
+  it("never pays below zero for a month of unpaid leave", () => {
+    const month = (unpaidDays: number, workingDays: number) =>
+      buildPayslip({
+        payBasis: "Monthly",
+        salary: 130_000,
+        allowances: 0,
+        hours: 0,
+        isTrainer: false,
+        unpaidDays,
+        workingDays,
+      })
+    expect(month(27, 27)).toMatchObject({ gross: 130_000, tax: 0, net: 0 })
+    // February: all 24 working days away is the whole salary, not 24/26 of it.
+    expect(month(24, 24).net).toBe(0)
+    expect(month(23, 24).net).toBe(15_000)
   })
 
   it("pays an hourly trainer hours × rate with 10% withholding", () => {

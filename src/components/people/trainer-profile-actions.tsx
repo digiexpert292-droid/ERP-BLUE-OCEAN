@@ -148,6 +148,14 @@ export function EditTrainerButton({ trainer }: { trainer: EditValues }) {
               />
             )}
             <TextField control={control} name="city" label="City" required />
+            <TextField
+              control={control}
+              name="joined"
+              label="Joined on"
+              type="date"
+              required
+              description="A monthly salary is paid from this day."
+            />
             <SelectField
               control={control}
               name="status"

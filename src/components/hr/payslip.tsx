@@ -48,14 +48,16 @@ export function PayslipView({
             "Pay basis",
             e.payBasis === "Hourly" ? "Hourly (visiting)" : "Monthly salary",
           ],
-          ["Bank", e.bank || "Not on file"],
+          ["Bank", slip.bank || e.bank || "Not on file"],
           [
             slip.hours !== undefined ? "Hours taught" : "Days worked",
             slip.hours !== undefined
               ? `${slip.hours} h`
               : slip.daysWorked !== undefined
                 ? `${slip.daysWorked}${slip.late ? ` (${slip.late} late)` : ""}`
-                : "Full month",
+                : slip.from
+                  ? `From ${formatDate(slip.from)}`
+                  : "Full month",
           ],
         ].map(([label, value]) => (
           <div key={label} className="min-w-0">

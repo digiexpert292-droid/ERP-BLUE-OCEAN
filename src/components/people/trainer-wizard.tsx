@@ -17,6 +17,7 @@ import { TrainerSwitchList } from "@/components/access/access-level"
 import { InviteLinkDialog } from "@/components/access/invite-link-dialog"
 import { defaultTrainerSwitches, trainerPermissions } from "@/lib/rbac"
 import { formatMoney } from "@/lib/format"
+import { campusToday } from "@/lib/time"
 import { trainerSchema, type TrainerFormValues } from "@/lib/validators/people"
 import { cn } from "@/lib/utils"
 import { sendInvite } from "@/server/modules/access/actions"
@@ -53,6 +54,7 @@ export function TrainerWizard({
       ratePerHour: "",
       monthlySalary: "",
       city: "Gujranwala",
+      joined: campusToday(),
     },
   })
   const { control } = form
@@ -69,7 +71,10 @@ export function TrainerWizard({
     const result = await createTrainer({ ...values, switches, batchIds })
     setSending(false)
     if (!result.ok) {
-      const fields = Object.entries(result.fieldErrors ?? {})
+      // "trainerId" is about a chosen batch, not the details: the toast says it.
+      const fields = Object.entries(result.fieldErrors ?? {}).filter(
+        ([field]) => field !== "trainerId",
+      )
       for (const [field, messages] of fields)
         form.setError(field as keyof TrainerFormValues, {
           message: messages[0],
@@ -183,6 +188,14 @@ export function TrainerWizard({
                 />
               )}
               <TextField control={control} name="city" label="City" required />
+              <TextField
+                control={control}
+                name="joined"
+                label="Joined on"
+                type="date"
+                required
+                description="A monthly salary is paid from this day."
+              />
             </div>
           )}
 

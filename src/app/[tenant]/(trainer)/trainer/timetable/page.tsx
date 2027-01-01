@@ -16,6 +16,9 @@ import { getContext } from "@/server/context/context"
 import { listSessions } from "@/server/modules/schedule/sessions"
 import { listSlots, timetableChoices } from "@/server/modules/schedule/slots"
 
+/** How far back "Past classes" goes. */
+const PAST_DAYS = 30
+
 export const metadata: Metadata = { title: "My timetable" }
 
 async function Grid() {
@@ -46,6 +49,23 @@ async function Upcoming() {
   )
 }
 
+async function Past() {
+  const ctx = await getContext()
+  const today = campusToday()
+  const sessions = await listSessions(ctx, {
+    from: addDays(today, -PAST_DAYS),
+    to: today,
+  })
+  return (
+    <SessionList
+      sessions={sessions.filter((s) => s.status === "Completed").reverse()}
+      hrefBase="/trainer/classes"
+      showDate
+      attendanceAction
+    />
+  )
+}
+
 export default function TrainerTimetablePage() {
   return (
     <>
@@ -63,6 +83,20 @@ export default function TrainerTimetablePage() {
         <CardContent>
           <Suspense fallback={<DetailSkeleton />}>
             <Upcoming />
+          </Suspense>
+        </CardContent>
+      </Card>
+      <Card className="mt-4">
+        <CardHeader>
+          <CardTitle>Past classes</CardTitle>
+          <CardDescription>
+            The last {PAST_DAYS} days. Open a class for its attendance, notes
+            and recording.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Suspense fallback={<DetailSkeleton />}>
+            <Past />
           </Suspense>
         </CardContent>
       </Card>
