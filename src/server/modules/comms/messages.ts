@@ -180,7 +180,8 @@ const homeFor = (role: RoleKey) => {
   const portal = portalForRole(role)
   if (portal === "admin") return "/admin/messages"
   if (portal === "parent") return "/parent/messages"
-  if (portal === "student") return "/student/help"
+  if (portal === "student") return "/student/help?tab=messages"
+  if (portal === "trainer") return "/trainer/messages"
   return undefined
 }
 

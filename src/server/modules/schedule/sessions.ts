@@ -19,7 +19,8 @@ import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
 import { AccessError, canDo } from "@/server/guards/guards"
 import { notifyClassChange } from "@/server/modules/comms/notifications"
-import { inScope, ownBatchIds } from "./scope"
+import { coverOf, coverWhere, myCover, type Cover } from "./cover"
+import { ownBatchIds } from "./scope"
 
 // Class sessions: the classes made from timetable slots. Lists for a date
 // range, one class with its roster, and cancel / reschedule / notes. A
@@ -58,6 +59,10 @@ export type SessionView = {
   recordingUrl: string | null
   notes: string | null
   marked: number
+  /** Students holding a place on the batch. */
+  students: number
+  /** The trainer on leave whose class the viewer covers. */
+  coverFor: string | null
 }
 
 const include = {
@@ -69,6 +74,11 @@ const include = {
       trainers: {
         orderBy: { isMain: "desc" as const },
         select: { trainerId: true, trainer: { select: { name: true } } },
+      },
+      _count: {
+        select: {
+          enrolments: { where: { status: { not: "CANCELLED" as const } } },
+        },
       },
     },
   },
@@ -97,6 +107,7 @@ type Row = {
     code: string
     course: { name: string }
     trainers: { trainerId: string; trainer: { name: string } }[]
+    _count: { enrolments: number }
   }
   _count: { attendance: number }
 }
@@ -138,6 +149,23 @@ function toView(r: Row, now: Date): SessionView {
     recordingUrl: r.recordingUrl,
     notes: r.notes,
     marked: r._count.attendance,
+    students: r.batch._count.enrolments,
+    coverFor: null,
+  }
+}
+
+/**
+ * The classes the viewer may see: every one, their own batches', and for a
+ * trainer those they cover for someone on leave.
+ */
+async function visible(ctx: Context) {
+  const scope = await ownBatchIds(ctx, "timetable")
+  if (!scope) return { where: {}, coverFor: () => null }
+  const covers: Cover[] = await myCover(ctx)
+  return {
+    where: { OR: [{ batchId: { in: scope } }, ...coverWhere(covers)] },
+    coverFor: (r: Row) =>
+      scope.includes(r.batchId) ? null : (coverOf(covers, r)?.name ?? null),
   }
 }
 
@@ -146,10 +174,10 @@ export async function listSessions(
   ctx: Context,
   filter: { from: string; to: string },
 ): Promise<SessionView[]> {
-  const scope = await ownBatchIds(ctx, "timetable")
+  const mine = await visible(ctx)
   const rows = await ctx.db.classSession.findMany({
     where: {
-      batchId: inScope(scope),
+      ...mine.where,
       startsAt: {
         gte: campusInstant(filter.from, "00:00"),
         lt: campusInstant(addDays(filter.to, 1), "00:00"),
@@ -159,7 +187,7 @@ export async function listSessions(
     include,
   })
   const now = new Date()
-  return rows.map((r) => toView(r, now))
+  return rows.map((r) => ({ ...toView(r, now), coverFor: mine.coverFor(r) }))
 }
 
 export type RosterRow = {
@@ -215,14 +243,15 @@ export async function getSession(
   ctx: Context,
   id: string,
 ): Promise<SessionDetail | null> {
-  const scope = await ownBatchIds(ctx, "timetable")
+  const mine = await visible(ctx)
   const row = await ctx.db.classSession.findFirst({
-    where: { id, batchId: inScope(scope) },
+    where: { id, ...mine.where },
     include,
   })
   if (!row) return null
   return {
     ...toView(row, new Date()),
+    coverFor: mine.coverFor(row),
     hoursSinceEnd: (Date.now() - row.endsAt.getTime()) / 3_600_000,
     roster: await roster(ctx.db, row.id, row.batchId, row.startsAt),
   }
@@ -230,13 +259,15 @@ export async function getSession(
 
 /**
  * Admins with full timetable access pass. A trainer passes only for a batch
- * they teach and only while their switch (`switchKey`) is on.
+ * they teach and only while their switch (`switchKey`) is on. With `startsAt`,
+ * covering that class for someone on leave counts as teaching it.
  */
 export async function assertTeachesBatch(
   ctx: Context,
   batchId: string,
   switchKey: TrainerPermissionKey,
   module: "timetable" | "attendance" = "timetable",
+  startsAt?: Date,
 ) {
   if (await canDo(ctx, module, "full")) return
   const viewer = ctx.viewer
@@ -254,7 +285,10 @@ export async function assertTeachesBatch(
   const on =
     saved?.enabled ??
     trainerPermissions.find((p) => p.key === switchKey)!.default
-  if (!teaches || !on) throw new AccessError("FORBIDDEN")
+  const mine =
+    !!teaches ||
+    (!!startsAt && !!coverOf(await myCover(ctx), { batchId, startsAt }))
+  if (!mine || !on) throw new AccessError("FORBIDDEN")
 }
 
 const fieldError = (field: string, message: string) =>
@@ -288,6 +322,53 @@ async function loadForChange(tx: TenantTx, sessionId: string) {
 const label = (s: { batch: { code: string }; startsAt: Date }) => {
   const at = campusClock(s.startsAt)
   return `${s.batch.code} ${at.date} ${at.time}`
+}
+
+/**
+ * What a class would clash with at this time (room, trainer or batch busy
+ * with another class), or null.
+ */
+async function clashAt(
+  tx: TenantTx,
+  sessionId: string,
+  at: { date: string; start: string; end: string },
+): Promise<string | null> {
+  const day = weekdayFor(at.date)
+  const others = await tx.classSession.findMany({
+    where: {
+      id: { not: sessionId },
+      status: { not: "CANCELLED" },
+      startsAt: {
+        gte: campusInstant(at.date, "00:00"),
+        lt: campusInstant(at.date, "24:00"),
+      },
+    },
+    include,
+  })
+  const like = (r: Row, start: string, end: string): SlotLike => ({
+    id: r.id,
+    batchId: r.batchId,
+    day,
+    start,
+    end,
+    roomId: r.roomId,
+    roomName: r.room?.name ?? "No room",
+    roomOnline: r.room?.type === "ONLINE",
+    trainerIds: r.batch.trainers.map((t) => t.trainerId),
+    trainers: r.batch.trainers.map((t) => t.trainer.name),
+    label: `${r.batch.code} · ${at.date} ${start}–${end}`,
+  })
+  const me = await tx.classSession.findFirstOrThrow({
+    where: { id: sessionId },
+    include,
+  })
+  const clashes = findClashes(
+    like(me, at.start, at.end),
+    others.map((o) =>
+      like(o, campusClock(o.startsAt).time, campusClock(o.endsAt).time),
+    ),
+  )
+  return clashes[0]?.detail ?? null
 }
 
 export const cancelSchema = z.object({
@@ -339,6 +420,67 @@ export async function cancelSessionFor(
       ctx,
       result.data.id,
       `${result.data.label} is cancelled.`,
+    )
+  return result
+}
+
+/**
+ * Puts a cancelled class back at its old time, when nothing else took the
+ * room, trainer or batch meanwhile. A class whose time has passed can be put
+ * back only with full timetable access (it took place after all).
+ */
+export async function restoreSessionFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string; label: string }>> {
+  let past = false
+  const input = z.object({ sessionId: z.string().min(1) })
+  const result = await runAction<typeof input, { id: string; label: string }>(
+    ctx,
+    {
+      ...act,
+      input,
+      audit: (_i, r) => ({
+        action: "update",
+        module: "timetable",
+        recordType: "class_session",
+        recordId: r.id,
+        summary: `Cancelled class restored: ${r.label}`,
+      }),
+    },
+    async ({ tx }, { sessionId }) => {
+      const s = await loadForChange(tx, sessionId)
+      await assertTeachesBatch(ctx, s.batchId, "classes.schedule")
+      if (s.status !== "CANCELLED")
+        throw new ActionError("This class is not cancelled.")
+      past = s.endsAt <= new Date()
+      if (past && !(await canDo(ctx, "timetable", "full")))
+        throw new ActionError(
+          "The time of this class has passed. Ask the office to restore it.",
+        )
+      const at = campusClock(s.startsAt)
+      if (await tx.holiday.findFirst({ where: { date: new Date(at.date) } }))
+        throw new ActionError("That day is a holiday.")
+      const clash = await clashAt(tx, s.id, {
+        date: at.date,
+        start: at.time,
+        end: campusClock(s.endsAt).time,
+      })
+      if (clash)
+        throw new ActionError(`${clash} Move one of the two classes first.`)
+      await tx.classSession.update({
+        where: { id: s.id },
+        data: { status: "SCHEDULED", cancelReason: null },
+      })
+      return { id: s.id, label: label(s) }
+    },
+    raw,
+  )
+  if (result.ok && !past)
+    await notifyClassChange(
+      ctx,
+      result.data.id,
+      `${result.data.label} takes place after all.`,
     )
   return result
 }
@@ -397,43 +539,8 @@ export async function rescheduleSessionFor(
       if (await tx.holiday.findFirst({ where: { date: new Date(input.date) } }))
         throw fieldError("date", "That day is a holiday.")
 
-      // Clash check against that day's other classes.
-      const day = weekdayFor(input.date)
-      const others = await tx.classSession.findMany({
-        where: {
-          id: { not: s.id },
-          status: { not: "CANCELLED" },
-          startsAt: {
-            gte: campusInstant(input.date, "00:00"),
-            lt: campusInstant(input.date, "24:00"),
-          },
-        },
-        include,
-      })
-      const like = (r: Row, start: string, end: string): SlotLike => ({
-        id: r.id,
-        batchId: r.batchId,
-        day,
-        start,
-        end,
-        roomId: r.roomId,
-        roomName: r.room?.name ?? "No room",
-        roomOnline: r.room?.type === "ONLINE",
-        trainerIds: r.batch.trainers.map((t) => t.trainerId),
-        trainers: r.batch.trainers.map((t) => t.trainer.name),
-        label: `${r.batch.code} · ${input.date} ${start}–${end}`,
-      })
-      const me = await tx.classSession.findFirstOrThrow({
-        where: { id: s.id },
-        include,
-      })
-      const clashes = findClashes(
-        like(me, input.start, input.end),
-        others.map((o) =>
-          like(o, campusClock(o.startsAt).time, campusClock(o.endsAt).time),
-        ),
-      )
-      if (clashes.length) throw fieldError("start", clashes[0]!.detail)
+      const clash = await clashAt(tx, s.id, input)
+      if (clash) throw fieldError("start", clash)
 
       await tx.classSession.update({
         where: { id: s.id },
@@ -492,7 +599,13 @@ export function saveSessionNotesFor(
     },
     async ({ tx }, input) => {
       const s = await loadForChange(tx, input.sessionId)
-      await assertTeachesBatch(ctx, s.batchId, "lessons.manage")
+      await assertTeachesBatch(
+        ctx,
+        s.batchId,
+        "lessons.manage",
+        "timetable",
+        s.startsAt,
+      )
       if (s.status === "CANCELLED")
         throw new ActionError("This class was cancelled.")
       await tx.classSession.update({
@@ -543,7 +656,13 @@ export async function saveJoinLinkFor(
     },
     async ({ tx }, input) => {
       const s = await loadForChange(tx, input.sessionId)
-      await assertTeachesBatch(ctx, s.batchId, "lessons.manage")
+      await assertTeachesBatch(
+        ctx,
+        s.batchId,
+        "lessons.manage",
+        "timetable",
+        s.startsAt,
+      )
       if (s.status === "CANCELLED")
         throw new ActionError("This class was cancelled.")
       if (s.endsAt <= new Date())

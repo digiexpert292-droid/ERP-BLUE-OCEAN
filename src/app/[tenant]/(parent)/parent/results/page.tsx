@@ -5,7 +5,7 @@ import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
 import { PrintButton } from "@/components/shared/print-button"
-import { MyResults } from "@/components/exams/my-results"
+import { examsFor, MyResults } from "@/components/exams/my-results"
 import { getContext } from "@/server/context/context"
 import { myResults, upcomingExams } from "@/server/modules/exams/transcripts"
 
@@ -28,20 +28,26 @@ async function ChildrenResults() {
   return (
     <div className="grid gap-10">
       {children.map((c) => (
-        <section key={c.student.id} className="grid gap-4">
+        <section key={`${c.student.id}-${c.courseId}`} className="grid gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold">
               {c.student.name}{" "}
               <span className="font-mono text-xs font-normal text-muted-foreground">
                 {c.student.studentNo}
               </span>
+              <span className="block text-sm font-normal text-muted-foreground">
+                {c.course}
+              </span>
             </h2>
-            <PrintButton targetId={`result-${c.student.id}`} label="Print" />
+            <PrintButton
+              targetId={`result-${c.student.id}-${c.courseId}`}
+              label="Print"
+            />
           </div>
           <MyResults
             data={c}
-            upcoming={upcoming.filter((e) => e.batch === c.batch)}
-            printId={`result-${c.student.id}`}
+            upcoming={examsFor(c, upcoming)}
+            printId={`result-${c.student.id}-${c.courseId}`}
           />
         </section>
       ))}

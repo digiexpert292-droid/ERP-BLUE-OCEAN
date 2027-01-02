@@ -96,7 +96,10 @@ export function ExportBuilder({ datasets }: { datasets: Dataset[] }) {
               variant="outline"
               disabled={chosen.length !== 1}
               onClick={() =>
-                downloadCsvRows(`${chosen[0]!.key}-${campusToday()}`, chosen[0]!.rows)
+                downloadCsvRows(
+                  `${chosen[0]!.key}-${campusToday()}`,
+                  chosen[0]!.rows,
+                )
               }
             >
               <Download /> Download CSV
@@ -113,7 +116,13 @@ export function ExportBuilder({ datasets }: { datasets: Dataset[] }) {
         <div className="border-b p-4">
           <h2 className="font-semibold">Preview · {shown.label}</h2>
           <p className="text-sm text-muted-foreground">
-            First 8 of {shown.rows.length} rows
+            {shown.rows.length > 8
+              ? `First 8 of ${shown.rows.length} rows`
+              : shown.rows.length === 1
+                ? "1 row"
+                : shown.rows.length
+                  ? `All ${shown.rows.length} rows`
+                  : "No rows yet"}
           </p>
         </div>
         <div className="overflow-x-auto">

@@ -1,6 +1,7 @@
 import { Suspense } from "react"
 import { headers } from "next/headers"
 import { forbidden } from "next/navigation"
+import { after } from "next/server"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { AppSidebar } from "@/components/layout/app-sidebar"
 import { AppTopbar } from "@/components/layout/app-topbar"
@@ -15,6 +16,7 @@ import { cn } from "@/lib/utils"
 import { requirePortal } from "@/server/auth/viewer"
 import { getContext } from "@/server/context/context"
 import { blockedModules } from "@/server/guards/guards"
+import { sweepOnVisit } from "@/server/jobs/sweep"
 import { myNotifications } from "@/server/modules/comms/notifications"
 
 // The shell reads the session (and the sidebar reads the URL), so it sits in one
@@ -60,6 +62,8 @@ async function SignedInShell({
     const needed = permissionForPath(path)
     if (needed && blocked.includes(needed)) forbidden()
   }
+  // Scheduled announcements and daily reminders, once the page is sent.
+  if (ctx) after(() => sweepOnVisit(ctx.tenantId))
   const roleLabel =
     signedIn.kind === "institute" ? signedIn.roleLabel : undefined
   const hasBottomNav = portal === "student" || portal === "parent"

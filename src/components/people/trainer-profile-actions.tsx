@@ -27,7 +27,9 @@ import {
 } from "@/components/ui/select"
 import { SelectField, TextField } from "@/components/forms/form-fields"
 import { StatusBadge } from "@/components/shared/status-badge"
-import { salaryRule, trainerFields } from "@/lib/validators/people"
+import { LeftOnField } from "@/components/people/staff-forms"
+import { campusToday } from "@/lib/time"
+import { leftOn, salaryRule, trainerFields } from "@/lib/validators/people"
 import {
   assignTrainer,
   unassignTrainer,
@@ -42,6 +44,7 @@ const editSchema = trainerFields
   .extend({
     id: z.string(),
     status: z.enum(["Active", "On leave", "Inactive"]),
+    leftOn,
   })
   .refine(...salaryRule)
 type EditValues = z.infer<typeof editSchema>
@@ -49,7 +52,14 @@ type EditValues = z.infer<typeof editSchema>
 const options = (values: string[]) =>
   values.map((v) => ({ value: v, label: v }))
 
-export function EditTrainerButton({ trainer }: { trainer: EditValues }) {
+export function EditTrainerButton({
+  trainer,
+  hasContract,
+}: {
+  trainer: EditValues
+  /** Payroll uses the contract, not the pay on this form. */
+  hasContract: boolean
+}) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const form = useForm<EditValues>({
@@ -58,6 +68,7 @@ export function EditTrainerButton({ trainer }: { trainer: EditValues }) {
   })
   const { control } = form
   const type = useWatch({ control, name: "type" })
+  const status = useWatch({ control, name: "status" })
 
   async function onSubmit(values: EditValues) {
     const result = await updateTrainer(values)
@@ -162,7 +173,19 @@ export function EditTrainerButton({ trainer }: { trainer: EditValues }) {
               label="Status"
               required
               options={options(["Active", "On leave", "Inactive"])}
+              onValueChange={(v) =>
+                v === "Inactive" &&
+                !form.getValues("leftOn") &&
+                form.setValue("leftOn", campusToday())
+              }
             />
+            {status === "Inactive" && <LeftOnField control={control} />}
+            {hasContract && (
+              <p className="text-sm text-muted-foreground sm:col-span-2">
+                Payroll uses the contract for this trainer, not the rate and
+                salary here. Change pay under HR › Contracts.
+              </p>
+            )}
           </form>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>

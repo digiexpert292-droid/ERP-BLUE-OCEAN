@@ -1,7 +1,7 @@
 import "server-only"
 import { inngest } from "./inngest"
 
-// Background work. With INNGEST_EVENT_KEY set the job is sent to Inngest;
+// Background work (timed work: see sweep.ts). With INNGEST_EVENT_KEY set the job is sent to Inngest;
 // without it (development, tests) the handler runs inline, right away.
 
 export type JobData = {

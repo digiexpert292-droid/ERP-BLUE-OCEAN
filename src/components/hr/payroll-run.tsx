@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useTransition } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Landmark,
   Printer,
   RefreshCw,
+  TriangleAlert,
   Undo2,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -34,6 +36,7 @@ import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { PayslipView, payrollTone, monthName } from "@/components/hr/payslip"
 import { downloadText } from "@/lib/csv"
+import type { EndedContract } from "@/server/modules/hr/payroll"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { EmptyState } from "@/components/shared/empty-state"
@@ -65,6 +68,8 @@ export function PayrollRunView({
   canPrepare,
   canPay,
   emailOn,
+  ended,
+  ownRun,
 }: {
   month: string
   status: PayrollStatus | null
@@ -75,6 +80,10 @@ export function PayrollRunView({
   canPay: boolean
   /** Whether payslips go out by email when the run is paid. */
   emailOn: boolean
+  /** People still here whose contract has ended; approval waits for them. */
+  ended: EndedContract[]
+  /** The viewer's own payslip is in this run, so an admin approves it. */
+  ownRun: boolean
 }) {
   const router = useRouter()
   const [busy, start] = useTransition()
@@ -89,6 +98,7 @@ export function PayrollRunView({
     department: "",
     payBasis: "Monthly",
     allowances: 0,
+    hasContract: false,
     joined: "",
     status: "",
     bank: "",
@@ -166,7 +176,7 @@ export function PayrollRunView({
           )}
           {canPrepare && status === "Draft" && slips.length > 0 && (
             <Button
-              disabled={busy}
+              disabled={busy || ownRun || ended.length > 0}
               onClick={() =>
                 run(
                   () => approvePayroll({ month }),
@@ -199,10 +209,49 @@ export function PayrollRunView({
         </div>
       </div>
 
+      {status === "Draft" && ended.length > 0 && (
+        <div
+          role="alert"
+          className="mb-4 flex gap-3 rounded-lg border border-warning/40 bg-warning/10 p-4 text-sm"
+        >
+          <TriangleAlert className="size-5 shrink-0 text-warning" />
+          <div>
+            <p className="font-medium">
+              {ended.length === 1
+                ? "A contract has ended"
+                : `${ended.length} contracts have ended`}
+              . Settle {ended.length === 1 ? "it" : "them"} before approving.
+            </p>
+            <ul className="my-1 list-disc pl-5">
+              {ended.map((e) => (
+                <li key={e.href}>
+                  <Link href={e.href} className="font-medium underline">
+                    {e.name}
+                  </Link>{" "}
+                  — ended {formatDate(e.end)}; not paid after that day
+                </li>
+              ))}
+            </ul>
+            <p className="text-muted-foreground">
+              <Link href="/admin/hr/contracts" className="underline">
+                Renew the contract
+              </Link>
+              , or edit the person: set them Inactive with their last working
+              day. Then press Prepare again.
+            </p>
+          </div>
+        </div>
+      )}
+      {status === "Draft" && canPrepare && ownRun && (
+        <p className="mb-4 rounded-lg border bg-muted/40 p-4 text-sm">
+          Your own payslip is in this payroll, so an admin has to approve it.
+        </p>
+      )}
+
       {!slips.length && (
         <EmptyState
           title={status ? "No payslips in this run" : "Not prepared yet"}
-          description="Payroll uses each person's contract, hours taught and unpaid leave. Someone who joined during the month is paid from their joining date."
+          description="Payroll uses each person's contract, hours taught, unpaid leave and absent days. Someone who joined or left during the month is paid for the days they worked."
         />
       )}
 
@@ -234,13 +283,21 @@ export function PayrollRunView({
                       {s.payBasis === "Hourly"
                         ? `${s.hours} h × ${formatMoney(s.rate!)}`
                         : s.hours !== undefined && s.hours > TEACHING_LOAD
-                          ? `Salary + ${s.hours - TEACHING_LOAD} h extra`
+                          ? `Salary + ${Math.round((s.hours - TEACHING_LOAD) * 10) / 10} h extra`
                           : "Salary"}
-                      {s.from && (
+                      {(s.from || s.to) && (
                         <span className="block text-xs">
-                          from {formatDate(s.from)}
+                          {s.from && `from ${formatDate(s.from)}`}
+                          {s.to && ` until ${formatDate(s.to)}`}
                         </span>
                       )}
+                      {[...s.earnings, ...s.deductions]
+                        .filter((l) => l.forMonth)
+                        .map((l) => (
+                          <span key={l.label} className="block text-xs">
+                            {l.label}
+                          </span>
+                        ))}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {formatMoney(s.gross)}

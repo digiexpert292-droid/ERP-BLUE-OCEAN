@@ -5,6 +5,7 @@ import { campusToday } from "@/lib/time"
 import type { Context } from "@/server/context/context"
 import type { TenantDb, TenantTx } from "@/server/db/tenant-scope"
 import { requirePermission } from "@/server/guards/guards"
+import { usersWithFull } from "@/server/people/full-access"
 
 // The people HR works with: active staff members and trainers with a
 // membership, a login or a record-only one for staff such as a guard (Call 1). Pay comes from the contract in force, else the staff or
@@ -80,7 +81,7 @@ export async function loadPeople(
     db.trainer.findMany({ where, include: { user } }),
   ])
   const ids = [...staff, ...trainers].map((p) => p.userId!)
-  const { current: contracts } = await contractsOn(
+  const { current: contracts, next: later } = await contractsOn(
     db,
     opts.on ?? campusToday(),
     ids,
@@ -88,6 +89,7 @@ export async function loadPeople(
   const status = (s: keyof typeof statusLabel, u: { status: string } | null) =>
     s === "ACTIVE" && u?.status === "INVITED" ? "Invited" : statusLabel[s]
   const num = (v: unknown) => (v == null ? undefined : Number(v))
+  const day = (d: Date | null) => (d ? isoDay(d) : undefined)
 
   const people: Employee[] = [
     ...staff.map((s): Employee => {
@@ -104,6 +106,14 @@ export async function loadPeople(
         rate: c ? num(c.hourlyRate) : undefined,
         allowances: c ? Number(c.allowances) : 0,
         joined: isoDay(s.joinedOn),
+        left: day(s.leftOn),
+        // The record's own end date counts until there is a contract.
+        contractEnd: c
+          ? day(c.endDate)
+          : later.has(s.userId!)
+            ? undefined
+            : day(s.contractEnd),
+        hasContract: Boolean(c),
         status: status(s.status, s.user),
         bank: c?.bankAccount ?? "",
         recordId: s.id,
@@ -130,6 +140,9 @@ export async function loadPeople(
         rate: c ? num(c.hourlyRate) : Number(t.ratePerHour),
         allowances: c ? Number(c.allowances) : 0,
         joined: isoDay(t.joinedOn),
+        left: day(t.leftOn),
+        contractEnd: day(c?.endDate ?? null),
+        hasContract: Boolean(c),
         status: status(t.status, t.user),
         bank: c?.bankAccount ?? "",
         recordId: t.id,
@@ -165,6 +178,10 @@ export async function ownHrLinks(db: Db, userIds: string[]) {
   )
   return (userId: string) => links.get(userId)
 }
+
+/** Logins that may decide HR matters ("staff" full), for notices. */
+export const hrDesk = (tx: TenantTx): Promise<string[]> =>
+  usersWithFull(tx, "staff")
 
 /** Staff and trainers on HR. Needs "staff" view. */
 export async function hrPeople(ctx: Context): Promise<Employee[]> {

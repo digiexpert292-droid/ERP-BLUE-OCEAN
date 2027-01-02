@@ -6,16 +6,20 @@ import {
   buildPayslip,
   countWorkingDays,
   joiningShare,
+  SALARY_DAYS,
+  TEACHING_LOAD,
   monthEnd,
   monthStart,
   VISITING_WHT,
+  type Arrear,
   type Employee,
   type PayBasis,
   type PayLine,
   type PayrollStatus,
   type Payslip,
 } from "@/lib/hr-rules"
-import { campusToday } from "@/lib/time"
+import { attendanceRate } from "@/lib/schedule-rules"
+import { addDays, campusInstant, campusToday } from "@/lib/time"
 import {
   ActionError,
   runAction,
@@ -23,18 +27,25 @@ import {
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import type { TenantDb, TenantTx } from "@/server/db/tenant-scope"
-import { AccessError, canDo, requirePermission } from "@/server/guards/guards"
+import {
+  AccessError,
+  canDo,
+  isAdmin,
+  requirePermission,
+} from "@/server/guards/guards"
 import { nextId } from "@/server/ids/next-id"
 import { postEntry } from "@/server/modules/accounting/journal"
 import { deliverAfterCommit, notifyUsers } from "@/server/modules/comms/deliver"
 import { hoursTaught } from "./attendance"
-import { holidayDates, unpaidDaysIn } from "./leave"
+import { daysOffIn, holidayDates, paidUntil } from "./leave"
 import { dateOf, isoDay, loadPeople, ownHrLinks } from "./people"
 
 // Monthly payroll (Call 3): HR prepares a Draft (re-preparing replaces its
-// payslips), Admin or HR approves (and may send it back to Draft until it is
-// paid), Accounts marks it paid — which posts one journal entry (Dr Salaries,
-// Cr Bank, Cr Tax payable) and emails payslips. A paid run is frozen.
+// payslips), Admin or HR approves (never a run with their own payslip, unless
+// they are an admin; it may go back to Draft until it is paid), Accounts marks it paid — which posts one journal entry (Dr Salaries,
+// Cr Bank, Cr Tax payable) and emails payslips. A paid run is frozen: what
+// changes for it later (classes completed, unpaid leave, absences) is settled
+// in the next run, see `arrearsFor`.
 
 type Db = TenantDb | TenantTx
 
@@ -113,6 +124,7 @@ function toPayslip(month: string, s: SlipRow): Payslip {
   const rate = s.rate == null ? undefined : num(s.rate)
   const extra = (Array.isArray(s.adjustments) ? s.adjustments : []) as PayLine[]
   const from = extra.find((l) => l.from)?.from
+  const to = extra.find((l) => l.to)?.to
   const earnings: PayLine[] =
     basis === "Hourly"
       ? [
@@ -121,7 +133,7 @@ function toPayslip(month: string, s: SlipRow): Payslip {
             amount: num(s.basic),
           },
         ]
-      : [{ label: basicLabel(from), amount: num(s.basic) }]
+      : [{ label: basicLabel(from, to), amount: num(s.basic) }]
   if (num(s.allowances) > 0)
     earnings.push({ label: "Allowances", amount: num(s.allowances) })
   earnings.push(...extra.filter((l) => l.amount > 0))
@@ -135,7 +147,7 @@ function toPayslip(month: string, s: SlipRow): Payslip {
     },
     ...extra
       .filter((l) => l.amount < 0)
-      .map((l) => ({ label: l.label, amount: -l.amount })),
+      .map((l) => ({ ...l, amount: -l.amount })),
   ]
   return {
     number: s.number,
@@ -150,6 +162,7 @@ function toPayslip(month: string, s: SlipRow): Payslip {
     tax: num(s.tax),
     net: num(s.net),
     from,
+    to,
     bank: s.bankAccount ?? "",
   }
 }
@@ -161,7 +174,32 @@ export type RunDetail = {
   approvedBy?: string
   payslips: Payslip[]
   employees: Employee[]
+  /** Draft only: contracts that have ended and must be settled before approval. */
+  ended: EndedContract[]
+  /** The viewer's own payslip is in it, so someone else approves. */
+  ownRun: boolean
 }
+
+export type EndedContract = { name: string; href: string; end: string }
+
+/** People still here whose contract ended before the month (or today) did. */
+function endedContracts(people: Employee[], month: string): EndedContract[] {
+  const last = monthEnd(month)
+  const today = campusToday()
+  return people.flatMap((p) =>
+    p.status !== "Inactive" &&
+    p.joined <= last &&
+    p.contractEnd &&
+    p.contractEnd < last &&
+    p.contractEnd < today
+      ? [{ name: p.name, href: p.href, end: p.contractEnd }]
+      : [],
+  )
+}
+
+/** An admin may approve any run; others only one without their own payslip. */
+const approvesOwnPay = (ctx: Context, slips: { userId: string }[]) =>
+  !isAdmin(ctx) && slips.some((s) => s.userId === ctx.viewer?.membershipId)
 
 export async function payrollRun(
   ctx: Context,
@@ -187,7 +225,101 @@ export async function payrollRun(
     employees: people.filter((p) =>
       run.payslips.some((s) => s.userId === p.id),
     ),
+    ended: run.status === "DRAFT" ? endedContracts(people, month) : [],
+    ownRun: approvesOwnPay(ctx, run.payslips),
   }
+}
+
+/** Paid months looked back at for corrections. */
+export const ARREAR_MONTHS = 3
+
+/**
+ * What the last paid months still owe each person, or they owe back: the
+ * hours and unpaid or absent days that count now, less what those payslips and
+ * later corrections already settled.
+ */
+async function arrearsFor(
+  tx: TenantTx,
+  month: string,
+  runId: string,
+): Promise<Map<string, Arrear[]>> {
+  const months: string[] = []
+  for (let m = month; months.length < ARREAR_MONTHS;) {
+    m = addDays(monthStart(m), -1).slice(0, 7)
+    months.push(m)
+  }
+  const owed = new Map<string, Arrear[]>()
+  const paid = await tx.payrollRun.findMany({
+    where: {
+      status: "PAID",
+      month: { in: months.map((m) => dateOf(monthStart(m))) },
+    },
+    include: { payslips: true },
+    orderBy: { month: "asc" },
+  })
+  if (!paid.length) return owed
+  const later = await tx.payslip.findMany({
+    where: {
+      runId: { not: runId },
+      run: { month: { gt: paid[0]!.month } },
+    },
+    select: { userId: true, adjustments: true },
+  })
+  const settled = (userId: string, m: string, key: "hours" | "days") =>
+    later
+      .filter((s) => s.userId === userId)
+      .flatMap((s) => s.adjustments as PayLine[])
+      .filter((l) => l.forMonth === m)
+      .reduce((n, l) => n + (l[key] ?? 0), 0)
+
+  for (const run of paid) {
+    const m = monthOf(run.month)
+    const people = await loadPeople(tx, { on: monthEnd(m), left: true })
+    const [taught, off] = await Promise.all([
+      hoursTaught(tx, m),
+      daysOffIn(tx, m, people),
+    ])
+    for (const p of people) {
+      const slip = run.payslips.find((s) => s.userId === p.id)
+      const lines = (slip?.adjustments ?? []) as PayLine[]
+      const mine: Arrear[] = []
+      const hourly = slip ? slip.payBasis === "HOURLY" : p.payBasis === "Hourly"
+      const rate = slip?.rate == null ? (p.rate ?? 0) : num(slip.rate)
+      if (rate > 0 && p.kind === "Trainer" && (hourly || slip)) {
+        // A salary already covers the monthly teaching load.
+        const payable = (h: number) =>
+          hourly ? h : Math.max(0, h - TEACHING_LOAD)
+        const hours =
+          Math.round(
+            (payable(taught.get(p.id) ?? 0) -
+              payable(num(slip?.hours ?? 0)) -
+              settled(p.id, m, "hours")) *
+              10,
+          ) / 10
+        if (hours) mine.push({ month: m, hours, rate })
+      }
+      if (slip && !hourly && p.salary) {
+        const kept = lines.find((l) => l.daysOff !== undefined)?.daysOff
+        const now = off.get(p.id) ?? { unpaid: 0, absent: 0 }
+        // Payslips made before absences counted settle unpaid leave only.
+        const due = kept === undefined ? now.unpaid : now.unpaid + now.absent
+        const before =
+          kept ??
+          Number(
+            lines
+              .map((l) => /^Unpaid leave ([\d.]+) day/.exec(l.label)?.[1])
+              .find(Boolean) ?? 0,
+          )
+        const days =
+          Math.min(due, SALARY_DAYS) -
+          Math.min(before, SALARY_DAYS) -
+          settled(p.id, m, "days")
+        if (days) mine.push({ month: m, days, dayRate: p.salary / SALARY_DAYS })
+      }
+      if (mine.length) owed.set(p.id, [...(owed.get(p.id) ?? []), ...mine])
+    }
+  }
+  return owed
 }
 
 const monthInput = z.object({
@@ -236,23 +368,42 @@ export function preparePayrollFor(
 
       // The terms in force at the end of the month; a raise that starts later waits.
       const last = monthEnd(month)
-      const [people, taught, unpaid, holidays] = await Promise.all([
-        loadPeople(tx, { on: last }),
+      // People who have left are paid until their last working day.
+      const people = await loadPeople(tx, { on: last, left: true })
+      const [taught, daysOff, holidays, owed] = await Promise.all([
         hoursTaught(tx, month),
-        unpaidDaysIn(tx, month),
+        daysOffIn(tx, month, people),
         holidayDates(tx, monthStart(month), last),
+        arrearsFor(tx, month, run.id),
       ])
       let count = 0
       for (const p of people) {
         if (p.joined > last) continue
         const hours = taught.get(p.id) ?? 0
-        if (p.payBasis === "Hourly" && (!hours || !p.rate)) continue
-        if (p.payBasis === "Monthly" && !p.salary) continue
-        // A monthly salary counts from the joining date.
+        const arrears = owed.get(p.id) ?? []
+        // A monthly salary counts from the joining date to the last day. Who
+        // left without a last day entered is off the payroll.
+        const end = paidUntil(p)
         const share =
-          p.payBasis === "Monthly" ? joiningShare(month, p.joined) : 1
-        if (!share) continue
-        const from = share < 1 ? p.joined : undefined
+          p.payBasis === "Hourly"
+            ? 1
+            : p.status === "Inactive" && !p.left
+              ? 0
+              : joiningShare(month, p.joined, end)
+        const due =
+          p.payBasis === "Hourly" ? hours && p.rate : p.salary && share
+        // Someone with no pay this month still gets what a paid month owes them.
+        const owedToThem = arrears.some((a) =>
+          "hours" in a ? a.hours > 0 : a.days < 0,
+        )
+        if (!due && !owedToThem) continue
+        const from =
+          share && share < 1 && p.joined > monthStart(month)
+            ? p.joined
+            : undefined
+        const to = share && share < 1 && end && end < last ? end : undefined
+        const off = daysOff.get(p.id)
+        const monthly = p.payBasis === "Monthly" && share > 0
         const slip = buildPayslip({
           payBasis: p.payBasis,
           salary: p.salary,
@@ -260,12 +411,15 @@ export function preparePayrollFor(
           allowances: p.allowances,
           hours,
           isTrainer: p.kind === "Trainer",
-          unpaidDays: p.payBasis === "Monthly" ? (unpaid.get(p.id) ?? 0) : 0,
+          unpaidDays: monthly ? (off?.unpaid ?? 0) : 0,
+          absentDays: monthly ? (off?.absent ?? 0) : 0,
+          arrears,
           share,
           from,
+          to,
           workingDays: countWorkingDays(
             from ?? monthStart(month),
-            last,
+            to ?? last,
             holidays,
           ),
         })
@@ -274,10 +428,19 @@ export function preparePayrollFor(
         const fixed = allowances > 0 ? 2 : 1
         const adjustments = [
           ...slip.earnings.slice(fixed),
-          ...slip.deductions
-            .slice(1)
-            .map((l) => ({ label: l.label, amount: -l.amount })),
-          ...(from ? [{ label: "Joined this month", amount: 0, from }] : []),
+          ...slip.deductions.slice(1).map((l) => ({ ...l, amount: -l.amount })),
+          ...(from || to
+            ? [{ label: "Part of the month", amount: 0, from, to }]
+            : []),
+          ...(monthly && off
+            ? [
+                {
+                  label: "Days off",
+                  amount: 0,
+                  daysOff: off.unpaid + off.absent,
+                },
+              ]
+            : []),
         ]
         await tx.payslip.create({
           data: {
@@ -333,14 +496,26 @@ export function approvePayrollFor(
         select: {
           id: true,
           status: true,
-          _count: { select: { payslips: true } },
+          payslips: { select: { userId: true } },
         },
       })
       if (!run) throw new ActionError("Prepare this month's payroll first.")
       if (run.status !== "DRAFT")
         throw new ActionError("This payroll is already approved.")
-      if (!run._count.payslips)
+      if (!run.payslips.length)
         throw new ActionError("There are no payslips to approve.")
+      if (approvesOwnPay(ctx, run.payslips))
+        throw new ActionError(
+          "Your own payslip is in this payroll. Ask an admin to approve it.",
+        )
+      const ended = endedContracts(
+        await loadPeople(tx, { on: monthEnd(month) }),
+        month,
+      )
+      if (ended.length)
+        throw new ActionError(
+          `The contract has ended for ${ended.map((e) => e.name).join(", ")}. Renew it, or set them Inactive with their last working day, then prepare again.`,
+        )
       await tx.payrollRun.update({
         where: { id: run.id },
         data: {
@@ -542,7 +717,11 @@ export type TrainerReportRow = {
   students: number
   /** Hours taught in each requested month, in order. */
   hours: number[]
-  /** Approved leave days this calendar year. */
+  /** Attendance % in the classes they taught in those months; null if none marked. */
+  attendance: number | null
+  /** Passes among the published unit results of their batches, in %; null if none. */
+  passRate: number | null
+  /** Approved leave days in the calendar year of the last month. */
   leaveDays: number
   /** Net pay in `payMonth` (approved or paid runs); null if none or hidden. */
   pay: number | null
@@ -559,21 +738,27 @@ export async function trainerReport(
 ): Promise<{ rows: TrainerReportRow[]; showPay: boolean }> {
   await requirePermission(ctx, "reports", "view")
   const showPay = await canReadPay(ctx)
-  const year = campusToday().slice(0, 4)
-  const [trainers, people, byMonth, pay, leave] = await Promise.all([
-    ctx.db.trainer.findMany({
-      where: { userId: { not: null }, status: { not: "INACTIVE" } },
-      select: {
-        userId: true,
-        contractType: true,
-        batches: {
-          select: {
-            batch: {
-              select: {
-                _count: {
-                  select: {
-                    enrolments: {
-                      where: { status: { in: ["ACTIVE", "PENDING_PAYMENT"] } },
+  const year = (months.at(-1) ?? campusToday()).slice(0, 4)
+  const [trainers, people, byMonth, pay, leave, marks, results] =
+    await Promise.all([
+      ctx.db.trainer.findMany({
+        where: { userId: { not: null }, status: { not: "INACTIVE" } },
+        select: {
+          id: true,
+          userId: true,
+          contractType: true,
+          batches: {
+            select: {
+              batchId: true,
+              batch: {
+                select: {
+                  _count: {
+                    select: {
+                      enrolments: {
+                        where: {
+                          status: { in: ["ACTIVE", "PENDING_PAYMENT"] },
+                        },
+                      },
                     },
                   },
                 },
@@ -581,30 +766,66 @@ export async function trainerReport(
             },
           },
         },
-      },
-    }),
-    loadPeople(ctx.db),
-    Promise.all(months.map((m) => hoursTaught(ctx.db, m))),
-    showPay ? netPay(ctx.db, payMonth) : new Map<string, number>(),
-    ctx.db.leaveRequest.findMany({
-      where: {
-        status: "APPROVED",
-        fromDate: {
-          gte: dateOf(`${year}-01-01`),
-          lte: dateOf(`${year}-12-31`),
+      }),
+      loadPeople(ctx.db),
+      Promise.all(months.map((m) => hoursTaught(ctx.db, m))),
+      showPay ? netPay(ctx.db, payMonth) : new Map<string, number>(),
+      ctx.db.leaveRequest.findMany({
+        where: {
+          status: "APPROVED",
+          fromDate: {
+            gte: dateOf(`${year}-01-01`),
+            lte: dateOf(`${year}-12-31`),
+          },
         },
-      },
-      select: { userId: true, days: true },
-    }),
-  ])
+        select: { userId: true, days: true },
+      }),
+      ctx.db.attendance.findMany({
+        where: {
+          session: {
+            status: { not: "CANCELLED" },
+            trainerId: { not: null },
+            startsAt: {
+              gte: campusInstant(monthStart(months[0]!), "00:00"),
+              lt: campusInstant(addDays(monthEnd(months.at(-1)!), 1), "00:00"),
+            },
+          },
+        },
+        select: { mark: true, session: { select: { trainerId: true } } },
+      }),
+      ctx.db.result.findMany({
+        where: { sheet: { status: "PUBLISHED" } },
+        select: { passing: true, sheet: { select: { batchId: true } } },
+      }),
+    ])
+  const markName = {
+    PRESENT: "Present",
+    LATE: "Late",
+    ABSENT: "Absent",
+    EXCUSED: "Excused",
+  } as const
   const rows = trainers.flatMap((t): TrainerReportRow[] => {
     const p = people.find((x) => x.id === t.userId)
     if (!p) return []
+    const own = new Set(t.batches.map((b) => b.batchId))
+    const unitResults = results.filter((r) => own.has(r.sheet.batchId))
     return [
       {
         userId: p.id,
         name: p.name,
         href: p.href,
+        attendance: attendanceRate(
+          marks
+            .filter((m) => m.session.trainerId === t.id)
+            .map((m) => markName[m.mark]),
+        ),
+        passRate: unitResults.length
+          ? Math.round(
+              (unitResults.filter((r) => r.passing).length /
+                unitResults.length) *
+                100,
+            )
+          : null,
         type: t.contractType === "VISITING" ? "Visiting" : "Full-time",
         payBasis: p.payBasis,
         batches: t.batches.length,

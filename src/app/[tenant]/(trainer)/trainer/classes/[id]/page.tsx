@@ -24,7 +24,8 @@ async function ClassContent({ params }: { params: Promise<{ id: string }> }) {
       portal="trainer"
       canTake={me.switches["attendance.take"]}
       canEditLate={me.switches["attendance.edit_late"]}
-      canSchedule={me.switches["classes.schedule"]}
+      // Someone covering a class teaches it; moving it stays with its trainer.
+      canSchedule={me.switches["classes.schedule"] && !session.coverFor}
       canEditRecord={me.switches["lessons.manage"]}
     />
   )

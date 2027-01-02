@@ -15,7 +15,12 @@ import {
   saveFolderFor,
   uploadMediaFor,
 } from "./media"
-import { answerSurveyFor, sendSurveyFor } from "./surveys"
+import {
+  answerSurveyFor,
+  closeSurveyFor,
+  sendSurveyFor,
+  updateSurveyFor,
+} from "./surveys"
 import { saveLessonPlanFor, saveSyllabusFor } from "./syllabus"
 
 type Id = ActionResult<{ id: string }>
@@ -68,6 +73,16 @@ export async function saveLessonPlan(raw: unknown): Promise<Id> {
 
 export async function sendSurvey(raw: unknown): Promise<Id> {
   return sendSurveyFor(await getContext(), raw)
+}
+
+export async function updateSurvey(raw: unknown): Promise<Id> {
+  return updateSurveyFor(await getContext(), raw)
+}
+
+export async function closeSurvey(
+  raw: unknown,
+): Promise<ActionResult<{ title: string }>> {
+  return closeSurveyFor(await getContext(), raw)
 }
 
 export async function answerSurvey(raw: unknown): Promise<Id> {

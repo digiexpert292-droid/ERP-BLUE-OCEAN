@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { CheckCircle2, Megaphone, Undo2 } from "lucide-react"
+import { CheckCircle2, Megaphone, RotateCcw, Undo2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -21,7 +21,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { EmptyState } from "@/components/shared/empty-state"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { resultTone } from "@/components/exams/exam-ui"
-import type { ResultStatus } from "@/lib/exam-rules"
+import { sittingName, type ResultStatus } from "@/lib/exam-rules"
 import { formatDate } from "@/lib/time"
 import type { SheetCard } from "@/server/modules/exams/results"
 import {
@@ -38,8 +38,18 @@ const views = [
   "Published",
 ] as const
 
-export function ResultSheetsList({ sheets }: { sheets: SheetCard[] }) {
-  const [view, setView] = useState<(typeof views)[number]>("Pending approval")
+export function ResultSheetsList({
+  sheets,
+  base = "/admin/exams",
+}: {
+  sheets: SheetCard[]
+  /** The portal's exam pages. */
+  base?: string
+}) {
+  // Opens on the first group that has something in it.
+  const [view, setView] = useState<(typeof views)[number]>(
+    views.find((v) => sheets.some((s) => s.status === v)) ?? "Pending approval",
+  )
   const shown = sheets.filter((s) => s.status === view)
   return (
     <Card className="gap-0 py-0">
@@ -59,12 +69,12 @@ export function ResultSheetsList({ sheets }: { sheets: SheetCard[] }) {
           {shown.map((s) => (
             <li key={s.id}>
               <Link
-                href={`/admin/exams/results/${s.id}`}
+                href={`${base}/results/${s.id}`}
                 className="grid gap-2 p-4 hover:bg-accent/40 sm:grid-cols-[1fr_auto] sm:items-center"
               >
                 <div className="min-w-0">
                   <p className="font-medium">
-                    {s.batch} · Unit {s.unitNo}: {s.unit}
+                    {s.batch} · Unit {s.unitNo}: {sittingName(s)}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {s.students} students · average {s.average}% · pass rate{" "}
@@ -89,21 +99,31 @@ export function ResultSheetsList({ sheets }: { sheets: SheetCard[] }) {
   )
 }
 
-/** Coordinator actions on one result sheet: approve, return with a note, publish. */
+/**
+ * Coordinator actions on one result sheet: approve, return with a note,
+ * publish, take a published one back to correct it, and plan a resit.
+ */
 export function SheetActions({
   id,
   status,
   canReview,
   canPublish,
+  students,
+  resit,
 }: {
   id: string
   status: ResultStatus
   canReview: boolean
   canPublish: boolean
+  students: number
+  /** Who can sit the unit again, and where that is planned. */
+  resit?: { students: number; href: string }
 }) {
   const router = useRouter()
   const [busy, start] = useTransition()
   const [returning, setReturning] = useState(false)
+  const [publishing, setPublishing] = useState(false)
+  const published = status === "Published"
   const [note, setNote] = useState("")
 
   function run(
@@ -118,6 +138,7 @@ export function SheetActions({
       }
       toast.success(done)
       setReturning(false)
+      setPublishing(false)
       router.refresh()
     })
   }
@@ -126,15 +147,26 @@ export function SheetActions({
     <div className="flex flex-wrap items-center gap-2">
       <StatusBadge status={status} tone={resultTone[status]} />
       {canReview &&
-        (status === "Pending approval" || status === "Approved") && (
+        (published ||
+          status === "Pending approval" ||
+          status === "Approved") && (
           <Button
             variant="outline"
             disabled={busy}
             onClick={() => setReturning(true)}
           >
-            <Undo2 /> Return
+            <Undo2 /> {published ? "Take back & correct" : "Return"}
           </Button>
         )}
+      {resit && (
+        <Button
+          nativeButton={false}
+          render={<Link href={resit.href} />}
+          title={`${resit.students} did not pass`}
+        >
+          <RotateCcw /> Schedule resit ({resit.students})
+        </Button>
+      )}
       {canReview && status === "Pending approval" && (
         <>
           <Button
@@ -151,24 +183,47 @@ export function SheetActions({
         </>
       )}
       {canPublish && status === "Approved" && (
-        <Button
-          disabled={busy}
-          onClick={() =>
-            run(
-              () => publishResults({ sheetId: id }),
-              "Results published to students.",
-            )
-          }
-        >
+        <Button disabled={busy} onClick={() => setPublishing(true)}>
           <Megaphone /> Publish to students
         </Button>
       )}
+      <Dialog open={publishing} onOpenChange={setPublishing}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Publish these results?</DialogTitle>
+            <DialogDescription>
+              {students} student{students === 1 ? "" : "s"} and their parents
+              see them straight away and are told.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPublishing(false)}>
+              Not yet
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() =>
+                run(
+                  () => publishResults({ sheetId: id }),
+                  "Results published to students.",
+                )
+              }
+            >
+              Publish
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={returning} onOpenChange={setReturning}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Return for changes</DialogTitle>
+            <DialogTitle>
+              {published ? "Take these results back?" : "Return for changes"}
+            </DialogTitle>
             <DialogDescription>
-              The trainer can edit the marks again and re-send.
+              {published
+                ? "Students stop seeing them until the marks are corrected, approved and published again. Certificates already issued stay as they are."
+                : "The trainer can edit the marks again and re-send."}
             </DialogDescription>
           </DialogHeader>
           <Field>
@@ -190,11 +245,11 @@ export function SheetActions({
               onClick={() =>
                 run(
                   () => returnResults({ sheetId: id, note }),
-                  "Returned for changes",
+                  published ? "Results taken back" : "Returned for changes",
                 )
               }
             >
-              Return
+              {published ? "Take back" : "Return"}
             </Button>
           </DialogFooter>
         </DialogContent>

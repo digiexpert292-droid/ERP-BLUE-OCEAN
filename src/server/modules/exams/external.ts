@@ -7,6 +7,7 @@ import {
   type ExternalExam,
   type ExternalStatus,
 } from "@/lib/exam-rules"
+import { adminDelete, canAdminDelete } from "@/server/actions/admin-delete"
 import { ActionError, runAction } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import { canDo } from "@/server/guards/guards"
@@ -32,6 +33,7 @@ export type ExternalView = {
   rows: ExternalExam[]
   students: { id: string; name: string; studentNo: string }[]
   canEdit: boolean
+  canDelete: boolean
 }
 
 export async function listExternal(ctx: Context): Promise<ExternalExam[]> {
@@ -58,7 +60,7 @@ export async function listExternal(ctx: Context): Promise<ExternalExam[]> {
 }
 
 export async function externalView(ctx: Context): Promise<ExternalView> {
-  const [rows, students, canEdit] = await Promise.all([
+  const [rows, students, canEdit, canDelete] = await Promise.all([
     listExternal(ctx),
     ctx.db.student.findMany({
       where: { status: { not: "WITHDRAWN" } },
@@ -66,8 +68,9 @@ export async function externalView(ctx: Context): Promise<ExternalView> {
       select: { id: true, name: true, studentNo: true },
     }),
     canDo(ctx, "exams", "full"),
+    canAdminDelete(ctx, "exams"),
   ])
-  return { rows, students, canEdit }
+  return { rows, students, canEdit, canDelete }
 }
 
 const bodies = Object.keys(externalCatalogue) as [
@@ -210,9 +213,8 @@ export function setExternalStatusFor(ctx: Context, raw: unknown) {
         data: {
           status: statusToDb[input.status],
           bookingRef: input.bookingRef ?? row.bookingRef,
-          ...(input.status === "Result received"
-            ? { result: input.result }
-            : {}),
+          // Moved back (a result entered by mistake): the result goes too.
+          result: input.status === "Result received" ? input.result : null,
         },
       })
       return { id: input.id }
@@ -220,3 +222,26 @@ export function setExternalStatusFor(ctx: Context, raw: unknown) {
     raw,
   )
 }
+
+/** Deletes a registration made by mistake. */
+export const deleteExternalFor = adminDelete(
+  {
+    module: "exams",
+    permission: "exams",
+    recordType: "external_exam",
+    what: "External exam registration",
+  },
+  async ({ tx }, id) => {
+    const row = await tx.externalExam.findFirst({
+      where: { id },
+      select: {
+        exam: true,
+        candidateName: true,
+        student: { select: { name: true } },
+      },
+    })
+    if (!row) throw new ActionError("This record no longer exists.")
+    await tx.externalExam.delete({ where: { id } })
+    return `${row.exam}, ${row.student?.name ?? row.candidateName ?? ""}`
+  },
+)

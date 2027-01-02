@@ -15,6 +15,7 @@ import { canDo } from "@/server/guards/guards"
 import { certificateDetail } from "@/server/modules/certificates/register"
 import { formatDate } from "@/lib/time"
 import { getTenant } from "@/lib/tenant-server"
+import { verifyBaseFor } from "@/lib/tenancy"
 
 export async function generateMetadata({
   params,
@@ -116,7 +117,7 @@ async function Content({
                   label: "QR link",
                   value: (
                     <span className="text-xs break-all">
-                      {verifyUrl(tenant.settings.portalUrl, c.number)}
+                      {verifyUrl(verifyBaseFor(tenant), c.number)}
                     </span>
                   ),
                 },

@@ -108,7 +108,7 @@ export function QuizDetail({
             icon: CheckCircle2,
             label: q.resultsImmediate
               ? "Results immediately"
-              : "Results after you publish them",
+              : "Results once the quiz closes",
           },
         ]}
         actions={
@@ -138,7 +138,7 @@ export function QuizDetail({
                 title="Results"
                 description={
                   taken.length
-                    ? `${taken.length} of ${q.roster.length} submitted · average ${avg}%`
+                    ? `${taken.length} of ${q.roster.length} submitted · average ${avg}%${q.maxAttempts > 1 ? " · best attempt counts" : ""}`
                     : "No attempts yet."
                 }
               />

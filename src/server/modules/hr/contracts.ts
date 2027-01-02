@@ -5,7 +5,9 @@ import {
   policyFrom,
   type ContractKind,
   type ContractRow,
+  type ContractTerms,
 } from "@/lib/hr-rules"
+import { adminDelete } from "@/server/actions/admin-delete"
 import { campusToday } from "@/lib/time"
 import {
   ActionError,
@@ -13,12 +15,16 @@ import {
   type ActionResult,
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
-import { requirePermission } from "@/server/guards/guards"
+import type { TenantTx } from "@/server/db/tenant-scope"
+import { isAdmin, requirePermission } from "@/server/guards/guards"
 import { parseKey } from "@/server/storage/rules"
 import { contractsOn, dateOf, isoDay, loadPeople } from "./people"
 
 // Contracts: the terms payroll uses from their start date. Renewing adds a new
-// row; earlier rows stay as history. Permission row: "staff" (full to save).
+// row; earlier rows stay as history. A mistake is corrected on the row itself,
+// or the row is deleted (admins). Nobody but an admin changes their own.
+// Payslips keep their own figures, so neither touches past pay.
+// Permission row: "staff" (full to save).
 
 const kindLabel: Record<string, ContractKind> = {
   PERMANENT: "Permanent",
@@ -35,11 +41,36 @@ export async function listContracts(ctx: Context): Promise<ContractRow[]> {
   await requirePermission(ctx, "staff", "view")
   const today = campusToday()
   const people = await loadPeople(ctx.db)
-  const { current, next } = await contractsOn(
-    ctx.db,
-    today,
-    people.map((p) => p.id),
-  )
+  const ids = people.map((p) => p.id)
+  const [{ current, next }, all] = await Promise.all([
+    contractsOn(ctx.db, today, ids),
+    ctx.db.contract.findMany({
+      where: { userId: { in: ids } },
+      orderBy: [{ startDate: "desc" }, { createdAt: "desc" }],
+    }),
+  ])
+  const num = (v: unknown) => (v == null ? undefined : Number(v))
+  const termsOf = (c: (typeof all)[number]): ContractTerms => ({
+    id: c.id,
+    kind: kindLabel[c.kind]!,
+    designation: c.designation,
+    start: isoDay(c.startDate),
+    end: c.endDate ? isoDay(c.endDate) : undefined,
+    payBasis: c.payBasis === "HOURLY" ? "Hourly" : "Monthly",
+    salary: num(c.salary),
+    rate: num(c.hourlyRate),
+    allowances: Number(c.allowances),
+    noticeDays: c.noticeDays,
+    leave: policyFrom(c.leavePolicy),
+    bankAccount: c.bankAccount ?? "",
+    fileKey: c.fileUrl ?? undefined,
+    use:
+      current.get(c.userId)?.id === c.id
+        ? "In force"
+        : isoDay(c.startDate) > today
+          ? "Later"
+          : "Past",
+  })
   return people.map((p): ContractRow => {
     const stateNow = (end?: string) => {
       const state = contractState({ end }, today)
@@ -69,6 +100,7 @@ export async function listContracts(ctx: Context): Promise<ContractRow[]> {
       bankAccount: p.bank,
       fileKey: c?.fileUrl ?? undefined,
       state: !c ? "No contract" : started ? stateNow(end) : "Not started",
+      history: all.filter((x) => x.userId === p.id).map(termsOf),
       ...(later
         ? {
             next: {
@@ -88,6 +120,8 @@ const amount = z.coerce.number().min(0).max(100_000_000).optional()
 const days = z.coerce.number().int().min(0).max(60)
 
 export const contractSchema = z.object({
+  /** Set to correct a saved contract; empty adds a new one. */
+  id: z.string().optional(),
   userId: z.string().min(1, "Choose a person."),
   kind: z.enum(["Permanent", "Fixed term", "Visiting"]),
   designation: z.string().trim().min(2, "Enter the designation.").max(80),
@@ -103,7 +137,25 @@ export const contractSchema = z.object({
   fileKey: z.string().max(255).optional(),
 })
 
-/** Adds a contract (a new one, or a renewal). Needs "staff" full. */
+/** The staff record shows the end date of the latest terms. */
+async function syncContractEnd(tx: TenantTx, userId: string) {
+  const { current, next } = await contractsOn(tx, campusToday(), [userId])
+  const latest = next.get(userId) ?? current.get(userId)
+  if (latest)
+    await tx.staffMember.updateMany({
+      where: { userId },
+      data: { contractEnd: latest.endDate },
+    })
+}
+
+const notOwn = (ctx: Context, userId: string) => {
+  if (userId === ctx.viewer!.membershipId && !isAdmin(ctx))
+    throw new ActionError(
+      "You can't change your own contract. Ask an admin to do it.",
+    )
+}
+
+/** Adds a contract (new or renewal), or corrects one. Needs "staff" full. */
 export function saveContractFor(
   ctx: Context,
   raw: unknown,
@@ -115,14 +167,16 @@ export function saveContractFor(
       module: "hr",
       permission: { module: "staff", level: "full" },
       audit: (input, r) => ({
-        action: "create",
+        action: input.id ? "update" : "create",
         module: "staff",
         recordType: "contract",
         recordId: r.id,
-        summary: `Contract saved: ${input.kind}, from ${input.startDate}${input.endDate ? ` to ${input.endDate}` : ""}`,
+        summary: `Contract ${input.id ? "corrected" : "saved"}: ${input.kind}, from ${input.startDate}${input.endDate ? ` to ${input.endDate}` : ""}`,
+        ...(input.id ? { changes: input } : {}),
       }),
     },
     async ({ tx }, input) => {
+      notOwn(ctx, input.userId)
       if (input.payBasis === "Monthly" && !input.salary)
         throw new ActionError("Monthly pay needs a salary.", {
           salary: ["Enter the monthly salary."],
@@ -151,34 +205,76 @@ export function saveContractFor(
       const [person] = await loadPeople(tx, { userId: input.userId })
       if (!person) throw new ActionError("This person is not on HR.")
 
-      const row = await tx.contract.create({
-        data: {
-          tenantId: ctx.tenantId,
-          userId: input.userId,
-          kind: kindEnum[input.kind],
-          designation: input.designation,
-          startDate: dateOf(input.startDate),
-          endDate: input.endDate ? dateOf(input.endDate) : null,
-          payBasis: input.payBasis === "Hourly" ? "HOURLY" : "MONTHLY",
-          salary: input.salary ?? null,
-          hourlyRate: input.hourlyRate ?? null,
-          allowances: input.allowances,
-          noticeDays: input.noticeDays,
-          leavePolicy: input.leavePolicy,
-          bankAccount: input.bankAccount || null,
-          fileUrl: input.fileKey ?? null,
-        },
-        select: { id: true },
-      })
-      if (person.kind === "Staff")
-        await tx.staffMember.updateMany({
-          where: { userId: input.userId },
+      const data = {
+        kind: kindEnum[input.kind],
+        designation: input.designation,
+        startDate: dateOf(input.startDate),
+        endDate: input.endDate ? dateOf(input.endDate) : null,
+        payBasis:
+          input.payBasis === "Hourly"
+            ? ("HOURLY" as const)
+            : ("MONTHLY" as const),
+        salary: input.salary ?? null,
+        hourlyRate: input.hourlyRate ?? null,
+        allowances: input.allowances,
+        noticeDays: input.noticeDays,
+        leavePolicy: input.leavePolicy,
+        bankAccount: input.bankAccount || null,
+      }
+      let id = input.id
+      if (id) {
+        const saved = await tx.contract.findFirst({
+          where: { id, userId: input.userId },
+          select: { id: true },
+        })
+        if (!saved) throw new ActionError("This contract no longer exists.")
+        await tx.contract.update({
+          where: { id },
+          // Without a new upload the signed copy stays.
           data: {
-            contractEnd: input.endDate ? dateOf(input.endDate) : null,
+            ...data,
+            ...(input.fileKey ? { fileUrl: input.fileKey } : {}),
           },
         })
-      return row
+      } else
+        id = (
+          await tx.contract.create({
+            data: {
+              tenantId: ctx.tenantId,
+              userId: input.userId,
+              ...data,
+              fileUrl: input.fileKey ?? null,
+            },
+            select: { id: true },
+          })
+        ).id
+      await syncContractEnd(tx, input.userId)
+      return { id }
     },
     raw,
   )
 }
+
+/** Deletes a contract entered by mistake. Payslips already made don't change. */
+export const deleteContractFor = adminDelete(
+  {
+    module: "hr",
+    permission: "staff",
+    recordType: "contract",
+    what: "Contract",
+  },
+  async ({ tx }, id) => {
+    const found = await tx.contract.findFirst({
+      where: { id },
+      select: {
+        userId: true,
+        startDate: true,
+        user: { select: { name: true } },
+      },
+    })
+    if (!found) throw new ActionError("This contract no longer exists.")
+    await tx.contract.delete({ where: { id } })
+    await syncContractEnd(tx, found.userId)
+    return `${found.user.name}, from ${isoDay(found.startDate)}`
+  },
+)

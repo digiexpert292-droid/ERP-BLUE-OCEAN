@@ -8,7 +8,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { ExamSchedule } from "@/components/exams/exam-schedule"
-import { addDays, campusToday } from "@/lib/time"
+import { addDays, campusClock, campusToday } from "@/lib/time"
 import { getContext } from "@/server/context/context"
 import {
   examOptions,
@@ -26,8 +26,11 @@ async function ExamsPageContent() {
     examOptions(ctx),
     pendingResultCount(ctx),
   ])
+  const now = campusClock(new Date()).time
   const upcoming = rows.filter(
-    (e) => e.status === "Scheduled" && e.date >= today,
+    (e) =>
+      e.status === "Scheduled" &&
+      (e.date > today || (e.date === today && e.end > now)),
   )
   const twoWeeks = upcoming.filter((e) => e.date <= addDays(today, 14))
   return (
@@ -73,7 +76,7 @@ async function ExamsPageContent() {
       </div>
       <Card className="gap-0 py-0">
         <CardContent className="p-4">
-          <ExamSchedule rows={rows} today={today} {...options} />
+          <ExamSchedule rows={rows} today={today} options={options} />
         </CardContent>
       </Card>
     </>

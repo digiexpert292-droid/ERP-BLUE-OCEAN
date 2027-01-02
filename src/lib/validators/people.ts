@@ -154,6 +154,9 @@ export const staffDepartments = [
   "Support",
 ] as const
 
+/** Last working day, for someone set to Inactive; payroll pays up to it. */
+export const leftOn = z.union([z.literal(""), isoDate]).optional()
+
 const staffDetails = {
   name: z.string().trim().min(3, "Enter the full name").max(120),
   designation: z.string().trim().min(2, "Enter the designation").max(80),
@@ -194,6 +197,7 @@ export const staffUpdateSchema = z
     id: z.string().min(1),
     ...staffDetails,
     status: z.enum(["Active", "On leave", "Inactive"]),
+    leftOn,
   })
   .refine(contractAfterJoining, contractMessage)
 export type StaffUpdateValues = z.infer<typeof staffUpdateSchema>

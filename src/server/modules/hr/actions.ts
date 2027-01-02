@@ -6,9 +6,19 @@ import { deleteJobFor } from "./recruitment"
 import { canDo } from "@/server/guards/guards"
 import { FileRefused, uploadFile } from "@/server/storage/storage"
 import { checkInFor, checkOutFor, correctAttendanceFor } from "./attendance"
-import { saveContractFor } from "./contracts"
-import { uploadStaffDocumentFor } from "./home"
-import { applyLeaveFor, cancelLeaveFor, decideLeaveFor } from "./leave"
+import { deleteContractFor, saveContractFor } from "./contracts"
+import {
+  decideStaffDocumentFor,
+  deleteStaffDocumentFor,
+  uploadStaffDocumentFor,
+} from "./home"
+import {
+  applyLeaveFor,
+  cancelLeaveFor,
+  decideLeaveFor,
+  endLeaveFor,
+  recordLeaveFor,
+} from "./leave"
 import { saveAppraisalFor } from "./reviews"
 import { addApplicantFor, moveApplicantFor, saveJobFor } from "./recruitment"
 import {
@@ -22,6 +32,28 @@ type Id = ActionResult<{ id: string }>
 
 export async function saveContract(raw: unknown): Promise<Id> {
   return saveContractFor(await getContext(), raw)
+}
+
+export async function deleteContract(raw: unknown) {
+  return deleteContractFor(await getContext(), raw)
+}
+
+export async function decideStaffDocument(raw: unknown): Promise<Id> {
+  return decideStaffDocumentFor(await getContext(), raw)
+}
+
+export async function deleteStaffDocument(raw: unknown) {
+  return deleteStaffDocumentFor(await getContext(), raw)
+}
+
+export async function recordLeave(
+  raw: unknown,
+): Promise<ActionResult<{ id: string; days: number }>> {
+  return recordLeaveFor(await getContext(), raw)
+}
+
+export async function endLeave(raw: unknown): Promise<Id> {
+  return endLeaveFor(await getContext(), raw)
 }
 
 export async function saveAppraisal(raw: unknown): Promise<Id> {

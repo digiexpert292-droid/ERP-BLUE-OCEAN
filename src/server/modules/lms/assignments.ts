@@ -3,6 +3,7 @@ import { adminDelete, canAdminDelete } from "@/server/actions/admin-delete"
 import { z } from "zod"
 import type { AssignmentStatus as DbAssignmentStatus } from "@/generated/prisma/enums"
 import {
+  afterLatePenalty,
   rubricFitError,
   type AssignmentStatus,
   type Rubric,
@@ -62,6 +63,40 @@ export type BatchUnits = { id: string; code: string; units: string[] }
 
 const scopeWhere = (scope: string[] | null) =>
   scope ? { batchId: { in: scope } } : {}
+
+/** Work whose due day is over cannot be newly published. */
+function assertStillDue(dueAt: Date) {
+  if (dueAt <= new Date())
+    throw new ActionError(
+      "The due date has passed. Choose a later due date first.",
+      { due: ["Choose a due date that has not passed."] },
+    )
+}
+
+/**
+ * After the due date or penalty changed: works out again who was late, and
+ * takes the penalty off (or puts it back on) marks already given.
+ */
+async function recheckLate(
+  tx: TenantTx,
+  assignmentId: string,
+  dueAt: Date,
+  percent: number,
+) {
+  const rows = await tx.submission.findMany({ where: { assignmentId } })
+  for (const s of rows) {
+    const isLate = s.submittedAt > dueAt
+    const marks =
+      s.givenMarks === null
+        ? s.marks
+        : afterLatePenalty(s.givenMarks, isLate, percent)
+    if (isLate !== s.isLate || marks !== s.marks)
+      await tx.submission.update({
+        where: { id: s.id },
+        data: { isLate, marks },
+      })
+  }
+}
 
 /** Batches the viewer sets work for, with their course's units. */
 export async function assignmentBatches(ctx: Context): Promise<BatchUnits[]> {
@@ -400,7 +435,19 @@ export async function saveAssignmentFor(ctx: Context, raw: unknown) {
           throw new ActionError(
             "Some work is marked already, so the marks cannot change.",
           )
+        if (current.status === "DRAFT" && data.status === "PUBLISHED")
+          assertStillDue(data.dueAt)
         await tx.assignment.update({ where: { id: current.id }, data })
+        // Late work that is no longer accepted keeps the penalty it had.
+        const percent = input.allowLate
+          ? data.latePenaltyPercent
+          : current.latePenaltyPercent
+        if (
+          current.submissions.length &&
+          (data.dueAt.getTime() !== current.dueAt.getTime() ||
+            percent !== current.latePenaltyPercent)
+        )
+          await recheckLate(tx, current.id, data.dueAt, percent)
         await syncGradeItem(tx, { kind: "ASSIGNMENT", sourceId: current.id })
         return {
           id: current.id,
@@ -454,6 +501,8 @@ export async function setAssignmentStatusFor(ctx: Context, raw: unknown) {
       await assertBatchWork(ctx, a.batchId, "assignments.create")
       if (input.status === "Closed" && a.status === "DRAFT")
         throw new ActionError("Publish the assignment before closing it.")
+      if (input.status === "Published" && a.status === "DRAFT")
+        assertStillDue(a.dueAt)
       await tx.assignment.update({
         where: { id: a.id },
         data: { status: statusToDb[input.status] },

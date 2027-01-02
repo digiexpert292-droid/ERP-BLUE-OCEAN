@@ -29,6 +29,7 @@ import { InviteLinkButton } from "@/components/access/invite-link-button"
 import { PayslipsList } from "@/components/hr/payslips-list"
 import { HoursTaughtTab, LeaveTab } from "@/components/hr/profile-tabs"
 import { formatMoney } from "@/lib/format"
+import { campusToday, formatDate } from "@/lib/time"
 import { canAdminDelete } from "@/server/actions/admin-delete"
 import { getContext } from "@/server/context/context"
 import { DeleteButton } from "@/components/shared/delete-button"
@@ -71,6 +72,14 @@ async function TrainerProfilePageContent({
     />
   )
 
+  // What payroll uses: the contract in force, else the trainer record.
+  const salary = hr
+    ? hr.employee.payBasis === "Monthly"
+      ? (hr.employee.salary ?? null)
+      : null
+    : t.monthlySalary
+  const rate = hr ? (hr.employee.rate ?? 0) : t.ratePerHour
+  const thisMonth = campusToday().slice(0, 7)
   const students = t.batches.reduce((n, b) => n + b.students, 0)
   return (
     <>
@@ -122,7 +131,9 @@ async function TrainerProfilePageContent({
                 city: t.city,
                 joined: t.joinedOn,
                 status: t.employment,
+                leftOn: t.leftOn,
               }}
+              hasContract={hr?.employee.hasContract ?? false}
             />
           </>
         }
@@ -142,14 +153,18 @@ async function TrainerProfilePageContent({
         />
         <StatCard
           label="Hours this month"
-          value="—"
+          value={
+            hr
+              ? `${hr.hours.find((h) => h.month === thisMonth)?.hours ?? 0} h`
+              : "—"
+          }
           icon={Clock}
           tone="success"
-          hint="Shown once classes are recorded"
+          hint={hr ? "Classes with attendance taken" : "Needs a login first"}
         />
         <StatCard
-          label={t.monthlySalary ? "Monthly salary" : "Rate per hour"}
-          value={formatMoney(t.monthlySalary ?? t.ratePerHour)}
+          label={salary ? "Monthly salary" : "Rate per hour"}
+          value={formatMoney(salary ?? rate)}
           icon={Wallet}
           tone="navy"
         />
@@ -187,13 +202,19 @@ async function TrainerProfilePageContent({
                   { label: "Qualification", value: t.qualification },
                   { label: "Subjects", value: t.subjects },
                   { label: "Contract", value: t.type },
-                  { label: "Rate per hour", value: formatMoney(t.ratePerHour) },
+                  { label: "Rate per hour", value: formatMoney(rate) },
                   {
                     label: "Monthly salary",
-                    value: t.monthlySalary
-                      ? formatMoney(t.monthlySalary)
-                      : "Paid per hour",
+                    value: salary ? formatMoney(salary) : "Paid per hour",
                   },
+                  ...(t.leftOn
+                    ? [
+                        {
+                          label: "Last working day",
+                          value: formatDate(t.leftOn),
+                        },
+                      ]
+                    : []),
                   { label: "City", value: t.city || "—" },
                 ]}
               />

@@ -98,7 +98,16 @@ export type RuleKey =
   | "class-change"
   | "assignment"
   | "assignment-due"
+  | "quiz"
+  | "work-marked"
+  | "question-answered"
+  | "survey"
   | "marks"
+  | "exam"
+  | "certificate"
+  | "question-asked"
+  | "work-reviewed"
+  | "approval-needed"
   | "attendance"
   | "fee-due"
   | "fee-overdue"
@@ -120,9 +129,9 @@ export type RuleDefinition = {
 export const notificationRuleCatalogue: RuleDefinition[] = [
   {
     key: "class-change",
-    label: "Class rescheduled or cancelled",
+    label: "Class rescheduled, cancelled or restored",
     timing: "Immediately",
-    audience: "Batch students",
+    audience: "Batch students and trainers",
     type: "Class",
     channels: ["Portal", "Email"],
     enabled: true,
@@ -152,21 +161,120 @@ export const notificationRuleCatalogue: RuleDefinition[] = [
     detail: "Submit it before {{due_date}}.",
   },
   {
+    key: "quiz",
+    label: "New quiz published",
+    timing: "Immediately",
+    audience: "Batch students",
+    type: "Quiz",
+    channels: ["Portal", "Email"],
+    enabled: true,
+    title: "New quiz: {{quiz}}",
+    detail: "Open from {{opens}} to {{closes}}.",
+  },
+  {
+    key: "work-marked",
+    label: "Assignment marked",
+    timing: "Immediately",
+    audience: "Student",
+    type: "Marks",
+    channels: ["Portal", "Email"],
+    enabled: true,
+    title: "{{assignment}} is marked: {{score}}",
+    detail: "Open it to read the feedback.",
+  },
+  {
+    key: "question-answered",
+    label: "Lesson question answered",
+    timing: "Immediately",
+    audience: "Student who asked",
+    type: "Message",
+    channels: ["Portal"],
+    enabled: true,
+    title: "Your question was answered",
+    detail: "{{lesson}}: open the lesson's Q&A to read it.",
+  },
+  {
+    key: "survey",
+    label: "New survey",
+    timing: "Immediately",
+    audience: "Students it is for",
+    type: "Announcement",
+    channels: ["Portal", "Email"],
+    enabled: true,
+    title: "Please answer: {{survey}}",
+    detail: "Open until {{closes}}.",
+  },
+  {
     key: "marks",
     label: "Results published",
     timing: "Immediately",
-    audience: "Students",
+    audience: "Students and parents",
     type: "Marks",
     channels: ["Portal", "Email"],
     enabled: true,
     title: "Results published: {{exam}}",
-    detail: "Your result is in the portal.",
+    detail: "The result is in the portal.",
+  },
+  {
+    key: "exam",
+    label: "Exam scheduled, moved or cancelled",
+    timing: "Immediately",
+    audience: "Students, parents, trainers and invigilators",
+    type: "Class",
+    channels: ["Portal", "Email"],
+    enabled: true,
+    title: "{{exam}} exam {{change}}",
+    detail: "{{details}}",
+  },
+  {
+    key: "certificate",
+    label: "Certificate issued, re-issued or cancelled",
+    timing: "Immediately",
+    audience: "Student and parents",
+    type: "Marks",
+    channels: ["Portal", "Email"],
+    enabled: true,
+    title: "Certificate {{change}}: {{course_name}}",
+    detail: "{{certificate_number}} for {{student_name}}. {{details}}",
+  },
+  {
+    key: "question-asked",
+    label: "Student asked about a lesson",
+    timing: "Immediately",
+    audience: "The student's trainers",
+    type: "Message",
+    channels: ["Portal"],
+    enabled: true,
+    title: "{{student_name}} asked a question",
+    detail: "{{lesson}}: answer it under Lessons, Questions.",
+  },
+  {
+    key: "work-reviewed",
+    label: "Marks, quiz or results approved or returned",
+    timing: "Immediately",
+    audience: "Trainer",
+    type: "Marks",
+    channels: ["Portal", "Email"],
+    enabled: true,
+    title: "{{work}}: {{result}}",
+    detail: "{{note}}",
+  },
+  {
+    key: "approval-needed",
+    label: "Marks, quiz or results waiting for approval",
+    timing: "Immediately",
+    audience: "Coordinators and admins",
+    type: "Marks",
+    channels: ["Portal"],
+    enabled: true,
+    title: "{{work}} waiting for approval",
+    detail: "{{batch_code}}, sent by {{from}}.",
   },
   {
     key: "attendance",
     label: "Attendance below 75%",
-    timing: "Daily",
-    audience: "Student",
+    timing: "Weekly, while it stays below",
+    audience: "Students on a running batch",
     type: "Attendance",
     channels: ["Portal", "Email"],
     enabled: true,
@@ -217,7 +325,7 @@ export const sampleValues: Record<string, string> = {
   student_name: "Hamza Ali",
   course_name: "HNC in Computing & IT",
   batch_code: "HNC Computing C1",
-  login_link: "https://campus.studyblueocean.com/set-password",
+  login_link: "https://erp-blue-ocean.vercel.app/set-password",
   first_class: "Mon 21 Sep, 09:00",
   amount: "Rs 89,000",
   due_date: "5 Nov 2026",
@@ -231,6 +339,17 @@ export const sampleValues: Record<string, string> = {
   score: "72",
   assignment: "Network design report",
   exam: "Networking final",
+  quiz: "Networking basics",
+  opens: "2 Nov 2026",
+  closes: "9 Nov 2026",
+  survey: "Course feedback",
+  lesson: "Subnetting",
+  work: "Networking marks",
+  result: "returned to you",
+  note: "Add feedback for the Refer grades.",
+  from: "Usman Tariq",
+  details: "2 Nov 2026 10:00–12:00 · Hall A",
+  certificate_number: "BO-CERT-26-0041",
 }
 
 export const templateVariables = Object.keys(sampleValues)
@@ -272,9 +391,25 @@ export const variableGroups: {
     variables: [
       { key: "unit", label: "Unit" },
       { key: "assignment", label: "Assignment" },
+      { key: "quiz", label: "Quiz" },
+      { key: "lesson", label: "Lesson" },
       { key: "exam", label: "Exam" },
       { key: "score", label: "Score" },
       { key: "grade", label: "Grade" },
+      { key: "details", label: "Exam or certificate details" },
+      { key: "certificate_number", label: "Certificate number" },
+    ],
+  },
+  {
+    title: "Dates & approval",
+    variables: [
+      { key: "opens", label: "Opens" },
+      { key: "closes", label: "Closes" },
+      { key: "survey", label: "Survey" },
+      { key: "work", label: "Work reviewed" },
+      { key: "result", label: "Approved or returned" },
+      { key: "note", label: "Coordinator's note" },
+      { key: "from", label: "Sent by" },
     ],
   },
 ]
@@ -315,6 +450,18 @@ export type CampusEvent = {
   rsvp: boolean
   capacity?: number
   kind: EventKind
+  /** Why it was called off; undefined while it is on. */
+  cancelled?: string
+}
+
+/** How far along an event is, by the campus clock ("YYYY-MM-DD HH:MM"). */
+export function eventStage(
+  e: Pick<CampusEvent, "date" | "start" | "end" | "cancelled">,
+  now: string,
+): "Cancelled" | "Upcoming" | "On now" | "Held" {
+  if (e.cancelled !== undefined) return "Cancelled"
+  if (now < `${e.date} ${e.start}`) return "Upcoming"
+  return now < `${e.date} ${e.end}` ? "On now" : "Held"
 }
 
 export type EventAudienceKind = "Everyone" | "Staff" | "Course" | "Batch"

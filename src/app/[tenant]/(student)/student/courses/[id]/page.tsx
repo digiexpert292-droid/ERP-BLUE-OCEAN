@@ -30,6 +30,7 @@ async function CourseContent({ params }: { params: Promise<{ id: string }> }) {
           lessons={data.lessons}
           done={data.done}
           seconds={data.seconds}
+          quizzes={data.quizzes}
           today={today}
           notes={data.notes}
           questions={data.questions}

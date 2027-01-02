@@ -21,7 +21,9 @@ import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
 import { AttendanceByProgrammeChart } from "@/components/dashboard/admin-charts"
 import { ReportExport } from "@/components/reports/report-export"
-import { campusToday } from "@/lib/time"
+import { ReportFilters } from "@/components/reports/report-filters"
+import { reportFilter } from "@/lib/report-period"
+import { campusToday, formatDate } from "@/lib/time"
 import { getContext } from "@/server/context/context"
 import { canDo } from "@/server/guards/guards"
 import { attendanceMonth } from "@/server/modules/hr/attendance"
@@ -34,22 +36,29 @@ import { cn } from "@/lib/utils"
 
 export const metadata: Metadata = { title: "Attendance report" }
 
-async function AttendanceReportPageContent() {
+type Props = PageProps<"/[tenant]/admin/reports/attendance">
+
+async function AttendanceReportPageContent({ searchParams }: Props) {
   // Staff rows show only to people who may see HR ("staff" view).
   const ctx = await getContext()
-  const month = campusToday().slice(0, 7)
-  const [overview, low, seesStaff] = await Promise.all([
-    attendanceOverview(ctx),
-    lowAttendance(ctx),
+  const filter = reportFilter(await searchParams)
+  const today = campusToday()
+  // Staff are shown for one month: the one the period ends in.
+  const month = (filter.to && filter.to < today ? filter.to : today).slice(0, 7)
+  const monthName = formatDate(`${month}-01`, {
+    month: "long",
+    year: "numeric",
+  })
+  const [overview, low, seesStaff, choices] = await Promise.all([
+    attendanceOverview(ctx, filter),
+    lowAttendance(ctx, LOW_ATTENDANCE, filter),
     canDo(ctx, "staff", "view"),
+    ctx.db.batch.findMany({
+      orderBy: { code: "asc" },
+      select: { id: true, code: true },
+    }),
   ])
-  const lowByBatch = new Map<string, number>()
-  for (const r of low)
-    lowByBatch.set(r.batch, (lowByBatch.get(r.batch) ?? 0) + 1)
-  const batches = overview.batches.map((b) => ({
-    ...b,
-    low: lowByBatch.get(b.code) ?? 0,
-  }))
+  const { batches } = overview
   const overall = overview.overall ?? 0
   // Programme average weighs each marked batch equally.
   const byProgramme = [...new Set(batches.map((b) => b.programme))]
@@ -80,7 +89,7 @@ async function AttendanceReportPageContent() {
     <>
       <PageHeader
         title="Attendance report"
-        description={`Students from completed class sessions; staff from check-ins this month. Warning limit ${LOW_ATTENDANCE}%.`}
+        description={`Students from the classes marked${seesStaff ? "; staff from check-ins in one month" : ""}. Warning limit ${LOW_ATTENDANCE}%.`}
         actions={
           <ReportExport
             filename="attendance-report"
@@ -97,21 +106,26 @@ async function AttendanceReportPageContent() {
                   [`Below ${LOW_ATTENDANCE}%`]: b.low,
                 })),
               },
-              {
-                name: "Staff",
-                rows: staff.map((s) => ({
-                  Name: s.name,
-                  Present: s.present,
-                  Late: s.late,
-                  Absent: s.absent,
-                  "On leave": s.onLeave,
-                  Hours: s.hoursWorked,
-                })),
-              },
+              ...(seesStaff
+                ? [
+                    {
+                      name: `Staff ${month}`,
+                      rows: staff.map((s) => ({
+                        Name: s.name,
+                        Present: s.present,
+                        Late: s.late,
+                        Absent: s.absent,
+                        "On leave": s.onLeave,
+                        Hours: s.hoursWorked,
+                      })),
+                    },
+                  ]
+                : []),
             ]}
           />
         }
       />
+      <ReportFilters value={filter} batches={choices} />
       <div id="report" className="grid gap-4">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
@@ -127,20 +141,28 @@ async function AttendanceReportPageContent() {
             tone="danger"
             hint="students"
           />
-          <StatCard
-            label="Staff attendance"
-            value={`${staffPossible ? Math.round((staffDays / staffPossible) * 100) : 0}%`}
-            icon={UserCheck}
-            tone="ocean"
-            hint="this month, leave excluded"
-          />
-          <StatCard
-            label="Late check-ins"
-            value={String(staff.reduce((n, s) => n + s.late, 0))}
-            icon={Clock}
-            tone="warning"
-            hint="this month"
-          />
+          {seesStaff && (
+            <>
+              <StatCard
+                label="Staff attendance"
+                value={
+                  staffPossible
+                    ? `${Math.round((staffDays / staffPossible) * 100)}%`
+                    : "—"
+                }
+                icon={UserCheck}
+                tone="ocean"
+                hint={`${monthName}, leave excluded`}
+              />
+              <StatCard
+                label="Late check-ins"
+                value={String(staff.reduce((n, s) => n + s.late, 0))}
+                icon={Clock}
+                tone="warning"
+                hint={monthName}
+              />
+            </>
+          )}
         </div>
 
         <div className="grid gap-4 lg:grid-cols-3">
@@ -200,69 +222,71 @@ async function AttendanceReportPageContent() {
           </Card>
         </div>
 
-        <Card className="gap-0 py-0">
-          <div className="border-b p-4">
-            <h2 className="font-semibold">Staff this month</h2>
-          </div>
-          <Table>
-            <TableHeader className="bg-muted/50">
-              <TableRow>
-                <TableHead>Person</TableHead>
-                <TableHead className="text-right">Present</TableHead>
-                <TableHead className="text-right">Late</TableHead>
-                <TableHead className="text-right">Absent</TableHead>
-                <TableHead className="text-right">On leave</TableHead>
-                <TableHead className="text-right">Hours</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {!staff.length && (
+        {seesStaff && (
+          <Card className="gap-0 py-0">
+            <div className="border-b p-4">
+              <h2 className="font-semibold">Staff in {monthName}</h2>
+            </div>
+            <Table>
+              <TableHeader className="bg-muted/50">
                 <TableRow>
-                  <TableCell
-                    colSpan={6}
-                    className="text-center text-muted-foreground"
-                  >
-                    No staff check-ins this month.
-                  </TableCell>
+                  <TableHead>Person</TableHead>
+                  <TableHead className="text-right">Present</TableHead>
+                  <TableHead className="text-right">Late</TableHead>
+                  <TableHead className="text-right">Absent</TableHead>
+                  <TableHead className="text-right">On leave</TableHead>
+                  <TableHead className="text-right">Hours</TableHead>
                 </TableRow>
-              )}
-              {staff.map((s) => (
-                <TableRow key={s.userId}>
-                  <TableCell className="font-medium">{s.name}</TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {s.present}
-                  </TableCell>
-                  <TableCell
-                    className={cn(
-                      "text-right tabular-nums",
-                      s.late >= 3 && "text-warning",
-                    )}
-                  >
-                    {s.late}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {s.absent}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {s.onLeave}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {s.hoursWorked} h
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
+              </TableHeader>
+              <TableBody>
+                {!staff.length && (
+                  <TableRow>
+                    <TableCell
+                      colSpan={6}
+                      className="text-center text-muted-foreground"
+                    >
+                      No staff check-ins in {monthName}.
+                    </TableCell>
+                  </TableRow>
+                )}
+                {staff.map((s) => (
+                  <TableRow key={s.userId}>
+                    <TableCell className="font-medium">{s.name}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {s.present}
+                    </TableCell>
+                    <TableCell
+                      className={cn(
+                        "text-right tabular-nums",
+                        s.late >= 3 && "text-warning",
+                      )}
+                    >
+                      {s.late}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {s.absent}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {s.onLeave}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {s.hoursWorked} h
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Card>
+        )}
       </div>
     </>
   )
 }
 
-export default function AttendanceReportPage() {
+export default function AttendanceReportPage(props: Props) {
   return (
     <Suspense fallback={<DetailSkeleton />}>
-      <AttendanceReportPageContent />
+      <AttendanceReportPageContent {...props} />
     </Suspense>
   )
 }

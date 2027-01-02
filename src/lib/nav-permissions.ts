@@ -40,6 +40,8 @@ const byPrefix: [string, ModuleKey][] = [
   ["/admin/finance/payroll", "expenses"],
   ["/admin/accounting", "expenses"],
   ["/admin/reports", "reports"],
+  ["/admin/reports/attendance", "attendance"],
+  ["/admin/reports/finance", "expenses"],
   ["/admin/settings", "settings"],
   ["/admin/settings/grading", "exams"],
 ]

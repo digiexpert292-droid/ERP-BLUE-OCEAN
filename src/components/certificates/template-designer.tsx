@@ -51,7 +51,7 @@ const blankTemplate: CertificateTemplate = {
   needResults: true,
   needAttendance: true,
   needFees: true,
-  active: false,
+  active: true,
 }
 
 export function TemplateDesigner({
@@ -103,7 +103,9 @@ export function TemplateDesigner({
       })
       if (!r.ok) return void toast.error(r.error)
       toast.success(`${t.name} saved`, {
-        description: "New certificates use it; issued ones keep their wording.",
+        description: t.active
+          ? "New certificates use it; issued ones keep their wording."
+          : "It is off, so it can't be issued yet. Turn on “Active” to use it.",
       })
       if (r.data.created) {
         setTemplates((list) =>

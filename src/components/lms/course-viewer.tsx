@@ -41,6 +41,7 @@ export function CourseViewer({
   lessons,
   done: doneIds,
   seconds,
+  quizzes,
   today,
   notes,
   questions,
@@ -53,6 +54,16 @@ export function CourseViewer({
   done: string[]
   /** Seconds this student spent per lesson. */
   seconds: Record<string, number>
+  /** The quiz that finishes a lesson, where one does. */
+  quizzes: Record<
+    string,
+    {
+      titles: string[]
+      passPercent: number
+      best: number | null
+      passed: boolean
+    }
+  >
   today: string
   notes: Record<string, LessonNote[]>
   questions: Record<string, LessonQuestion[]>
@@ -76,6 +87,7 @@ export function CourseViewer({
   const isDone = doneSet.has(lesson.id)
   const progress = moduleProgress(lessons, doneSet)
   const timeRule = lesson.completeWhen === "Time spent" && lesson.minutes
+  const quizRule = quizzes[lesson.id]
   const minutesSpent = Math.floor((spent[lesson.id] ?? 0) / 60)
 
   // Count time while an unlocked, unfinished lesson is open and visible.
@@ -196,6 +208,22 @@ export function CourseViewer({
               <p className="text-xs text-muted-foreground">
                 Counts as done after {lesson.minutes} minutes on this lesson ·{" "}
                 {Math.min(minutesSpent, lesson.minutes!)} so far
+              </p>
+            )}
+            {quizRule && !lock.locked && !isDone && (
+              <p className="text-xs text-muted-foreground">
+                {quizRule.passed
+                  ? "You passed the quiz. Mark the lesson as complete."
+                  : `To finish this lesson, pass “${quizRule.titles.join("” or “")}” with ${quizRule.passPercent}% or more${
+                      quizRule.best === null
+                        ? ""
+                        : ` (your best is ${quizRule.best}%)`
+                    }. `}
+                {!quizRule.passed && (
+                  <Link href="/student/quizzes" className="underline">
+                    Open your quizzes
+                  </Link>
+                )}
               </p>
             )}
           </CardContent>

@@ -40,18 +40,22 @@ type Source = {
   scores: Map<string, number>
 }
 
-/** The source as the gradebook sees it, or null while it is not counted. */
+/**
+ * The source as the gradebook sees it, null while it is not counted (a
+ * returned sheet, a draft), or "gone" once it was deleted.
+ */
 async function readSource(
   tx: TenantTx,
   kind: GradeKind,
   id: string,
-): Promise<Source | null> {
+): Promise<Source | null | "gone"> {
   if (kind === "ASSIGNMENT") {
     const a = await tx.assignment.findFirst({
       where: { id },
       include: { submissions: { where: { marks: { not: null } } } },
     })
-    if (!a || a.status === "DRAFT") return null
+    if (!a) return "gone"
+    if (a.status === "DRAFT") return null
     return {
       tenantId: a.tenantId,
       batchId: a.batchId,
@@ -70,7 +74,8 @@ async function readSource(
         attempts: { where: { submittedAt: { not: null } } },
       },
     })
-    if (!q || (q.status !== "PUBLISHED" && q.status !== "CLOSED")) return null
+    if (!q) return "gone"
+    if (q.status !== "PUBLISHED" && q.status !== "CLOSED") return null
     const marksOf = new Map(
       q.questions.map((x) => [x.question.id, x.question.marks]),
     )
@@ -102,13 +107,18 @@ async function readSource(
     where: { id },
     include: { marks: true },
   })
-  if (!sheet || sheet.status !== "APPROVED") return null
+  if (!sheet) return "gone"
+  if (sheet.status !== "APPROVED") return null
   return {
     tenantId: sheet.tenantId,
     batchId: sheet.batchId,
     title: sheet.unit,
     max: 100,
-    scores: new Map(sheet.marks.map((m) => [m.studentId, m.score])),
+    scores: new Map(
+      sheet.marks.flatMap((m) =>
+        m.score === null ? [] : [[m.studentId, m.score] as const],
+      ),
+    ),
   }
 }
 
@@ -147,7 +157,8 @@ async function defaultCategory(
 
 /**
  * Creates, updates or removes the gradebook item of a source, and copies its
- * marks to the entries. Overridden entries are left as they are.
+ * marks to the entries. Overridden entries are left as they are; while the
+ * source is not counted, an item holding one is hidden instead of removed.
  */
 export async function syncGradeItem(
   tx: TenantTx,
@@ -158,11 +169,26 @@ export async function syncGradeItem(
     readSource(tx, ref.kind, ref.sourceId),
     tx.gradeItem.findFirst({ where: key }),
   ])
-  if (!source) {
-    if (item) await tx.gradeItem.delete({ where: { id: item.id } })
+  if (!source || source === "gone") {
+    if (!item) return
+    const kept =
+      !source &&
+      (await tx.gradeEntry.count({
+        where: { itemId: item.id, overrideReason: { not: null } },
+      }))
+    if (kept)
+      await tx.gradeItem.update({
+        where: { id: item.id },
+        data: { hidden: true },
+      })
+    else await tx.gradeItem.delete({ where: { id: item.id } })
     return
   }
-  const data = { title: source.title.slice(0, 160), max: source.max }
+  const data = {
+    title: source.title.slice(0, 160),
+    max: source.max,
+    hidden: false,
+  }
   const itemId = item
     ? (await tx.gradeItem.update({ where: { id: item.id }, data })).id
     : (
@@ -215,10 +241,55 @@ export type Gradebook = {
   scores: Record<string, Record<string, number>>
   /** studentId → itemId → why the mark was changed */
   overrides: Record<string, Record<string, string>>
+  /** studentId → itemId, for closed work never handed in (counted as 0) */
+  missing: Record<string, Record<string, true>>
   /** studentId → weighted total (percent), null with nothing marked */
   totals: Record<string, number | null>
   /** Weights and marks may be changed. */
   canEdit: boolean
+  /** The batch has finished. */
+  finished: boolean
+}
+
+/**
+ * Who handed in or sat each closed assignment and quiz, by source id, with
+ * when it was due. Anyone else who was on the batch by then missed it.
+ */
+async function closedWork(ctx: Context, batchId: string) {
+  const [assignments, quizzes] = await Promise.all([
+    ctx.db.assignment.findMany({
+      where: { batchId, status: "CLOSED" },
+      select: {
+        id: true,
+        dueAt: true,
+        submissions: { select: { studentId: true } },
+      },
+    }),
+    ctx.db.quiz.findMany({
+      where: { batchId, status: "CLOSED" },
+      select: {
+        id: true,
+        closesAt: true,
+        attempts: { select: { studentId: true } },
+      },
+    }),
+  ])
+  return new Map([
+    ...assignments.map(
+      (a) =>
+        [
+          a.id,
+          { due: a.dueAt, by: new Set(a.submissions.map((s) => s.studentId)) },
+        ] as const,
+    ),
+    ...quizzes.map(
+      (q) =>
+        [
+          q.id,
+          { due: q.closesAt, by: new Set(q.attempts.map((a) => a.studentId)) },
+        ] as const,
+    ),
+  ])
 }
 
 /** A batch's gradebook, or null when the viewer does not manage the batch. */
@@ -235,9 +306,11 @@ export async function gradebookFor(
       select: {
         id: true,
         code: true,
+        status: true,
         enrolments: {
           where: seated,
           select: {
+            enrolledOn: true,
             student: { select: { id: true, name: true, studentNo: true } },
           },
           orderBy: { student: { name: "asc" } },
@@ -247,13 +320,20 @@ export async function gradebookFor(
     mayDo(ctx, "marks.edit"),
   ])
   if (!batch) return null
-  const categories = await ctx.db.gradebookCategory.findMany({
-    where: { batchId },
-    orderBy: { name: "asc" },
-    include: {
-      items: { orderBy: { title: "asc" }, include: { entries: true } },
-    },
-  })
+  const [categories, closed] = await Promise.all([
+    ctx.db.gradebookCategory.findMany({
+      where: { batchId },
+      orderBy: { name: "asc" },
+      include: {
+        items: {
+          where: { hidden: false },
+          orderBy: { title: "asc" },
+          include: { entries: true },
+        },
+      },
+    }),
+    closedWork(ctx, batchId),
+  ])
   const students = batch.enrolments.map((e) => e.student)
   const items = categories.flatMap((c) =>
     c.items.map((i) => ({
@@ -265,9 +345,11 @@ export async function gradebookFor(
   )
   const scores: Gradebook["scores"] = {}
   const overrides: Gradebook["overrides"] = {}
+  const missing: Gradebook["missing"] = {}
   for (const s of students) {
     scores[s.id] = {}
     overrides[s.id] = {}
+    missing[s.id] = {}
   }
   for (const e of categories.flatMap((c) =>
     c.items.flatMap((i) => i.entries),
@@ -275,6 +357,21 @@ export async function gradebookFor(
     if (!scores[e.studentId]) continue
     scores[e.studentId]![e.itemId] = Number(e.score)
     if (e.overrideReason) overrides[e.studentId]![e.itemId] = e.overrideReason
+  }
+  // Closed work that was never handed in counts as 0. Someone who joined the
+  // batch after it was due did not miss it.
+  for (const item of categories.flatMap((c) => c.items)) {
+    const work = item.sourceId ? closed.get(item.sourceId) : undefined
+    if (!work) continue
+    for (const { enrolledOn, student } of batch.enrolments)
+      if (
+        scores[student.id]![item.id] === undefined &&
+        !work.by.has(student.id) &&
+        enrolledOn <= work.due
+      ) {
+        scores[student.id]![item.id] = 0
+        missing[student.id]![item.id] = true
+      }
   }
   const weights = categories.map((c) => ({ id: c.id, weight: c.weight }))
   const totals = Object.fromEntries(
@@ -306,26 +403,30 @@ export async function gradebookFor(
     students,
     scores,
     overrides,
+    missing,
     totals,
     canEdit,
+    finished: batch.status === "COMPLETED",
   }
 }
 
-/** Gradebooks of the active batches the viewer manages. */
+/** Gradebooks of the batches the viewer manages, finished ones last. */
 export async function gradebooks(ctx: Context): Promise<Gradebook[]> {
   await requirePermission(ctx, "assessments", "view")
   const scope = await assessmentScope(ctx)
   if (scope && !scope.length) return []
   const batches = await ctx.db.batch.findMany({
-    where: {
-      status: { not: "COMPLETED" },
-      ...(scope ? { id: { in: scope } } : {}),
-    },
+    where: scope ? { id: { in: scope } } : {},
     orderBy: { code: "asc" },
     select: { id: true },
   })
-  const books = await Promise.all(batches.map((b) => gradebookFor(ctx, b.id)))
-  return books.filter((b): b is Gradebook => !!b)
+  const books = (
+    await Promise.all(batches.map((b) => gradebookFor(ctx, b.id)))
+  ).filter((b): b is Gradebook => !!b)
+  return [
+    ...books.filter((b) => !b.finished),
+    ...books.filter((b) => b.finished),
+  ]
 }
 
 // ---------- Saves ----------

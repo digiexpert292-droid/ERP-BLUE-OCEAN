@@ -165,7 +165,8 @@ describe("announcements", () => {
     expect(await listAnnouncements(world.admin)).toHaveLength(1)
   })
 
-  it("deletes a draft but not a sent announcement", async () => {
+  it("deletes a draft, and a sent one from everyone's portal", async () => {
+    const s1 = await signInStudent(world, 1)
     const draft = await saveAnnouncementFor(world.admin, post({ send: false }))
     if (!draft.ok) throw new Error(draft.error)
     expect(
@@ -175,24 +176,58 @@ describe("announcements", () => {
     if (!sent.ok) throw new Error(sent.error)
     expect(
       await deleteAnnouncementFor(world.admin, { id: sent.data.id }),
-    ).toMatchObject({
-      ok: false,
-      error: "A sent announcement cannot be deleted.",
-    })
-    expect(await listAnnouncements(world.admin)).toHaveLength(1)
+    ).toMatchObject({ ok: true })
+    expect(await listAnnouncements(world.admin)).toHaveLength(0)
+    expect(await listAnnouncements(s1.ctx)).toHaveLength(0)
+    expect(
+      await prisma.notification.count({ where: { type: "Announcement" } }),
+    ).toBe(0)
   })
 
-  it("refuses to edit a sent announcement", async () => {
-    const r = await saveAnnouncementFor(world.admin, post())
+  it("changes only the words and the pin of a sent announcement", async () => {
+    const s1 = await signInStudent(world, 1)
+    const r = await saveAnnouncementFor(world.admin, post({ pinned: true }))
     if (!r.ok) throw new Error(r.error)
     const edit = await saveAnnouncementFor(
       world.admin,
-      post({ id: r.data.id, title: "Changed" }),
+      post({
+        id: r.data.id,
+        title: "Changed",
+        audience: { kind: "Role", value: "Trainers" },
+        send: false,
+      }),
     )
-    expect(edit).toMatchObject({
-      ok: false,
-      error: "A sent announcement cannot be edited.",
+    expect(edit).toMatchObject({ ok: true, data: { status: "Sent" } })
+    expect(await listAnnouncements(s1.ctx)).toMatchObject([
+      { title: "Changed", pinned: false, audienceName: "Everyone" },
+    ])
+    // The notice in the portal has the new words, and there is still one.
+    expect(
+      await prisma.notification.findMany({
+        where: { userId: s1.ctx.viewer!.membershipId },
+        select: { title: true },
+      }),
+    ).toEqual([{ title: "Changed" }])
+  })
+
+  it("reaches a batch's trainer but not a student who finished", async () => {
+    const trainer = await signInTrainer(world)
+    const s1 = await signInStudent(world, 1)
+    const s2 = await signInStudent(world, 2)
+    await prisma.enrolment.updateMany({
+      where: { studentId: s2.id },
+      data: { status: "COMPLETED" },
     })
+    for (const audience of [
+      { kind: "Batch", value: world.batchId },
+      { kind: "Course", value: world.computing },
+    ])
+      expect(
+        (await saveAnnouncementFor(world.admin, post({ audience }))).ok,
+      ).toBe(true)
+    expect(await listAnnouncements(trainer)).toHaveLength(2)
+    expect(await listAnnouncements(s1.ctx)).toHaveLength(2)
+    expect(await listAnnouncements(s2.ctx)).toHaveLength(0)
   })
 
   it("lets a student only read", async () => {

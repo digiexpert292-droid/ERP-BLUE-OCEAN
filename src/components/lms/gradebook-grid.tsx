@@ -34,6 +34,9 @@ import type { Gradebook } from "@/server/modules/lms/gradebook"
 type Category = Gradebook["categories"][number]
 type Item = Gradebook["items"][number]
 
+const nameOf = (b: Gradebook) =>
+  b.finished ? `${b.batchCode} (finished)` : b.batchCode
+
 /** Students × marked items, weighted by category, with overrides that need a reason. */
 export function GradebookGrid({ books }: { books: Gradebook[] }) {
   const router = useRouter()
@@ -97,7 +100,7 @@ export function GradebookGrid({ books }: { books: Gradebook[] }) {
       <div className="flex flex-wrap items-center gap-3">
         <Select
           value={batchId}
-          items={books.map((b) => ({ value: b.batchId, label: b.batchCode }))}
+          items={books.map((b) => ({ value: b.batchId, label: nameOf(b) }))}
           onValueChange={(v) => v && setBatchId(v)}
         >
           <SelectTrigger aria-label="Batch" className="w-48">
@@ -106,7 +109,7 @@ export function GradebookGrid({ books }: { books: Gradebook[] }) {
           <SelectContent>
             {books.map((b) => (
               <SelectItem key={b.batchId} value={b.batchId}>
-                {b.batchCode}
+                {nameOf(b)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -171,6 +174,7 @@ export function GradebookGrid({ books }: { books: Gradebook[] }) {
                     </td>
                     {book.items.map((i) => {
                       const o = book.overrides[st.id]?.[i.id]
+                      const missed = book.missing[st.id]?.[i.id]
                       return (
                         <td key={i.id} className="px-2 py-1 text-end">
                           <button
@@ -179,9 +183,11 @@ export function GradebookGrid({ books }: { books: Gradebook[] }) {
                             title={
                               o
                                 ? `Changed: ${o}`
-                                : book.canEdit
-                                  ? "Change this mark"
-                                  : undefined
+                                : missed
+                                  ? "Never handed in: counts as 0"
+                                  : book.canEdit
+                                    ? "Change this mark"
+                                    : undefined
                             }
                             onClick={() =>
                               setEditing({ studentId: st.id, item: i })
@@ -189,10 +195,16 @@ export function GradebookGrid({ books }: { books: Gradebook[] }) {
                             className={cn(
                               "min-w-10 rounded px-1.5 py-0.5 tabular-nums enabled:hover:bg-accent",
                               o && "bg-warning/15 font-medium text-warning",
+                              missed && "text-destructive",
                               s[i.id] === undefined && "text-muted-foreground",
                             )}
                           >
                             {s[i.id] ?? "—"}
+                            {missed && (
+                              <span className="block text-[10px] leading-none">
+                                missing
+                              </span>
+                            )}
                           </button>
                         </td>
                       )
@@ -219,7 +231,8 @@ export function GradebookGrid({ books }: { books: Gradebook[] }) {
       </Card>
       <p className="text-xs text-muted-foreground">
         Items appear as assignments and quizzes are published and unit marks are
-        approved. Categories with no marks yet are left out of the total.
+        approved. Work never handed in counts as 0 once its assignment or quiz
+        is closed. Categories with no marks yet are left out of the total.
       </p>
 
       {book.items.length === 0 && (

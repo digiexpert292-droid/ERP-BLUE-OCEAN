@@ -7,7 +7,9 @@ import {
   type ActionResult,
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
+import type { TenantTx } from "@/server/db/tenant-scope"
 import { canDo } from "@/server/guards/guards"
+import { coverOf, myCover } from "./cover"
 import { assertTeachesBatch, roster } from "./sessions"
 
 // Taking attendance for one class. Every student on the class roster gets a
@@ -37,6 +39,30 @@ export const attendanceSchema = z.object({
     .max(500),
 })
 
+/**
+ * The signed-in trainer as the class's trainer, when they take attendance in
+ * place of its trainer on leave; nothing otherwise.
+ */
+async function coveringTrainer(
+  ctx: Context,
+  tx: TenantTx,
+  session: {
+    batchId: string
+    startsAt: Date
+    trainerId: string | null
+    trainer: { userId: string | null } | null
+  },
+): Promise<{ trainerId?: string }> {
+  const cover = coverOf(await myCover(ctx), session)
+  if (!cover) return {}
+  if (session.trainerId && session.trainer?.userId !== cover.userId) return {}
+  const me = await tx.trainer.findFirst({
+    where: { userId: ctx.viewer!.membershipId },
+    select: { id: true },
+  })
+  return me ? { trainerId: me.id } : {}
+}
+
 export function saveAttendanceFor(
   ctx: Context,
   raw: unknown,
@@ -65,6 +91,8 @@ export function saveAttendanceFor(
           startsAt: true,
           endsAt: true,
           status: true,
+          trainerId: true,
+          trainer: { select: { userId: true } },
           batch: { select: { code: true } },
         },
       })
@@ -74,6 +102,7 @@ export function saveAttendanceFor(
         session.batchId,
         "attendance.take",
         "attendance",
+        session.startsAt,
       )
 
       if (session.status === "CANCELLED")
@@ -92,6 +121,7 @@ export function saveAttendanceFor(
           session.batchId,
           "attendance.edit_late",
           "attendance",
+          session.startsAt,
         )
 
       const students = await roster(
@@ -122,7 +152,11 @@ export function saveAttendanceFor(
         })
       await tx.classSession.update({
         where: { id: session.id },
-        data: { status: "COMPLETED" },
+        data: {
+          status: "COMPLETED",
+          // Whoever covered the class taught it: the hours are theirs.
+          ...(await coveringTrainer(ctx, tx, session)),
+        },
       })
       const at = campusClock(session.startsAt)
       return {

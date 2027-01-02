@@ -12,6 +12,11 @@ export const metadata: Metadata = { title: "Lesson plans" }
 
 const weekLabel = (start: string) =>
   `Week of ${formatDate(start, { day: "numeric", month: "short" })}`
+const weekNote: Record<number, string> = {
+  [-7]: " (last week)",
+  0: " (this week)",
+  7: " (next week)",
+}
 
 async function Planner() {
   const ctx = await getContext()
@@ -22,7 +27,7 @@ async function Planner() {
   const thisWeek = startOfWeek(campusToday())
   const weeks = [-14, -7, 0, 7].map((d) => {
     const start = addDays(thisWeek, d)
-    return { start, label: weekLabel(start) }
+    return { start, label: weekLabel(start) + (weekNote[d] ?? "") }
   })
   return (
     <LessonPlanner
@@ -33,6 +38,7 @@ async function Planner() {
       }))}
       syllabus={syllabus}
       weeks={weeks}
+      thisWeek={thisWeek}
       canEdit={canEdit}
       plans={plans.map((p) => ({ ...p, weekLabel: weekLabel(p.weekStart) }))}
     />

@@ -16,7 +16,10 @@ import {
 import { InviteLinkButton } from "@/components/access/invite-link-button"
 import { PayslipsList } from "@/components/hr/payslips-list"
 import { AttendanceTab, LeaveTab } from "@/components/hr/profile-tabs"
+import { payLabel } from "@/components/hr/hr-tones"
+import { contractState } from "@/lib/hr-rules"
 import { formatMoney } from "@/lib/format"
+import { campusToday, formatDate } from "@/lib/time"
 import { canAdminDelete } from "@/server/actions/admin-delete"
 import { getContext } from "@/server/context/context"
 import { DeleteButton } from "@/components/shared/delete-button"
@@ -42,6 +45,10 @@ async function StaffProfilePageContent({
     personHr(ctx, s.userId),
     canManageAccess(ctx),
   ])
+  // The terms payroll uses: the contract in force, else the staff record.
+  const terms = hr?.employee
+  const endsOn = terms ? terms.contractEnd : s.form.contractEnd || undefined
+  const state = endsOn ? contractState({ end: endsOn }, campusToday()) : null
   const loginRoles =
     canGiveLogin && s.noLogin ? await officeRoleChoices(ctx) : []
   const notOnHr = (
@@ -107,10 +114,12 @@ async function StaffProfilePageContent({
                 email: s.email,
                 phone: s.phone,
                 joined: s.form.joined,
-                contractEnd: s.form.contractEnd,
+                contractEnd: terms?.hasContract ? "" : s.form.contractEnd,
                 salary: s.form.salary,
                 status: s.form.employment,
+                leftOn: s.form.leftOn,
               }}
+              hasContract={terms?.hasContract ?? false}
             />
           </>
         }
@@ -148,17 +157,21 @@ async function StaffProfilePageContent({
             <CardContent>
               <SectionTitle
                 title="Contract"
-                description="Terms used by payroll."
+                description={
+                  terms?.hasContract
+                    ? "Terms used by payroll, from HR › Contracts."
+                    : "Terms used by payroll, from this staff record until a contract is added."
+                }
                 action={
                   <StatusBadge
-                    status={
-                      !s.contractEnd
-                        ? "Permanent"
-                        : s.endingSoon
-                          ? "Ending soon"
-                          : "Active"
+                    status={state ?? "Permanent"}
+                    tone={
+                      state === "Expired"
+                        ? "danger"
+                        : state === "Ending soon"
+                          ? "warning"
+                          : "success"
                     }
-                    tone={s.endingSoon ? "warning" : "success"}
                   />
                 }
               />
@@ -168,9 +181,28 @@ async function StaffProfilePageContent({
                   { label: "Joined on", value: s.joined },
                   {
                     label: "Contract ends",
-                    value: s.contractEnd || "Permanent",
+                    value: endsOn ? formatDate(endsOn) : "Permanent",
                   },
-                  { label: "Monthly salary", value: formatMoney(s.salary) },
+                  {
+                    label: "Pay",
+                    value: terms ? payLabel(terms) : formatMoney(s.salary),
+                  },
+                  ...(terms?.allowances
+                    ? [
+                        {
+                          label: "Monthly allowances",
+                          value: formatMoney(terms.allowances),
+                        },
+                      ]
+                    : []),
+                  ...(s.form.leftOn
+                    ? [
+                        {
+                          label: "Last working day",
+                          value: formatDate(s.form.leftOn),
+                        },
+                      ]
+                    : []),
                 ]}
               />
             </CardContent>

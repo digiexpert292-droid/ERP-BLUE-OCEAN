@@ -5,11 +5,12 @@ import {
   monthEnd,
   monthStart,
   policyFrom,
+  type Employee,
   type LeaveStatus,
   type LeaveType,
   type PaidLeaveType,
 } from "@/lib/hr-rules"
-import { campusToday } from "@/lib/time"
+import { addDays, campusToday, weekdayIndex } from "@/lib/time"
 import {
   ActionError,
   runAction,
@@ -19,11 +20,20 @@ import type { Context } from "@/server/context/context"
 import type { TenantDb, TenantTx } from "@/server/db/tenant-scope"
 import { AccessError, canDo } from "@/server/guards/guards"
 import { deliverAfterCommit, notifyUsers } from "@/server/modules/comms/deliver"
-import { contractsOn, dateOf, isoDay, loadPeople, ownHrLinks } from "./people"
+import {
+  contractsOn,
+  dateOf,
+  hrDesk,
+  isoDay,
+  loadPeople,
+  ownHrLinks,
+} from "./people"
 import { runSelfAction } from "./self"
 
 // Leave for the calendar year (Call 4). People apply for and cancel their
-// own leave; HR ("staff" full) decides. Days skip Sundays and holidays.
+// own leave; HR ("staff" full) decides, enters leave for someone else (e.g. a
+// guard without a login), and ends or cancels approved leave. Days skip
+// Sundays and holidays.
 
 type Db = TenantDb | TenantTx
 
@@ -212,8 +222,80 @@ export const applySchema = z
     path: ["to"],
   })
 
-/** Self service: apply for leave. */
-export function applyLeaveFor(
+/** Checks dates, overlap, balance and cover, then saves the request. */
+async function createLeave(
+  tx: TenantTx,
+  ctx: Context,
+  userId: string,
+  input: z.infer<typeof applySchema>,
+  /** Set when HR enters it: saved as approved. */
+  decidedById?: string,
+) {
+  const own = !decidedById
+  const [person] = await loadPeople(tx, { userId })
+  if (!person)
+    throw new ActionError(
+      own ? "You are not on the HR records." : "This person is not on HR.",
+    )
+  if (input.from.slice(0, 4) !== input.to.slice(0, 4))
+    throw new ActionError(
+      "Leave can't cross into the next year. Send two requests.",
+    )
+  const days = countWorkingDays(
+    input.from,
+    input.to,
+    await holidayDates(tx, input.from, input.to),
+  )
+  if (days <= 0) throw new ActionError("These dates have no working days.")
+  const overlap = await tx.leaveRequest.findFirst({
+    where: {
+      userId,
+      status: { in: ["PENDING", "APPROVED"] },
+      fromDate: { lte: dateOf(input.to) },
+      toDate: { gte: dateOf(input.from) },
+    },
+    select: { id: true },
+  })
+  if (overlap)
+    throw new ActionError(
+      `${own ? "You already have" : "They already have"} leave on some of these days.`,
+    )
+  if (input.type !== "Unpaid") {
+    const b = (await balancesFor(tx, userId, input.from.slice(0, 4))).find(
+      (x) => x.type === input.type,
+    )!
+    const left = b.left - b.pending
+    if (days > left)
+      throw new ActionError(
+        `Only ${Math.max(0, left)} ${input.type.toLowerCase()} days left. Choose Unpaid for the rest.`,
+      )
+  }
+  if (input.coverUserId) {
+    const cover = await loadPeople(tx, { userId: input.coverUserId })
+    if (!cover.length || input.coverUserId === userId)
+      throw new ActionError("Choose someone else to cover the classes.")
+  }
+  const row = await tx.leaveRequest.create({
+    data: {
+      tenantId: ctx.tenantId,
+      userId,
+      type: typeEnum[input.type],
+      fromDate: dateOf(input.from),
+      toDate: dateOf(input.to),
+      days,
+      reason: input.reason,
+      coverUserId: input.coverUserId ?? null,
+      ...(decidedById
+        ? { status: "APPROVED" as const, decidedById, decidedAt: new Date() }
+        : {}),
+    },
+    select: { id: true },
+  })
+  return { id: row.id, days, name: person.name }
+}
+
+/** Self service: apply for leave. HR gets a notice in the portal. */
+export async function applyLeaveFor(
   ctx: Context,
   raw: unknown,
 ): Promise<ActionResult<{ id: string; days: number }>> {
@@ -232,61 +314,224 @@ export function applyLeaveFor(
     },
     async ({ tx }, input) => {
       const userId = ctx.viewer!.membershipId
-      const [me] = await loadPeople(tx, { userId })
-      if (!me) throw new ActionError("You are not on the HR records.")
-      if (input.from.slice(0, 4) !== input.to.slice(0, 4))
-        throw new ActionError(
-          "Leave can't cross into the next year. Send two requests.",
-        )
-      const days = countWorkingDays(
-        input.from,
-        input.to,
-        await holidayDates(tx, input.from, input.to),
-      )
-      if (days <= 0) throw new ActionError("These dates have no working days.")
-      const overlap = await tx.leaveRequest.findFirst({
-        where: {
-          userId,
-          status: { in: ["PENDING", "APPROVED"] },
-          fromDate: { lte: dateOf(input.to) },
-          toDate: { gte: dateOf(input.from) },
-        },
-        select: { id: true },
+      const r = await createLeave(tx, ctx, userId, input)
+      await notifyUsers(tx, {
+        userIds: (await hrDesk(tx)).filter((id) => id !== userId),
+        type: "Leave",
+        title: `${r.name} asked for ${input.type.toLowerCase()} leave`,
+        detail: `${input.from} to ${input.to} (${r.days} day${r.days === 1 ? "" : "s"}) — ${input.reason}`,
+        link: "/admin/hr/leave",
+        channels: ["Portal"],
+        source: "Leave",
+        sourceId: r.id,
       })
-      if (overlap)
-        throw new ActionError("You already have leave on some of these days.")
-      if (input.type !== "Unpaid") {
-        const b = (await balancesFor(tx, userId, input.from.slice(0, 4))).find(
-          (x) => x.type === input.type,
-        )!
-        const left = b.left - b.pending
-        if (days > left)
-          throw new ActionError(
-            `Only ${Math.max(0, left)} ${input.type.toLowerCase()} days left. Choose Unpaid for the rest.`,
-          )
-      }
-      if (input.coverUserId) {
-        const cover = await loadPeople(tx, { userId: input.coverUserId })
-        if (!cover.length || input.coverUserId === userId)
-          throw new ActionError("Choose someone else to cover your classes.")
-      }
-      const row = await tx.leaveRequest.create({
-        data: {
-          tenantId: ctx.tenantId,
-          userId,
-          type: typeEnum[input.type],
-          fromDate: dateOf(input.from),
-          toDate: dateOf(input.to),
-          days,
-          reason: input.reason,
-          coverUserId: input.coverUserId ?? null,
-        },
-        select: { id: true },
-      })
-      return { id: row.id, days }
+      return { id: r.id, days: r.days }
     },
     raw,
   )
+}
+
+const hrWrite = {
+  module: "hr" as const,
+  permission: { module: "staff" as const, level: "full" as const },
+}
+
+export const recordSchema = z.intersection(
+  applySchema,
+  z.object({ userId: z.string().min(1, "Choose a person.") }),
+)
+
+/**
+ * HR enters leave for someone else, already approved: a phone call from
+ * someone sick, or staff without a login. Never for themselves.
+ */
+export async function recordLeaveFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string; days: number }>> {
+  const r = await runAction(
+    ctx,
+    {
+      ...hrWrite,
+      input: recordSchema,
+      audit: (input, r: { id: string; days: number; outbox: string[] }) => ({
+        action: "create",
+        module: "staff",
+        recordType: "leave_request",
+        recordId: r.id,
+        summary: `${input.type} leave entered by HR: ${input.from} to ${input.to} (${r.days} days)`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const me = ctx.viewer!.membershipId
+      if (input.userId === me)
+        throw new ActionError(
+          "Use Request leave for your own leave; someone else decides it.",
+        )
+      const row = await createLeave(tx, ctx, input.userId, input, me)
+      const outbox = await notifyUsers(tx, {
+        userIds: [input.userId],
+        type: "Leave",
+        title: `HR entered ${input.type.toLowerCase()} leave for you`,
+        detail: `${input.from} to ${input.to} — ${input.reason}`,
+        link: (await ownHrLinks(tx, [input.userId]))(input.userId),
+        channels: ["Portal", "Email"],
+        source: "Leave",
+        sourceId: row.id,
+      })
+      outbox.push(
+        ...(await tellCover(tx, {
+          id: row.id,
+          coverUserId: input.coverUserId ?? null,
+          from: input.from,
+          to: input.to,
+          name: row.name,
+        })),
+      )
+      return { id: row.id, days: row.days, outbox }
+    },
+    raw,
+  )
+  if (!r.ok) return r
+  await deliverAfterCommit(ctx.tenantId, r.data.outbox)
+  return { ok: true, data: { id: r.data.id, days: r.data.days } }
+}
+
+/** Tells the person covering the classes that they do. */
+async function tellCover(
+  tx: TenantTx,
+  leave: {
+    id: string
+    coverUserId: string | null
+    from: string
+    to: string
+    name: string
+  },
+): Promise<string[]> {
+  if (!leave.coverUserId) return []
+  return notifyUsers(tx, {
+    userIds: [leave.coverUserId],
+    type: "Class",
+    title: `You cover ${leave.name}'s classes`,
+    detail: `${leave.from} to ${leave.to}. The classes are on your Today page and timetable.`,
+    link: "/trainer/timetable",
+    channels: ["Portal", "Email"],
+    source: "Leave",
+    sourceId: leave.id,
+  })
+}
+
+export const endSchema = z.object({
+  id: z.string().min(1),
+  /** The last day they are really away; empty cancels the whole leave. */
+  lastDay: z.iso.date("Enter a valid date.").or(z.literal("")),
+  note: z.string().trim().min(5, "Say why (at least 5 characters).").max(255),
+})
+
+/**
+ * HR cancels approved leave, or ends it early when someone is back sooner,
+ * also once it has started. The unused days go back to the balance.
+ */
+export async function endLeaveFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  const r = await runAction(
+    ctx,
+    {
+      ...hrWrite,
+      input: endSchema,
+      audit: (input) => ({
+        action: "update",
+        module: "staff",
+        recordType: "leave_request",
+        recordId: input.id,
+        summary: `Approved leave ${input.lastDay ? `ended early on ${input.lastDay}` : "cancelled"}: ${input.note}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const leave = await tx.leaveRequest.findFirst({
+        where: { id: input.id },
+        select: {
+          id: true,
+          userId: true,
+          status: true,
+          fromDate: true,
+          toDate: true,
+          coverUserId: true,
+          user: { select: { name: true } },
+        },
+      })
+      if (!leave) throw new ActionError("This request no longer exists.")
+      if (leave.userId === ctx.viewer!.membershipId)
+        throw new ActionError(
+          "You can't change your own leave. Ask an admin or someone else in HR.",
+        )
+      if (leave.status !== "APPROVED")
+        throw new ActionError("Only approved leave can be changed here.")
+      const from = isoDay(leave.fromDate)
+      const to = isoDay(leave.toDate)
+      if (input.lastDay && (input.lastDay < from || input.lastDay >= to))
+        throw new ActionError(
+          "The last day must be inside the leave and before its end.",
+          { lastDay: [`Choose a day from ${from}, before ${to}.`] },
+        )
+      const days = input.lastDay
+        ? countWorkingDays(
+            from,
+            input.lastDay,
+            await holidayDates(tx, from, input.lastDay),
+          )
+        : 0
+      if (input.lastDay && !days)
+        throw new ActionError(
+          "No working days would be left. Cancel the whole leave instead.",
+        )
+      await tx.leaveRequest.update({
+        where: { id: leave.id },
+        data: {
+          ...(input.lastDay
+            ? { toDate: dateOf(input.lastDay), days }
+            : { status: "CANCELLED" as const }),
+          decidedById: ctx.viewer!.membershipId,
+          decidedAt: new Date(),
+          decisionNote: input.note,
+        },
+      })
+      const outbox = await notifyUsers(tx, {
+        userIds: [leave.userId],
+        type: "Leave",
+        title: input.lastDay
+          ? `Your leave now ends on ${input.lastDay}`
+          : "Your leave was cancelled by HR",
+        detail: `${from} to ${to} — ${input.note}`,
+        link: (await ownHrLinks(tx, [leave.userId]))(leave.userId),
+        channels: ["Portal", "Email"],
+        source: "Leave",
+        sourceId: leave.id,
+      })
+      if (leave.coverUserId)
+        outbox.push(
+          ...(await notifyUsers(tx, {
+            userIds: [leave.coverUserId],
+            type: "Class",
+            title: `You no longer cover all of ${leave.user.name}'s classes`,
+            detail: input.lastDay
+              ? `Their leave now ends on ${input.lastDay}.`
+              : `Their leave from ${from} to ${to} was cancelled.`,
+            link: "/trainer/timetable",
+            channels: ["Portal", "Email"],
+            source: "Leave",
+            sourceId: leave.id,
+          })),
+        )
+      return { id: leave.id, outbox }
+    },
+    raw,
+  )
+  if (!r.ok) return r
+  await deliverAfterCommit(ctx.tenantId, r.data.outbox)
+  return { ok: true, data: { id: r.data.id } }
 }
 
 export const decideSchema = z.object({
@@ -329,6 +574,8 @@ export async function decideLeaveFor(
           type: true,
           fromDate: true,
           toDate: true,
+          coverUserId: true,
+          user: { select: { name: true } },
         },
       })
       if (!leave) throw new ActionError("This request no longer exists.")
@@ -358,6 +605,16 @@ export async function decideLeaveFor(
         source: "Leave",
         sourceId: leave.id,
       })
+      if (input.status === "APPROVED")
+        outbox.push(
+          ...(await tellCover(tx, {
+            id: leave.id,
+            coverUserId: leave.coverUserId,
+            from: isoDay(leave.fromDate),
+            to: isoDay(leave.toDate),
+            name: leave.user.name,
+          })),
+        )
       return { id: leave.id, outbox }
     },
     raw,
@@ -406,37 +663,64 @@ export function cancelLeaveFor(
   )
 }
 
+/** The day until which a person's pay counts: their last day, else the contract's end. */
+export const paidUntil = (p: Pick<Employee, "left" | "contractEnd">) =>
+  p.left ?? p.contractEnd
+
 /**
- * Approved unpaid leave days that fall in a month, per user. Leave that runs
- * into the next month is split: each month's payroll takes its own days.
+ * Working days of a month that are not paid, per user: approved unpaid leave,
+ * and days marked absent (a half day counts 0.5). Leave that runs into the
+ * next month is split; an absent mark on approved leave is not counted again.
  */
-export async function unpaidDaysIn(db: Db, month: string) {
+export async function daysOffIn(db: Db, month: string, people: Employee[]) {
   const first = monthStart(month)
   const last = monthEnd(month)
-  const [rows, holidays] = await Promise.all([
+  const [leave, marks, holidays] = await Promise.all([
     db.leaveRequest.findMany({
       where: {
-        type: "UNPAID",
         status: "APPROVED",
         fromDate: { lte: dateOf(last) },
         toDate: { gte: dateOf(first) },
       },
-      select: { userId: true, fromDate: true, toDate: true },
+      select: { userId: true, type: true, fromDate: true, toDate: true },
+    }),
+    db.staffAttendance.findMany({
+      where: {
+        date: { gte: dateOf(first), lte: dateOf(last) },
+        status: { in: ["ABSENT", "HALF_DAY"] },
+      },
+      select: { userId: true, date: true, status: true },
     }),
     holidayDates(db, first, last),
   ])
-  const days = new Map<string, number>()
-  for (const r of rows) {
-    const from = isoDay(r.fromDate)
-    const to = isoDay(r.toDate)
-    const n = countWorkingDays(
-      from < first ? first : from,
-      to > last ? last : to,
-      holidays,
-    )
-    days.set(r.userId, (days.get(r.userId) ?? 0) + n)
+  const off = new Set(holidays)
+  const result = new Map<string, { unpaid: number; absent: number }>()
+  for (const p of people) {
+    const from = p.joined > first ? p.joined : first
+    const end = paidUntil(p)
+    const to = end && end < last ? end : last
+    const works = (d: string) =>
+      d >= from && d <= to && weekdayIndex(d) !== 6 && !off.has(d)
+    const unpaid = new Set<string>()
+    const onLeave = new Set<string>()
+    for (const l of leave) {
+      if (l.userId !== p.id) continue
+      const end = isoDay(l.toDate)
+      for (let d = isoDay(l.fromDate); d <= end; d = addDays(d, 1)) {
+        if (!works(d)) continue
+        onLeave.add(d)
+        if (l.type === "UNPAID") unpaid.add(d)
+      }
+    }
+    let absent = 0
+    for (const m of marks) {
+      const d = isoDay(m.date)
+      if (m.userId === p.id && works(d) && !onLeave.has(d))
+        absent += m.status === "ABSENT" ? 1 : 0.5
+    }
+    result.set(p.id, { unpaid: unpaid.size, absent })
   }
-  return days
+  return result
 }
 
 /** Holiday dates this year and next, so the request form can count days. */

@@ -11,7 +11,7 @@ import { campusToday } from "@/lib/time"
 import { getContext } from "@/server/context/context"
 import { canDo } from "@/server/guards/guards"
 import { emailReady } from "@/server/integrations/email"
-import { payrollRun } from "@/server/modules/hr/payroll"
+import { ARREAR_MONTHS, payrollRun } from "@/server/modules/hr/payroll"
 
 const isMonth = (m: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m)
 
@@ -39,7 +39,7 @@ async function Content({ params }: { params: Promise<{ month: string }> }) {
       </div>
       <PageHeader
         title={`Payroll · ${monthName(month)}`}
-        description={`Salary plus contract allowances; full-time trainers get extra pay above ${TEACHING_LOAD} h; visiting trainers are paid hours × rate (10% withholding). Unpaid leave is deducted at salary ÷ ${SALARY_DAYS} per day; someone who joined during the month is paid from their joining date.`}
+        description={`Salary plus contract allowances; full-time trainers get extra pay above ${TEACHING_LOAD} h; visiting trainers are paid hours × rate (10% withholding). Unpaid leave and absent days are deducted at salary ÷ ${SALARY_DAYS} per day, a half day at half of that; someone who joined or left during the month is paid for the days they worked. Changes to the last ${ARREAR_MONTHS} paid months are settled here.`}
       />
       <PayrollRunView
         month={month}
@@ -50,6 +50,8 @@ async function Content({ params }: { params: Promise<{ month: string }> }) {
         canPrepare={canPrepare}
         canPay={canPay}
         emailOn={emailReady()}
+        ended={run?.ended ?? []}
+        ownRun={run?.ownRun ?? false}
       />
     </>
   )

@@ -3,6 +3,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { SectionTitle } from "@/components/shared/info-list"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatusBadge } from "@/components/shared/status-badge"
+import { SurveyActions } from "@/components/lms/survey-actions"
 import { SurveyBuilder } from "@/components/lms/survey-builder"
 import { SurveyResults } from "@/components/lms/survey-results"
 import { Suspense } from "react"
@@ -27,8 +28,9 @@ async function Builder() {
 
 async function Surveys() {
   const ctx = await getContext()
-  const [surveys, canDelete] = await Promise.all([
+  const [surveys, audiences, canDelete] = await Promise.all([
     listSurveys(ctx),
+    surveyAudiences(ctx),
     canAdminDelete(ctx, "lessons"),
   ])
   if (!surveys.length)
@@ -46,7 +48,7 @@ async function Surveys() {
           <CardContent className="grid gap-4">
             <SectionTitle
               title={s.title}
-              description={`${s.audience} · ${s.responses.length} response(s) · closes ${formatDate(s.closes)}`}
+              description={`${s.audience} · ${s.responses.length} response(s) · ${s.status === "Open" ? `closes ${formatDate(s.closes)}` : "closed"}`}
               action={
                 <span className="flex items-center gap-1.5">
                   {s.anonymous && (
@@ -55,6 +57,19 @@ async function Surveys() {
                   <StatusBadge
                     status={s.status}
                     tone={s.status === "Open" ? "success" : "neutral"}
+                  />
+                  <SurveyActions
+                    survey={{
+                      id: s.id,
+                      title: s.title,
+                      audience: { value: s.audienceValue, label: s.audience },
+                      anonymous: s.anonymous,
+                      closes: s.closes,
+                      questions: s.questions,
+                      answered: s.responses.length > 0,
+                    }}
+                    open={s.status === "Open"}
+                    audiences={audiences}
                   />
                   {canDelete && (
                     <DeleteButton

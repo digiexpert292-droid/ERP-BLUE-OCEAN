@@ -12,7 +12,13 @@ import {
   type StaffMark,
 } from "@/lib/hr-rules"
 import type { TenantSettings } from "@/lib/tenancy"
-import { addDays, campusClock, campusInstant, campusToday } from "@/lib/time"
+import {
+  addDays,
+  campusClock,
+  campusInstant,
+  campusToday,
+  weekdayIndex,
+} from "@/lib/time"
 import {
   ActionError,
   runAction,
@@ -20,7 +26,7 @@ import {
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import type { TenantDb, TenantTx } from "@/server/db/tenant-scope"
-import { requirePermission } from "@/server/guards/guards"
+import { isAdmin, requirePermission } from "@/server/guards/guards"
 import { dateOf, isoDay, loadPeople } from "./people"
 import { runSelfAction } from "./self"
 
@@ -176,6 +182,9 @@ export type MonthRow = {
   /** Trainers only: COMPLETED class-session hours. */
   hoursTaught?: number
   days: Record<string, StaffMark>
+  /** Saved check-in and check-out per day, for the correction form. */
+  times: Record<string, { in?: string; out?: string }>
+  isSelf: boolean
 }
 
 /** Each person's month: marks per day and totals. Needs "staff" view. */
@@ -184,21 +193,63 @@ export async function attendanceMonth(
   month: string,
 ): Promise<MonthRow[]> {
   await requirePermission(ctx, "staff", "view")
-  return monthRows(ctx.db, month)
+  const rows = await monthRows(ctx.db, month)
+  return rows.map((r) => ({
+    ...r,
+    isSelf: r.userId === ctx.viewer?.membershipId,
+  }))
 }
 
+/**
+ * The register of a month. Days nobody marked show a holiday or approved
+ * leave where there is one. People who left are listed for their last month.
+ */
 export async function monthRows(db: Db, month: string): Promise<MonthRow[]> {
-  const [people, rows, taught] = await Promise.all([
-    loadPeople(db),
+  const first = monthStart(month)
+  const today = campusToday()
+  const last = monthEnd(month) < today ? monthEnd(month) : today
+  const [everyone, rows, taught, leave, holidayRows] = await Promise.all([
+    loadPeople(db, { on: monthEnd(month), left: true }),
     db.staffAttendance.findMany({
       where: {
         date: { gte: dateOf(monthStart(month)), lte: dateOf(monthEnd(month)) },
       },
     }),
     hoursTaught(db, month),
+    db.leaveRequest.findMany({
+      where: {
+        status: "APPROVED",
+        fromDate: { lte: dateOf(monthEnd(month)) },
+        toDate: { gte: dateOf(first) },
+      },
+      select: { userId: true, fromDate: true, toDate: true },
+    }),
+    db.holiday.findMany({
+      where: { date: { gte: dateOf(first), lte: dateOf(monthEnd(month)) } },
+      select: { date: true },
+    }),
   ])
+  const holidays = new Set(holidayRows.map((h) => isoDay(h.date)))
+  const people = everyone.filter(
+    (p) =>
+      p.joined <= monthEnd(month) &&
+      (p.status !== "Inactive" || (p.left && p.left >= first)),
+  )
   return people.map((p) => {
     const mine = rows.filter((r) => r.userId === p.id)
+    const days: Record<string, StaffMark> = Object.fromEntries(
+      mine.map((r) => [isoDay(r.date), markLabel[r.status]!]),
+    )
+    const away = leave.filter((l) => l.userId === p.id)
+    for (let d = first; d <= last; d = addDays(d, 1)) {
+      if (days[d] || d < p.joined || (p.left && d > p.left)) continue
+      if (holidays.has(d)) days[d] = "Holiday"
+      else if (
+        weekdayIndex(d) !== 6 &&
+        away.some((l) => isoDay(l.fromDate) <= d && isoDay(l.toDate) >= d)
+      )
+        days[d] = "On leave"
+    }
     const count = (s: string) => mine.filter((r) => r.status === s).length
     return {
       userId: p.id,
@@ -210,7 +261,7 @@ export async function monthRows(db: Db, month: string): Promise<MonthRow[]> {
       present: count("PRESENT") + count("HALF_DAY"),
       late: count("LATE"),
       absent: count("ABSENT"),
-      onLeave: count("ON_LEAVE"),
+      onLeave: Object.values(days).filter((m) => m === "On leave").length,
       hoursWorked: Math.round(
         mine.reduce(
           (n, r) =>
@@ -220,9 +271,14 @@ export async function monthRows(db: Db, month: string): Promise<MonthRow[]> {
         ),
       ),
       hoursTaught: p.kind === "Trainer" ? (taught.get(p.id) ?? 0) : undefined,
-      days: Object.fromEntries(
-        mine.map((r) => [isoDay(r.date), markLabel[r.status]!]),
+      days,
+      times: Object.fromEntries(
+        mine.map((r) => [
+          isoDay(r.date),
+          { in: r.checkIn ?? undefined, out: r.checkOut ?? undefined },
+        ]),
       ),
+      isSelf: false,
     }
   })
 }
@@ -363,7 +419,10 @@ export const correctionSchema = z.object({
     .max(255),
 })
 
-/** HR corrects one person's day. Needs "staff" full; the note is required. */
+/**
+ * HR corrects one person's day, today or earlier. Needs "staff" full; the note
+ * is required. Absent days cost pay, so only an admin corrects their own.
+ */
 export function correctAttendanceFor(
   ctx: Context,
   raw: unknown,
@@ -399,8 +458,21 @@ export function correctAttendanceFor(
         throw new ActionError("Check-out must be after check-in.")
       if (input.date > campusToday())
         throw new ActionError("You can't correct a day in the future.")
-      const [person] = await loadPeople(tx, { userId: input.userId })
-      if (!person) throw new ActionError("This person is not on HR.")
+      if (input.userId === ctx.viewer!.membershipId && !isAdmin(ctx))
+        throw new ActionError(
+          "You can't correct your own attendance. Ask an admin to do it.",
+        )
+      const [person] = await loadPeople(tx, {
+        userId: input.userId,
+        left: true,
+      })
+      if (!person || (person.status === "Inactive" && !person.left))
+        throw new ActionError("This person is not on HR.")
+      if (
+        input.date < person.joined ||
+        (person.left && input.date > person.left)
+      )
+        throw new ActionError("This person was not working here on that day.")
       const data = {
         checkIn: checkIn ?? null,
         checkOut: checkOut ?? null,

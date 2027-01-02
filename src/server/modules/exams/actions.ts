@@ -4,7 +4,11 @@ import type { ResultStatus } from "@/lib/exam-rules"
 import type { ActionResult } from "@/server/actions/define-action"
 import { getContext } from "@/server/context/context"
 import { cancelExamFor, saveExamFor } from "./exams"
-import { saveExternalFor, setExternalStatusFor } from "./external"
+import {
+  deleteExternalFor,
+  saveExternalFor,
+  setExternalStatusFor,
+} from "./external"
 import { saveGradeRulesFor } from "./grades"
 import { saveExamMarksFor } from "./marks"
 import {
@@ -20,9 +24,14 @@ export async function saveGradeRules(
   return saveGradeRulesFor(await getContext(), raw)
 }
 
-export async function saveExam(
-  raw: unknown,
-): Promise<ActionResult<{ id: string; created: boolean; title: string }>> {
+export async function saveExam(raw: unknown): Promise<
+  ActionResult<{
+    id: string
+    created: boolean
+    title: string
+    change: string | null
+  }>
+> {
   return saveExamFor(await getContext(), raw)
 }
 
@@ -66,6 +75,10 @@ export async function saveExternal(
   raw: unknown,
 ): Promise<ActionResult<{ id: string; created: boolean }>> {
   return saveExternalFor(await getContext(), raw)
+}
+
+export async function deleteExternal(raw: unknown) {
+  return deleteExternalFor(await getContext(), raw)
 }
 
 export async function setExternalStatus(

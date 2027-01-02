@@ -4,6 +4,7 @@ import { Prisma } from "@/generated/prisma/client"
 import {
   ATTENDANCE_MIN,
   awardFor,
+  designOf,
   type CertificateTemplate,
   type Check,
 } from "@/lib/exam-rules"
@@ -17,6 +18,7 @@ import {
 import type { Context } from "@/server/context/context"
 import { requirePermission } from "@/server/guards/guards"
 import { nextId } from "@/server/ids/next-id"
+import { notifyCertificate } from "@/server/modules/comms/exam-notices"
 import { studentResults } from "@/server/modules/exams/transcripts"
 import { gradeRulesFor } from "@/server/modules/exams/grades"
 import { studentFees } from "@/server/modules/fees/stats"
@@ -53,6 +55,7 @@ type Place = {
     id: string
     code: string
     course: {
+      id: string
       name: string
       credits: number
       units: unknown
@@ -70,6 +73,7 @@ const placeSelect = {
       code: true,
       course: {
         select: {
+          id: true,
           name: true,
           credits: true,
           units: true,
@@ -83,12 +87,35 @@ const placeSelect = {
 async function candidateFor(ctx: Context, p: Place): Promise<Candidate> {
   const units = p.batch.course.units as string[]
   const [all, rules, att, fees, issued] = await Promise.all([
-    studentResults(ctx, p.studentId),
+    studentResults(ctx, p.studentId, p.batch.course.id),
     gradeRulesFor(ctx.db),
-    studentAttendance(ctx, p.studentId),
+    ctx.db.enrolment
+      .findMany({
+        where: {
+          ...seated,
+          studentId: p.studentId,
+          batch: { courseId: p.batch.course.id },
+        },
+        select: { batchId: true },
+      })
+      .then((rows) =>
+        studentAttendance(
+          ctx,
+          p.studentId,
+          rows.map((r) => r.batchId),
+        ),
+      ),
     studentFees(ctx, p.studentId).catch(() => null),
     ctx.db.certificate.findMany({
-      where: { studentId: p.studentId, status: "VALID" },
+      where: {
+        studentId: p.studentId,
+        status: "VALID",
+        // A certificate belongs to one course; another course can have its own.
+        OR: [
+          { batch: { courseId: p.batch.course.id } },
+          { batchId: null, course: p.batch.course.name },
+        ],
+      },
       select: { templateId: true, number: true },
     }),
   ])
@@ -128,6 +155,13 @@ async function candidateFor(ctx: Context, p: Place): Promise<Candidate> {
     issued: Object.fromEntries(issued.map((c) => [c.templateId, c.number])),
   }
 }
+
+/** While valid: one certificate per template, student and course. */
+export const validKeyOf = (
+  templateId: string,
+  studentId: string,
+  courseId: string,
+) => `${templateId}:${studentId}:${courseId}`
 
 export function eligible(t: CertificateTemplate, c: Candidate) {
   return (
@@ -174,6 +208,8 @@ export async function issueView(ctx: Context) {
 
 export const issueSchema = z.object({
   templateId: z.string().min(1),
+  /** The batch the certificate is for; the student's latest when left out. */
+  batchId: z.string().min(1).optional(),
   studentIds: z.array(z.string().min(1)).min(1).max(200),
 })
 
@@ -193,7 +229,7 @@ export async function issueCertificatesFor(
   const parsed = issueSchema.safeParse(raw)
   if (!parsed.success)
     return { ok: false, error: "Please check the highlighted fields." }
-  const { templateId, studentIds } = parsed.data
+  const { templateId, batchId, studentIds } = parsed.data
   try {
     await requirePermission(ctx, "certificates", "full")
   } catch {
@@ -208,12 +244,15 @@ export async function issueCertificatesFor(
   const out: IssueOutcome = { issued: [], skipped: [] }
   for (const studentId of [...new Set(studentIds)]) {
     const place = await ctx.db.enrolment.findFirst({
-      where: { ...seated, studentId },
+      where: { ...seated, studentId, ...(batchId ? { batchId } : {}) },
       orderBy: { enrolledOn: "desc" },
       select: placeSelect,
     })
     if (!place) {
-      out.skipped.push({ studentId, reason: "Not enrolled" })
+      out.skipped.push({
+        studentId,
+        reason: batchId ? "Not on this batch" : "Not enrolled",
+      })
       continue
     }
     const c = await candidateFor(ctx, place)
@@ -262,9 +301,14 @@ export async function issueCertificatesFor(
               studentName: c.name,
               course: c.course,
               award: c.award,
+              design: designOf(template, c.credits || undefined),
               issuedOn: new Date(`${campusToday()}T00:00:00Z`),
               issuedById: ctx.viewer!.membershipId,
-              validKey: `${templateId}:${studentId}`,
+              validKey: validKeyOf(
+                templateId,
+                studentId,
+                place.batch.course.id,
+              ),
             },
           })
           return { id: row.id, number }
@@ -279,8 +323,10 @@ export async function issueCertificatesFor(
       },
       {},
     )
-    if (r.ok) out.issued.push({ studentId, number: r.data.number })
-    else out.skipped.push({ studentId, reason: r.error })
+    if (r.ok) {
+      out.issued.push({ studentId, number: r.data.number })
+      await notifyCertificate(ctx, r.data.number, "issued")
+    } else out.skipped.push({ studentId, reason: r.error })
   }
   return { ok: true, data: out }
 }

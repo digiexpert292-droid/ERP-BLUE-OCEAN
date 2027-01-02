@@ -293,6 +293,16 @@ const trainerNav: NavGroup[] = [
       { title: "Marks", href: "/trainer/marks", icon: ClipboardList },
       { title: "Gradebook", href: "/trainer/gradebook", icon: Sheet },
       {
+        title: "Exams",
+        href: "/trainer/exams",
+        icon: ClipboardCheck,
+        items: [
+          { title: "Exam schedule", href: "/trainer/exams" },
+          { title: "Exam marks", href: "/trainer/exams/marks" },
+          { title: "Exam results", href: "/trainer/exams/results" },
+        ],
+      },
+      {
         title: "Lesson plans",
         href: "/trainer/lesson-plans",
         icon: ListChecks,
@@ -308,6 +318,9 @@ const trainerNav: NavGroup[] = [
         href: "/trainer/announcements",
         icon: Megaphone,
       },
+      { title: "Events", href: "/trainer/events", icon: PartyPopper },
+      { title: "Messages", href: "/trainer/messages", icon: MessagesSquare },
+      { title: "Help", href: "/trainer/help", icon: LifeBuoy },
       { title: "Leave & pay", href: "/trainer/leave-pay", icon: Wallet },
       { title: "My profile", href: "/trainer/profile", icon: UserRound },
     ],
@@ -359,7 +372,9 @@ const parentNav: NavGroup[] = [
     label: "Institute",
     items: [
       { title: "Announcements", href: "/parent/circulars", icon: Megaphone },
+      { title: "Events", href: "/parent/events", icon: PartyPopper },
       { title: "Messages", href: "/parent/messages", icon: MessageSquare },
+      { title: "Help", href: "/parent/help", icon: LifeBuoy },
     ],
   },
 ]

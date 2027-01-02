@@ -7,6 +7,10 @@ import { ActionError, runAction } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
 import { canDo, requirePermission } from "@/server/guards/guards"
+import {
+  notifyMarksReviewed,
+  notifyMarksSent,
+} from "@/server/modules/comms/learning-notices"
 import { syncGradeItem } from "./gradebook"
 import { assertBatchWork, assessmentScope, mayDo } from "./scope"
 
@@ -51,6 +55,8 @@ export type MarkSheet = {
   by?: string
   rows: MarkRow[]
   canEdit: boolean
+  /** The batch has finished; its marks stay on the list, after the others. */
+  finished: boolean
 }
 
 /** Names of the staff members with these user ids. */
@@ -72,11 +78,12 @@ async function sheetsFor(
 ): Promise<MarkSheet[]> {
   const [batches, mayEnter] = await Promise.all([
     ctx.db.batch.findMany({
-      where: { ...where, status: { not: "COMPLETED" } },
+      where,
       orderBy: { code: "asc" },
       select: {
         id: true,
         code: true,
+        status: true,
         course: { select: { units: true } },
         enrolments: {
           where: seated,
@@ -97,7 +104,12 @@ async function sheetsFor(
     ctx.db,
     batches.flatMap((b) => b.markSheets.map((s) => s.enteredById)),
   )
-  return batches.flatMap((b) =>
+  // Finished batches come last.
+  const order = [
+    ...batches.filter((b) => b.status !== "COMPLETED"),
+    ...batches.filter((b) => b.status === "COMPLETED"),
+  ]
+  return order.flatMap((b) =>
     (b.course.units as string[])
       .filter((u) => !unit || u === unit)
       .map((u) => {
@@ -120,10 +132,11 @@ async function sheetsFor(
               studentNo: student.studentNo,
               score: mark?.score ?? null,
               feedback: mark?.feedback ?? "",
-              grade: mark ? gradeFor(mark.score) : undefined,
+              grade: mark?.score != null ? gradeFor(mark.score) : undefined,
             }
           }),
           canEdit: mayEnter && OPEN.includes(status),
+          finished: b.status === "COMPLETED",
         }
       }),
   )
@@ -166,12 +179,60 @@ export async function marksApprovals(ctx: Context): Promise<MarksApproval[]> {
     where: { status: "SENT_FOR_APPROVAL" },
     orderBy: { updatedAt: "asc" },
     include: {
-      batch: { select: { code: true } },
+      batch: {
+        select: {
+          code: true,
+          enrolments: { where: seated, select: { studentId: true } },
+        },
+      },
       marks: {
+        where: { score: { not: null } },
         include: { student: { select: { name: true } } },
         orderBy: { student: { name: "asc" } },
       },
     },
+  })
+  const names = await staffNames(
+    ctx.db,
+    rows.map((s) => s.enteredById),
+  )
+  return rows.map((s) => {
+    // Marks of a student who left stay on the sheet but are not reviewed.
+    const here = new Set(s.batch.enrolments.map((e) => e.studentId))
+    const marks = s.marks.filter((m) => here.has(m.studentId))
+    return {
+      id: s.id,
+      batch: s.batch.code,
+      unit: s.unit,
+      by: (s.enteredById && names.get(s.enteredById)) || "Staff",
+      date: campusClock(s.updatedAt).date,
+      students: marks.length,
+      rows: marks.map((m) => ({
+        name: m.student.name,
+        score: m.score!,
+        grade: gradeFor(m.score!),
+        feedback: m.feedback ?? "",
+      })),
+    }
+  })
+}
+
+export type ApprovedSheet = {
+  id: string
+  batch: string
+  unit: string
+  by: string
+  date: string
+}
+
+/** Approved sheets, newest first, which full access may reopen. */
+export async function approvedSheets(ctx: Context): Promise<ApprovedSheet[]> {
+  if (!(await canDo(ctx, "assessments", "full"))) return []
+  const rows = await ctx.db.unitMarkSheet.findMany({
+    where: { status: "APPROVED" },
+    orderBy: { updatedAt: "desc" },
+    take: 200,
+    include: { batch: { select: { code: true } } },
   })
   const names = await staffNames(
     ctx.db,
@@ -183,13 +244,6 @@ export async function marksApprovals(ctx: Context): Promise<MarksApproval[]> {
     unit: s.unit,
     by: (s.enteredById && names.get(s.enteredById)) || "Staff",
     date: campusClock(s.updatedAt).date,
-    students: s.marks.length,
-    rows: s.marks.map((m) => ({
-      name: m.student.name,
-      score: m.score,
-      grade: gradeFor(m.score),
-      feedback: m.feedback ?? "",
-    })),
   }))
 }
 
@@ -252,15 +306,18 @@ async function writeMarks(
     (await tx.unitMarkSheet.create({
       data: { ...key, tenantId: ctx.tenantId },
     }))
-  await tx.unitMark.deleteMany({ where: { sheetId: sheet.id } })
-  const marked = input.rows.filter((r) => r.score !== null)
-  if (marked.length)
+  // Only the students on the form: marks of someone who left the batch stay.
+  await tx.unitMark.deleteMany({
+    where: { sheetId: sheet.id, studentId: { in: ids } },
+  })
+  const filled = input.rows.filter((r) => r.score !== null || r.feedback)
+  if (filled.length)
     await tx.unitMark.createMany({
-      data: marked.map((r) => ({
+      data: filled.map((r) => ({
         tenantId: ctx.tenantId,
         sheetId: sheet.id,
         studentId: r.studentId,
-        score: r.score!,
+        score: r.score,
         feedback: r.feedback || null,
       })),
     })
@@ -300,8 +357,8 @@ export function saveMarksFor(ctx: Context, raw: unknown) {
  * Saves and sends the sheet: to the coordinator for a trainer, approved
  * straight away for full-access staff. Every student needs a mark.
  */
-export function sendMarksFor(ctx: Context, raw: unknown) {
-  return runAction(
+export async function sendMarksFor(ctx: Context, raw: unknown) {
+  const result = await runAction(
     ctx,
     {
       input: marksSchema,
@@ -340,6 +397,9 @@ export function sendMarksFor(ctx: Context, raw: unknown) {
     },
     raw,
   )
+  if (result.ok && result.data.status === "Sent for approval")
+    await notifyMarksSent(ctx, result.data.id)
+  return result
 }
 
 const reviewAudit =
@@ -353,8 +413,8 @@ const reviewAudit =
   })
 
 /** The coordinator approves a sent sheet (Call 6). */
-export function approveMarksFor(ctx: Context, raw: unknown) {
-  return runAction(
+export async function approveMarksFor(ctx: Context, raw: unknown) {
+  const result = await runAction(
     ctx,
     {
       input: z.object({ sheetId: z.string().min(1) }),
@@ -375,15 +435,17 @@ export function approveMarksFor(ctx: Context, raw: unknown) {
         data: { status: "APPROVED", reviewNote: null },
       })
       await syncGradeItem(tx, { kind: "UNIT_MARKS", sourceId: s.id })
-      return { unit: s.unit, batch: s.batch.code }
+      return { id: s.id, unit: s.unit, batch: s.batch.code }
     },
     raw,
   )
+  if (result.ok) await notifyMarksReviewed(ctx, result.data.id)
+  return result
 }
 
 /** The coordinator returns a sent sheet, or reopens an approved one, with a note. */
-export function returnMarksFor(ctx: Context, raw: unknown) {
-  return runAction(
+export async function returnMarksFor(ctx: Context, raw: unknown) {
+  const result = await runAction(
     ctx,
     {
       input: z.object({
@@ -412,8 +474,10 @@ export function returnMarksFor(ctx: Context, raw: unknown) {
       })
       // A reopened sheet leaves the gradebook until it is approved again.
       await syncGradeItem(tx, { kind: "UNIT_MARKS", sourceId: s.id })
-      return { unit: s.unit, batch: s.batch.code }
+      return { id: s.id, unit: s.unit, batch: s.batch.code }
     },
     raw,
   )
+  if (result.ok) await notifyMarksReviewed(ctx, result.data.id)
+  return result
 }

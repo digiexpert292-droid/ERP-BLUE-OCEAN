@@ -141,6 +141,7 @@ export function MarksEntry({
             <span className="text-sm font-medium">{s.unit}</span>
             <span className="flex items-center gap-2 text-xs text-muted-foreground">
               {s.batch}
+              {s.finished && " (finished)"}
               <StatusBadge status={s.status} tone={statusTone[s.status]} />
             </span>
           </button>

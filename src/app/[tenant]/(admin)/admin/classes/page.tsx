@@ -42,13 +42,19 @@ async function Classes() {
     topic: s.topic,
     trainer: s.trainers.join(", "),
     room: s.room,
-    status: s.status,
+    status:
+      s.status === "Completed" && !s.marked && s.students > 0
+        ? "No attendance"
+        : s.status,
     joinUrl: s.joinUrl,
   }))
   const weekStart = startOfWeek(today)
   const thisWeek = sessions.filter(
     (s) => s.date >= weekStart && s.date <= addDays(weekStart, 6),
   )
+  const unmarked = thisWeek.filter(
+    (s) => s.status === "Completed" && !s.marked && s.students > 0,
+  ).length
   const past = sessions.filter((s) => s.date <= today)
 
   return (
@@ -72,7 +78,12 @@ async function Classes() {
           )}
           icon={CheckCircle2}
           tone="ocean"
-          hint={`of ${thisWeek.length}`}
+          hint={[
+            `of ${thisWeek.length}`,
+            unmarked && `${unmarked} without attendance`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         />
         <StatCard
           label="Cancelled (4 weeks)"

@@ -55,8 +55,13 @@ export function PayslipView({
               ? `${slip.hours} h`
               : slip.daysWorked !== undefined
                 ? `${slip.daysWorked}${slip.late ? ` (${slip.late} late)` : ""}`
-                : slip.from
-                  ? `From ${formatDate(slip.from)}`
+                : slip.from || slip.to
+                  ? [
+                      slip.from && `From ${formatDate(slip.from)}`,
+                      slip.to && `Until ${formatDate(slip.to)}`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
                   : "Full month",
           ],
         ].map(([label, value]) => (

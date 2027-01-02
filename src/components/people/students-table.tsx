@@ -122,8 +122,8 @@ function columnsFor(canEnrol: boolean): ColumnDef<StudentRow>[] {
       ),
       meta: { label: "Attendance" },
       cell: ({ getValue }) => {
-        const v = getValue<number>()
-        if (v === 0) return <span className="text-muted-foreground">—</span>
+        const v = getValue<number | null>()
+        if (v === null) return <span className="text-muted-foreground">—</span>
         return (
           <div className="flex items-center gap-2">
             <div className="h-1.5 w-14 overflow-hidden rounded-full bg-muted">

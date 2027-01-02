@@ -23,6 +23,9 @@ export type ClassRow = {
   joinUrl: string | null
 }
 
+/** A class that is over, with students, and nobody marked. */
+const NO_ATTENDANCE = "No attendance"
+
 const columns: ColumnDef<ClassRow>[] = [
   {
     accessorKey: "date",
@@ -78,7 +81,15 @@ const columns: ColumnDef<ClassRow>[] = [
     accessorKey: "status",
     header: "Status",
     filterFn: "equalsString",
-    cell: ({ getValue }) => <StatusBadge status={getValue<string>()} />,
+    cell: ({ getValue }) => {
+      const status = getValue<string>()
+      return (
+        <StatusBadge
+          status={status}
+          tone={status === NO_ATTENDANCE ? "warning" : undefined}
+        />
+      )
+    },
   },
   {
     id: "join",
@@ -124,7 +135,13 @@ export function ClassesTable({
         {
           columnId: "status",
           title: "Statuses",
-          options: ["Scheduled", "Live", "Completed", "Cancelled"],
+          options: [
+            "Scheduled",
+            "Live",
+            "Completed",
+            NO_ATTENDANCE,
+            "Cancelled",
+          ],
         },
       ]}
       exportFileName="classes"

@@ -320,7 +320,11 @@ describe("payroll", () => {
       ok: false,
     })
     must(await preparePayrollFor(hr.ctx, { month: MONTH }))
-    must(await approvePayrollFor(hr.ctx, { month: MONTH }))
+    // HR is on this payroll too, so an admin approves it.
+    expect(await approvePayrollFor(hr.ctx, { month: MONTH })).toMatchObject({
+      ok: false,
+    })
+    must(await approvePayrollFor(admin, { month: MONTH }))
     const paidOn = campusToday()
     expect(
       await markPayrollPaidFor(hr.ctx, { month: MONTH, paidOn }),

@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
-import { CalendarPlus, Check, X } from "lucide-react"
+import { CalendarPlus, CalendarX2, Check, UserPlus, X } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { ChoiceField } from "@/components/shared/choice-field"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
@@ -41,6 +42,8 @@ import {
   applyLeave,
   cancelLeave,
   decideLeave,
+  endLeave,
+  recordLeave,
 } from "@/server/modules/hr/actions"
 import type { LeaveBalance, LeaveRow } from "@/server/modules/hr/leave"
 
@@ -53,7 +56,8 @@ type View = LeaveStatus | "All"
 
 /**
  * Leave requests. The desk (`canDecide`) approves or rejects; anyone on HR
- * (`balances` set) requests their own leave and cancels it. `self` shows
+ * (`balances` set) requests their own leave and cancels it. The desk also
+ * enters leave for others (`people`) and ends approved leave. `self` shows
  * only the viewer's own requests (trainer portal).
  */
 export function LeaveManager({
@@ -65,6 +69,7 @@ export function LeaveManager({
   isTrainer,
   canDecide,
   self,
+  people = [],
 }: {
   rows: LeaveRow[]
   /** The viewer's own balances; null when they are not on HR. */
@@ -75,6 +80,13 @@ export function LeaveManager({
   isTrainer: boolean
   canDecide: boolean
   self?: boolean
+  /** People the desk can enter leave for, with the days they have left. */
+  people?: {
+    id: string
+    name: string
+    isTrainer: boolean
+    left: Record<string, number>
+  }[]
 }) {
   const router = useRouter()
   const [busy, start] = useTransition()
@@ -86,6 +98,11 @@ export function LeaveManager({
     approve: boolean
   } | null>(null)
   const [note, setNote] = useState("")
+  /** The person HR enters leave for; "" means the viewer's own request. */
+  const [forId, setForId] = useState("")
+  const other = people.find((p) => p.id === forId)
+  const [ending, setEnding] = useState<LeaveRow | null>(null)
+  const [lastDay, setLastDay] = useState("")
   const [d, setD] = useState({
     type: "Casual" as LeaveType,
     from: today,
@@ -94,6 +111,7 @@ export function LeaveManager({
     cover: "",
   })
   const left = (type: LeaveType) => {
+    if (other) return other.left[type] ?? 0
     const b = balances?.find((x) => x.type === type)
     return b ? b.left - b.pending : 0
   }
@@ -110,22 +128,28 @@ export function LeaveManager({
 
   function submit() {
     start(async () => {
-      const r = await applyLeave({
+      const values = {
         type: d.type,
         from: d.from,
         to: d.to,
         reason: d.reason,
         coverUserId: d.cover,
-      })
+      }
+      const r = other
+        ? await recordLeave({ ...values, userId: other.id })
+        : await applyLeave(values)
       if (!r.ok) {
         toast.error(r.error)
         return
       }
-      done("Leave request sent", () => {
-        setOpen(false)
-        setView("Pending")
-        setD({ ...d, reason: "", cover: "" })
-      })
+      done(
+        other ? `Leave saved for ${other.name}` : "Leave request sent",
+        () => {
+          setOpen(false)
+          setView(other ? "Approved" : "Pending")
+          setD({ ...d, reason: "", cover: "" })
+        },
+      )
     })
   }
 
@@ -149,6 +173,33 @@ export function LeaveManager({
         },
       )
     })
+  }
+
+  function end() {
+    if (!ending) return
+    start(async () => {
+      const r = await endLeave({ id: ending.id, lastDay, note: note.trim() })
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      done(
+        lastDay
+          ? `Leave now ends on ${formatDate(lastDay)}`
+          : `Leave cancelled for ${ending.name}`,
+        () => {
+          setEnding(null)
+          setNote("")
+          setLastDay("")
+        },
+      )
+    })
+  }
+
+  function openFor(id: string) {
+    setForId(id)
+    setD({ ...d, cover: "" })
+    setOpen(true)
   }
 
   function cancel(row: LeaveRow) {
@@ -184,8 +235,13 @@ export function LeaveManager({
         </Tabs>
         <div className="flex gap-2">
           {rows.length > 0 && <ViewToggle view={layout} onChange={setLayout} />}
+          {canDecide && !self && people.length > 0 && (
+            <Button variant="outline" onClick={() => openFor(people[0]!.id)}>
+              <UserPlus /> Enter leave for someone
+            </Button>
+          )}
           {balances && (
-            <Button onClick={() => setOpen(true)}>
+            <Button onClick={() => openFor("")}>
               <CalendarPlus /> Request leave
             </Button>
           )}
@@ -256,6 +312,19 @@ export function LeaveManager({
                     Cancel request
                   </Button>
                 )}
+                {canDecide && !self && !r.isOwn && r.status === "Approved" && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setNote("")
+                      setLastDay("")
+                      setEnding(r)
+                    }}
+                  >
+                    <CalendarX2 /> End or cancel
+                  </Button>
+                )}
                 {canDecide && !self && r.isOwn && r.status === "Pending" && (
                   <p className="self-center text-xs text-muted-foreground">
                     Someone else must decide your own leave.
@@ -291,13 +360,28 @@ export function LeaveManager({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Request leave</DialogTitle>
+            <DialogTitle>
+              {other ? "Enter leave for someone" : "Request leave"}
+            </DialogTitle>
             <DialogDescription>
               Sundays and holidays are not counted.
-              {isTrainer && " Trainers can name who covers their classes."}
+              {other
+                ? " It is saved as approved and they are notified."
+                : isTrainer && " Trainers can name who covers their classes."}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 sm:grid-cols-2">
+            {other && (
+              <div className="sm:col-span-2">
+                <ChoiceField
+                  id="lv-person"
+                  label="Person"
+                  value={forId}
+                  options={people.map((p) => ({ value: p.id, label: p.name }))}
+                  onChange={(id) => openFor(id)}
+                />
+              </div>
+            )}
             <Field className="sm:col-span-2">
               <FieldLabel htmlFor="lv-type">Type</FieldLabel>
               <Select
@@ -354,25 +438,29 @@ export function LeaveManager({
               {days > allowed &&
                 ` — only ${allowed} ${d.type.toLowerCase()} days left; choose Unpaid for the rest`}
             </p>
-            {isTrainer && covers.length > 0 && (
+            {(other ? other.isTrainer : isTrainer) && covers.length > 0 && (
               <Field className="sm:col-span-2">
                 <FieldLabel htmlFor="lv-cover">
                   Class cover (optional)
                 </FieldLabel>
                 <Select
                   value={d.cover}
-                  items={covers.map((t) => ({ value: t.id, label: t.name }))}
+                  items={covers
+                    .filter((t) => t.id !== forId)
+                    .map((t) => ({ value: t.id, label: t.name }))}
                   onValueChange={(v) => v && setD({ ...d, cover: v })}
                 >
                   <SelectTrigger id="lv-cover" className="w-full">
                     <SelectValue placeholder="Who takes your classes?" />
                   </SelectTrigger>
                   <SelectContent>
-                    {covers.map((t) => (
-                      <SelectItem key={t.id} value={t.id}>
-                        {t.name}
-                      </SelectItem>
-                    ))}
+                    {covers
+                      .filter((t) => t.id !== forId)
+                      .map((t) => (
+                        <SelectItem key={t.id} value={t.id}>
+                          {t.name}
+                        </SelectItem>
+                      ))}
                   </SelectContent>
                 </Select>
                 <FieldDescription>
@@ -395,7 +483,58 @@ export function LeaveManager({
               Cancel
             </Button>
             <Button disabled={!valid || busy} onClick={submit}>
-              Send request
+              {other ? "Save leave" : "Send request"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!ending} onOpenChange={(o) => !o && setEnding(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>End or cancel leave for {ending?.name}</DialogTitle>
+            <DialogDescription>
+              {ending && `${ending.type} · ${range(ending.from, ending.to)}. `}
+              Unused days go back to their balance, and they are notified.
+            </DialogDescription>
+          </DialogHeader>
+          {ending && ending.from < ending.to && (
+            <Field>
+              <FieldLabel htmlFor="lv-last">
+                Last day they are really away (optional)
+              </FieldLabel>
+              <Input
+                id="lv-last"
+                type="date"
+                min={ending.from}
+                max={ending.to}
+                value={lastDay}
+                onChange={(e) => setLastDay(e.target.value)}
+              />
+              <FieldDescription>
+                Leave empty to cancel the whole leave.
+              </FieldDescription>
+            </Field>
+          )}
+          <Field>
+            <FieldLabel htmlFor="lv-end-note">Reason (required)</FieldLabel>
+            <Textarea
+              id="lv-end-note"
+              rows={2}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </Field>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEnding(null)}>
+              Close
+            </Button>
+            <Button
+              variant={lastDay ? "default" : "destructive"}
+              disabled={busy || note.trim().length < 5}
+              onClick={end}
+            >
+              {lastDay ? "End leave early" : "Cancel whole leave"}
             </Button>
           </DialogFooter>
         </DialogContent>

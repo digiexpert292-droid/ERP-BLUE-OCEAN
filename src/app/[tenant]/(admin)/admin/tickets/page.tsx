@@ -5,14 +5,23 @@ import { Card, CardContent } from "@/components/ui/card"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { StatCard } from "@/components/shared/stat-card"
-import { TicketsTable } from "@/components/communication/tickets"
+import {
+  MyTickets,
+  NewTicket,
+  TicketsTable,
+} from "@/components/communication/tickets"
 import { getContext } from "@/server/context/context"
+import { canDo } from "@/server/guards/guards"
 import { listTickets } from "@/server/modules/comms/tickets"
 
 export const metadata: Metadata = { title: "Support tickets" }
 
 async function Content() {
-  const tickets = await listTickets(await getContext())
+  const ctx = await getContext()
+  const tickets = await listTickets(ctx)
+  // Staff off the desk raise and follow only their own.
+  if (!(await canDo(ctx, "students", "full")))
+    return <MyTickets initial={tickets} />
   const open = tickets.filter((t) => t.status !== "Resolved")
   return (
     <>
@@ -43,7 +52,10 @@ async function Content() {
         />
       </div>
       <Card className="gap-0 py-0">
-        <CardContent className="p-4">
+        <CardContent className="grid gap-3 p-4">
+          <div className="flex justify-end">
+            <NewTicket />
+          </div>
           <TicketsTable data={tickets} />
         </CardContent>
       </Card>
@@ -56,7 +68,7 @@ export default function TicketsPage() {
     <>
       <PageHeader
         title="Support tickets"
-        description="Help requests from students, trainers and parents."
+        description="Help requests from students, trainers, parents and staff."
       />
       <Suspense fallback={<DetailSkeleton />}>
         <Content />

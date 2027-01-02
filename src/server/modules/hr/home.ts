@@ -2,6 +2,7 @@ import "server-only"
 import { z } from "zod"
 import type { ContractRow } from "@/lib/hr-rules"
 import { addDays, campusToday } from "@/lib/time"
+import { adminDelete } from "@/server/actions/admin-delete"
 import {
   ActionError,
   runAction,
@@ -10,6 +11,7 @@ import {
 import type { Context } from "@/server/context/context"
 import { canDo, requirePermission } from "@/server/guards/guards"
 import { parseKey, type ParsedKey } from "@/server/storage/rules"
+import { deleteFile } from "@/server/storage/storage"
 import { listContracts } from "./contracts"
 import { dateOf, isoDay, loadPeople } from "./people"
 import { payrollRuns, type RunSummary } from "./payroll"
@@ -249,6 +251,75 @@ export function uploadStaffDocumentFor(
     },
     raw,
   )
+}
+
+export const documentDecisionSchema = z.object({
+  id: z.string().min(1),
+  status: z.enum(["VERIFIED", "REJECTED"]),
+})
+
+const ofPerson = {
+  OR: [{ staffId: { not: null } }, { trainerId: { not: null } }],
+}
+
+/** HR marks a staff document checked, or rejected. Needs "staff" full. */
+export function decideStaffDocumentFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  return runAction(
+    ctx,
+    {
+      input: documentDecisionSchema,
+      module: "hr",
+      permission: { module: "staff", level: "full" },
+      audit: (input, r: { id: string; title: string }) => ({
+        action: "update",
+        module: "staff",
+        recordType: "document",
+        recordId: r.id,
+        summary: `Staff document ${input.status === "VERIFIED" ? "verified" : "rejected"}: ${r.title}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const doc = await tx.document.findFirst({
+        where: { id: input.id, ...ofPerson },
+        select: { id: true, title: true },
+      })
+      if (!doc) throw new ActionError("This document no longer exists.")
+      await tx.document.update({
+        where: { id: doc.id },
+        data: { status: input.status },
+      })
+      return doc
+    },
+    raw,
+  )
+}
+
+/** Deletes a staff document and its file. Admins only. */
+export async function deleteStaffDocumentFor(ctx: Context, raw: unknown) {
+  let key = ""
+  const r = await adminDelete(
+    {
+      module: "hr",
+      permission: "staff",
+      recordType: "document",
+      what: "Staff document",
+    },
+    async ({ tx }, id) => {
+      const doc = await tx.document.findFirst({
+        where: { id, ...ofPerson },
+        select: { title: true, fileUrl: true },
+      })
+      if (!doc) throw new ActionError("This document no longer exists.")
+      await tx.document.delete({ where: { id } })
+      key = doc.fileUrl
+      return doc.title
+    },
+  )(ctx, raw)
+  if (r.ok && key) await deleteFile(key)
+  return r
 }
 
 /**

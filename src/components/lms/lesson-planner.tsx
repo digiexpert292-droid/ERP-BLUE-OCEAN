@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { useUnsavedWarning } from "@/lib/use-unsaved-warning"
 import { SectionTitle } from "@/components/shared/info-list"
 
 export type PlanRow = {
@@ -34,6 +35,7 @@ export function LessonPlanner({
   plans: initial,
   syllabus,
   weeks,
+  thisWeek,
   canEdit,
 }: {
   batches: { id: string; code: string; courseId: string }[]
@@ -41,6 +43,8 @@ export function LessonPlanner({
   /** courseId → units with topics */
   syllabus: Record<string, { unit: string; topics: string[] }[]>
   weeks: { start: string; label: string }[]
+  /** Start of the week the planner opens on. */
+  thisWeek: string
   /** Trainer switch "Add lessons and upload materials". */
   canEdit: boolean
 }) {
@@ -48,7 +52,10 @@ export function LessonPlanner({
   const [pending, start] = useTransition()
   const [plans, setPlans] = useState(initial)
   const [batchId, setBatchId] = useState(batches[0]?.id ?? "")
-  const [week, setWeek] = useState(weeks.at(-1)?.start ?? "")
+  const [week, setWeek] = useState(thisWeek)
+  /** Plans changed since they were last saved, as "batch|week". */
+  const [unsaved, setUnsaved] = useState<string[]>([])
+  useUnsavedWarning(unsaved.length > 0)
   const batch = batches.find((b) => b.id === batchId)
   if (!batch)
     return (
@@ -59,12 +66,19 @@ export function LessonPlanner({
   const units = syllabus[batch.courseId] ?? []
   const plan = plans.find((p) => p.batchId === batchId && p.weekStart === week)
 
-  const savePlan = (next: PlanRow) =>
+  const keyOf = (p: { batchId: string; weekStart: string }) =>
+    `${p.batchId}|${p.weekStart}`
+  const isUnsaved = unsaved.includes(`${batchId}|${week}`)
+  const savePlan = (next: PlanRow) => {
     setPlans((all) =>
       all.some((p) => p.id === next.id)
         ? all.map((p) => (p.id === next.id ? next : p))
         : [...all, next],
     )
+    setUnsaved((all) =>
+      all.includes(keyOf(next)) ? all : [...all, keyOf(next)],
+    )
+  }
   const togglePlanned = (topic: string) => {
     const base = plan ?? {
       id: `plan-${batchId}-${week}`,
@@ -179,7 +193,10 @@ export function LessonPlanner({
         </Card>
         <Card className="h-fit">
           <CardContent className="grid gap-3">
-            <SectionTitle title="This week's plan" />
+            <SectionTitle
+              title={week === thisWeek ? "This week's plan" : "Plan"}
+              description={weeks.find((w) => w.start === week)?.label}
+            />
             {plan?.topics.length ? (
               <ul className="grid gap-1.5">
                 {plan.topics.map((t) => {
@@ -233,6 +250,11 @@ export function LessonPlanner({
                 onChange={(e) => savePlan({ ...plan, notes: e.target.value })}
               />
             )}
+            {isUnsaved && (
+              <p role="status" className="text-sm text-warning">
+                Changes not saved yet.
+              </p>
+            )}
             <Button
               className="w-fit"
               disabled={!canEdit || !plan || pending}
@@ -247,6 +269,7 @@ export function LessonPlanner({
                     notes: plan.notes,
                   })
                   if (!r.ok) return void toast.error(r.error)
+                  setUnsaved((all) => all.filter((k) => k !== keyOf(plan)))
                   toast.success("Lesson plan saved", {
                     description: "Your coordinator sees the coverage.",
                   })

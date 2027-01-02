@@ -5,9 +5,17 @@ import { TranscriptView } from "@/components/exams/documents"
 import { formatDate } from "@/lib/time"
 import type { ExamRow } from "@/server/modules/exams/exams"
 import type { Transcript } from "@/server/modules/exams/transcripts"
-import type { UnitResult } from "@/lib/exam-rules"
+import { sittingName, type UnitResult } from "@/lib/exam-rules"
 
-/** One student's results: standing, result card and upcoming exams. */
+/** The exams ahead that this student sits on this course. */
+export const examsFor = (data: Transcript, upcoming: ExamRow[]) =>
+  upcoming.filter(
+    (e) =>
+      data.batches.includes(e.batch) &&
+      (!e.forStudents || e.forStudents.includes(data.student.id)),
+  )
+
+/** One student's results on one course: standing, result card and upcoming exams. */
 export function MyResults({
   data,
   upcoming,
@@ -49,7 +57,7 @@ export function MyResults({
           }
           icon={CalendarClock}
           tone="warning"
-          hint={next ? next.unit : "none scheduled"}
+          hint={next ? sittingName(next) : "none scheduled"}
         />
       </div>
       <div className="grid gap-6 xl:grid-cols-[1fr_320px]">
@@ -65,7 +73,7 @@ export function MyResults({
               {upcoming.map((e) => (
                 <li key={e.id} className="p-4 text-sm">
                   <p className="font-medium">
-                    Unit {e.unitNo}: {e.unit}
+                    Unit {e.unitNo}: {sittingName(e)}
                   </p>
                   <p className="text-muted-foreground">
                     {formatDate(e.date, {

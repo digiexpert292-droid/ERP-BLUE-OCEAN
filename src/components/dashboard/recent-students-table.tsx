@@ -44,13 +44,13 @@ const columns: ColumnDef<StudentRow>[] = [
     ),
     meta: { label: "Attendance" },
     cell: ({ getValue }) => {
-      const v = getValue<number>()
-      if (!v) return <span className="text-muted-foreground">—</span>
+      const v = getValue<number | null>()
+      if (v === null) return <span className="text-muted-foreground">—</span>
       return (
         <span
           className={cn(
             "font-medium tabular-nums",
-            v < 75 && v > 0 && "text-destructive",
+            v < 75 && "text-destructive",
           )}
         >
           {v}%

@@ -16,7 +16,12 @@ import {
   type ActionResult,
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
-import { requireAccessManager, requirePermission } from "@/server/guards/guards"
+import {
+  isAdmin,
+  requireAccessManager,
+  requirePermission,
+} from "@/server/guards/guards"
+import { leavingDate } from "@/server/people/leaving"
 import { officeRole } from "@/server/modules/access/members"
 import {
   assertLoginFree,
@@ -147,6 +152,7 @@ export type StaffProfile = StaffRow & {
     contractEnd: string
     salary: string
     employment: "Active" | "On leave" | "Inactive"
+    leftOn: string
   }
 }
 
@@ -164,6 +170,7 @@ export async function getStaffMember(
       contractEnd: s.contractEnd ? isoDay(s.contractEnd) : "",
       salary: String(Number(s.salary)),
       employment: statusLabel[s.status],
+      leftOn: s.leftOn ? isoDay(s.leftOn) : "",
     },
   }
 }
@@ -260,9 +267,33 @@ export function updateStaffFor(
     async ({ tx }, input) => {
       const member = await tx.staffMember.findFirst({
         where: { id: input.id },
-        select: { id: true, userId: true },
       })
       if (!member) throw new ActionError("This staff member no longer exists.")
+      // With a contract in force, pay and its end date are changed there.
+      const contract =
+        member.userId &&
+        (await tx.contract.findFirst({
+          where: {
+            userId: member.userId,
+            startDate: { lte: new Date(campusToday()) },
+          },
+          select: { id: true },
+        }))
+      const pay = contract
+        ? {}
+        : {
+            salary: Number(input.salary),
+            contractEnd: input.contractEnd ? new Date(input.contractEnd) : null,
+          }
+      if (
+        member.userId === ctx.viewer!.membershipId &&
+        !isAdmin(ctx) &&
+        ((pay.salary !== undefined && pay.salary !== Number(member.salary)) ||
+          input.joined !== isoDay(member.joinedOn))
+      )
+        throw new ActionError(
+          "You can't change your own salary or joining date. Ask an admin to do it.",
+        )
       const email = input.email.toLowerCase()
       if (member.userId)
         await assertLoginFree(tx, email, input.phone, member.userId)
@@ -276,9 +307,9 @@ export function updateStaffFor(
           email,
           phone: input.phone,
           joinedOn: new Date(input.joined),
-          contractEnd: input.contractEnd ? new Date(input.contractEnd) : null,
-          salary: Number(input.salary),
+          ...pay,
           status: fromStatus[input.status],
+          leftOn: leavingDate(input, member),
         },
       })
       if (member.userId)

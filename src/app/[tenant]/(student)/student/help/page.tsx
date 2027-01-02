@@ -12,7 +12,10 @@ import { listTickets } from "@/server/modules/comms/tickets"
 
 export const metadata: Metadata = { title: "Help" }
 
-async function Content() {
+type Props = PageProps<"/[tenant]/student/help">
+
+async function Content({ searchParams }: Props) {
+  const { tab } = await searchParams
   const ctx = await getContext()
   const clock = campusClock(new Date())
   const [tickets, threads, people] = await Promise.all([
@@ -21,7 +24,7 @@ async function Content() {
     contacts(ctx),
   ])
   return (
-    <Tabs defaultValue="tickets">
+    <Tabs defaultValue={tab === "messages" ? "messages" : "tickets"}>
       <TabsList className="mb-4">
         <TabsTrigger value="tickets" className="px-3">
           Support tickets
@@ -44,7 +47,7 @@ async function Content() {
   )
 }
 
-export default function StudentHelpPage() {
+export default function StudentHelpPage(props: Props) {
   return (
     <>
       <PageHeader
@@ -52,7 +55,7 @@ export default function StudentHelpPage() {
         description="Raise a support ticket or message your trainer and the front desk."
       />
       <Suspense fallback={<DetailSkeleton />}>
-        <Content />
+        <Content {...props} />
       </Suspense>
     </>
   )

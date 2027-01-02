@@ -62,10 +62,31 @@ const statusFromDb = {
 const channelsOf = (v: unknown): Channel[] =>
   Array.isArray(v) ? (v as Channel[]) : ["Portal"]
 
-/** Login ids of seated students in these batches plus their portal parents. */
+/**
+ * Students who still hold the place. Someone who finished is left out, unless
+ * the whole batch is over and the notice is for that batch.
+ */
+const stillOn = {
+  OR: [
+    { status: { in: ["PENDING_PAYMENT" as const, "ACTIVE" as const] } },
+    {
+      status: "COMPLETED" as const,
+      batch: { status: "COMPLETED" as const },
+    },
+  ],
+}
+
+/** Login ids of these batches' students, their portal parents and the trainers. */
 async function batchPeople(tx: TenantTx, batchIds: string[]) {
+  const trainers = await tx.batchTrainer.findMany({
+    where: {
+      batchId: { in: batchIds },
+      trainer: { user: { status: "ACTIVE" } },
+    },
+    select: { trainer: { select: { userId: true } } },
+  })
   const places = await tx.enrolment.findMany({
-    where: { batchId: { in: batchIds }, status: { not: "CANCELLED" } },
+    where: { batchId: { in: batchIds }, ...stillOn },
     select: {
       student: {
         select: {
@@ -78,10 +99,13 @@ async function batchPeople(tx: TenantTx, batchIds: string[]) {
       },
     },
   })
-  return places.flatMap((p) => [
-    p.student.userId,
-    ...p.student.guardians.map((g) => g.guardian.userId),
-  ])
+  return [
+    ...places.flatMap((p) => [
+      p.student.userId,
+      ...p.student.guardians.map((g) => g.guardian.userId),
+    ]),
+    ...trainers.map((t) => t.trainer.userId),
+  ]
 }
 
 /** The user ids an audience reaches, inside this institute only. */
@@ -105,7 +129,7 @@ export async function resolveAudience(
     )
   } else if (audience.kind === "Course") {
     const batches = await tx.batch.findMany({
-      where: { courseId: audience.value },
+      where: { courseId: audience.value, status: { not: "COMPLETED" } },
       select: { id: true },
     })
     ids = await batchPeople(
@@ -262,17 +286,20 @@ const audienceRoleFor = (role: RoleKey) =>
  */
 async function audienceMatch(ctx: Context) {
   const viewer = ctx.viewer!
-  const seat = { status: { not: "CANCELLED" as const } }
+  const select = {
+    batchId: true,
+    batch: { select: { courseId: true, status: true } },
+  } as const
   const places =
     viewer.role === "student"
       ? await ctx.db.enrolment.findMany({
-          where: { ...seat, student: { userId: viewer.membershipId } },
-          select: { batchId: true, batch: { select: { courseId: true } } },
+          where: { ...stillOn, student: { userId: viewer.membershipId } },
+          select,
         })
       : viewer.role === "parent"
         ? await ctx.db.enrolment.findMany({
             where: {
-              ...seat,
+              ...stillOn,
               student: {
                 guardians: {
                   some: {
@@ -282,9 +309,14 @@ async function audienceMatch(ctx: Context) {
                 },
               },
             },
-            select: { batchId: true, batch: { select: { courseId: true } } },
+            select,
           })
-        : []
+        : viewer.role === "trainer"
+          ? await ctx.db.batchTrainer.findMany({
+              where: { trainer: { userId: viewer.membershipId } },
+              select,
+            })
+          : []
   return [
     { audience: "EVERYONE" as const },
     { audience: "ROLE" as const, audienceRef: audienceRoleFor(viewer.role) },
@@ -294,7 +326,11 @@ async function audienceMatch(ctx: Context) {
     },
     {
       audience: "COURSE" as const,
-      audienceRef: { in: places.map((p) => p.batch.courseId) },
+      audienceRef: {
+        in: places
+          .filter((p) => p.batch.status !== "COMPLETED")
+          .map((p) => p.batch.courseId),
+      },
     },
   ]
 }
@@ -443,7 +479,7 @@ export async function saveAnnouncementFor(
 ): Promise<ActionResult<Saved>> {
   const result = await runAction<
     typeof saveSchema,
-    Saved & { outbox: string[] }
+    Saved & { outbox: string[]; edited?: boolean }
   >(
     ctx,
     {
@@ -456,7 +492,7 @@ export async function saveAnnouncementFor(
         module: "announcements",
         recordType: "announcement",
         recordId: r.id,
-        summary: `${r.status === "Sent" ? "Sent" : r.status === "Scheduled" ? "Scheduled" : "Saved draft"} announcement “${input.title}”`,
+        summary: `${r.edited ? "Edited sent" : r.status === "Sent" ? "Sent" : r.status === "Scheduled" ? "Scheduled" : "Saved draft"} announcement “${input.title}”`,
       }),
     },
     async ({ tx }, input) => {
@@ -519,8 +555,25 @@ export async function saveAnnouncementFor(
         if (!current)
           throw new ActionError("This announcement no longer exists.")
         if (!desk && current.authorId !== me) throw new AccessError("FORBIDDEN")
-        if (current.status === "SENT")
-          throw new ActionError("A sent announcement cannot be edited.")
+        if (current.status === "SENT") {
+          // Only the wording and the pin: who got it, and how, stays. Nobody
+          // is told again; the notice in their portal shows the new words.
+          if (input.body.length < 10)
+            throw new ActionError("Write a message of at least 10 characters.")
+          await tx.announcement.update({
+            where: { id: current.id },
+            data: {
+              title: input.title,
+              body: input.body,
+              pinned: input.pinned,
+            },
+          })
+          await tx.notification.updateMany({
+            where: { link: { endsWith: marker(current.id) } },
+            data: { title: input.title, detail: input.body.slice(0, 200) },
+          })
+          return { id: current.id, status: "Sent", outbox: [], edited: true }
+        }
         await tx.announcement.update({ where: { id: current.id }, data })
         id = current.id
       } else {
@@ -548,7 +601,10 @@ export async function saveAnnouncementFor(
   return { ok: true, data: { id: result.data.id, status: result.data.status } }
 }
 
-/** Deletes an announcement that has not gone out yet (a draft or scheduled one). */
+/**
+ * Deletes an announcement. One already sent also disappears from everyone's
+ * portal; an email that went out cannot be called back.
+ */
 export function deleteAnnouncementFor(
   ctx: Context,
   raw: unknown,
@@ -564,7 +620,7 @@ export function deleteAnnouncementFor(
         module: "announcements",
         recordType: "announcement",
         recordId: input.id,
-        summary: `Deleted unsent announcement “${r.title}”`,
+        summary: `Deleted announcement “${r.title}”`,
       }),
     },
     async ({ tx }, input) => {
@@ -576,8 +632,9 @@ export function deleteAnnouncementFor(
       const desk = await canDo(ctx, "announcements", "full")
       if (!desk && current.authorId !== ctx.viewer!.membershipId)
         throw new AccessError("FORBIDDEN")
-      if (current.status === "SENT")
-        throw new ActionError("A sent announcement cannot be deleted.")
+      await tx.notification.deleteMany({
+        where: { link: { endsWith: marker(current.id) } },
+      })
       await tx.announcement.delete({ where: { id: current.id } })
       return { id: current.id, title: current.title }
     },

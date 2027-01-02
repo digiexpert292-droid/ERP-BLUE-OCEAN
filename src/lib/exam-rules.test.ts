@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { averageScore, awardFor, type UnitResult } from "./exam-rules"
+import {
+  averageScore,
+  awardFor,
+  bestResults,
+  type UnitResult,
+} from "./exam-rules"
 
 const unit = (score: number, p: Partial<UnitResult> = {}): UnitResult => ({
   unit: `Unit ${score}`,
@@ -48,5 +53,37 @@ describe("exam rules", () => {
       average: 75,
       award: "Merit",
     })
+  })
+})
+
+describe("bestResults", () => {
+  const r = (over: object) => ({
+    courseId: "c1",
+    unit: "U1",
+    unitNo: 1,
+    assessment: "",
+    coursework: 50,
+    exam: 50,
+    score: 50,
+    grade: "Pass",
+    credits: 15,
+    passing: true,
+    status: "Published" as const,
+    published: true,
+    attempt: 1,
+    ...over,
+  })
+
+  it("keeps the best published result of each course and unit", () => {
+    const out = bestResults([
+      r({ passing: false, score: 30 }),
+      r({ attempt: 2, score: 45 }),
+      r({ attempt: 3, published: false, score: 99 }),
+      r({ courseId: "c2", passing: false, score: 20 }),
+    ])
+    expect(out.map((x) => [x.courseId, x.attempt, x.score])).toEqual([
+      ["c1", 2, 45],
+      ["c2", 1, 20],
+    ])
   })
 })

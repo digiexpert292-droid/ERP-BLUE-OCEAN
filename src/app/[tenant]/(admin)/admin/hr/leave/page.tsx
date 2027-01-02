@@ -40,11 +40,26 @@ async function Leave() {
     leaveHolidays(ctx),
     canDo(ctx, "staff", "full"),
   ])
-  const monthly = people.filter((p) => p.payBasis === "Monthly")
-  const [mine, ...balances] = await Promise.all([
+  const [mine, ...all] = await Promise.all([
     me ? leaveBalances(ctx) : null,
-    ...monthly.map((p) => leaveBalances(ctx, p.id)),
+    ...people.map((p) => leaveBalances(ctx, p.id)),
   ])
+  const monthly = people.filter((p) => p.payBasis === "Monthly")
+  const balances = all.filter((_, i) => people[i]!.payBasis === "Monthly")
+  const everyone = people.flatMap((p, i) =>
+    p.id === me?.id
+      ? []
+      : [
+          {
+            id: p.id,
+            name: p.name,
+            isTrainer: p.kind === "Trainer",
+            left: Object.fromEntries(
+              all[i]!.map((b) => [b.type, b.left - b.pending]),
+            ),
+          },
+        ],
+  )
   const year = today.slice(0, 4)
   const approved = rows.filter((l) => l.status === "Approved")
   const away = approved.filter((l) => l.from <= today && l.to >= today)
@@ -90,6 +105,7 @@ async function Leave() {
           today={today}
           isTrainer={me?.kind === "Trainer"}
           canDecide={canDecide}
+          people={everyone}
         />
         <Card className="h-fit gap-0 py-0">
           <div className="border-b p-4">

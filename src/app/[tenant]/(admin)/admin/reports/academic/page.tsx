@@ -23,6 +23,9 @@ import { Suspense } from "react"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { getContext } from "@/server/context/context"
 import { academicReport } from "@/server/modules/exams/stats"
+import { ReportFilters } from "@/components/reports/report-filters"
+import { sittingName } from "@/lib/exam-rules"
+import { reportFilter } from "@/lib/report-period"
 import { formatDate } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
@@ -30,8 +33,18 @@ export const metadata: Metadata = { title: "Academic report" }
 
 const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0)
 
-async function Report() {
-  const report = await academicReport(await getContext())
+type Props = PageProps<"/[tenant]/admin/reports/academic">
+
+async function Report({ searchParams }: Props) {
+  const ctx = await getContext()
+  const filter = reportFilter(await searchParams)
+  const [report, batches] = await Promise.all([
+    academicReport(ctx, filter),
+    ctx.db.batch.findMany({
+      orderBy: { code: "asc" },
+      select: { id: true, code: true },
+    }),
+  ])
   const sheets = report.sheets.map((s) => {
     const rows = s.rows
     return {
@@ -44,7 +57,15 @@ async function Report() {
     }
   })
   const all = sheets.flatMap((s) => s.rows)
-  const grades = report.rules.map((g) => g.grade)
+  // Results keep their grade's name; one renamed since still gets a column.
+  const grades = [
+    ...new Set([
+      ...report.rules.map((g) => g.grade),
+      ...all.map((r) => r.grade),
+    ]),
+  ]
+  const top = [...report.rules].sort((a, b) => b.min - a.min)[0]?.grade
+  const share = (n: number, d: number) => (d ? `${pct(n, d)}%` : "—")
 
   const byProgramme = [...new Set(sheets.map((s) => s.sheet.programme))]
     .map((p) => {
@@ -68,7 +89,7 @@ async function Report() {
 
   const unitRows = sheets.map((s) => ({
     Batch: s.sheet.batch,
-    Unit: `${s.sheet.unitNo}. ${s.sheet.unit}`,
+    Unit: `${s.sheet.unitNo}. ${sittingName(s.sheet)}`,
     Published: s.sheet.publishedOn ?? "",
     Students: s.rows.length,
     "Pass rate %": pct(s.pass, s.rows.length),
@@ -102,6 +123,7 @@ async function Report() {
           />
         }
       />
+      <ReportFilters value={filter} batches={batches} />
       <div id="report" className="grid gap-4">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
@@ -112,19 +134,19 @@ async function Report() {
           />
           <StatCard
             label="Pass rate"
-            value={`${pct(all.filter((r) => r.passing).length, all.length)}%`}
+            value={share(all.filter((r) => r.passing).length, all.length)}
             icon={Percent}
             tone="success"
             hint={`${all.length} unit results`}
           />
           <StatCard
-            label="Distinctions"
-            value={`${pct(all.filter((r) => r.grade === "Distinction").length, all.length)}%`}
+            label={top ? `Top grade (${top})` : "Top grade"}
+            value={share(all.filter((r) => r.grade === top).length, all.length)}
             icon={Award}
           />
           <StatCard
             label="External exam pass rate"
-            value={`${pct(externalPass.length, external.length)}%`}
+            value={share(externalPass.length, external.length)}
             icon={Globe2}
             hint={`${external.length} results`}
           />
@@ -145,7 +167,7 @@ async function Report() {
               series={grades.map((g, i) => ({
                 key: g,
                 label: g,
-                color: `var(--chart-${i + 1})`,
+                color: `var(--chart-${(i % 5) + 1})`,
               }))}
             />
           </CardContent>
@@ -171,6 +193,16 @@ async function Report() {
               </TableRow>
             </TableHeader>
             <TableBody>
+              {!sheets.length && (
+                <TableRow>
+                  <TableCell
+                    colSpan={5 + grades.length}
+                    className="text-center text-muted-foreground"
+                  >
+                    No results published for this choice.
+                  </TableCell>
+                </TableRow>
+              )}
               {sheets.map((s) => {
                 const rate = pct(s.pass, s.rows.length)
                 return (
@@ -178,7 +210,7 @@ async function Report() {
                     <TableCell>
                       <p className="font-medium">{s.sheet.batch}</p>
                       <p className="text-xs text-muted-foreground">
-                        Unit {s.sheet.unitNo}: {s.sheet.unit}
+                        Unit {s.sheet.unitNo}: {sittingName(s.sheet)}
                       </p>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-muted-foreground">
@@ -216,10 +248,10 @@ async function Report() {
   )
 }
 
-export default function AcademicReportPage() {
+export default function AcademicReportPage(props: Props) {
   return (
     <Suspense fallback={<DetailSkeleton />}>
-      <Report />
+      <Report {...props} />
     </Suspense>
   )
 }

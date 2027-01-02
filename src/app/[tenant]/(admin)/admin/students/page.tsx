@@ -21,7 +21,9 @@ async function Students() {
     listStudents(ctx),
     canDo(ctx, "students", "full"),
   ])
-  const low = rows.filter((s) => s.attendance > 0 && s.attendance < 75).length
+  const low = rows.filter(
+    (s) => s.attendance !== null && s.attendance < 75,
+  ).length
   const overdue = rows.filter((r) => r.feeStatus === "Overdue").length
   const programmes = [
     ...new Set(rows.map((r) => r.programme).filter((p) => p !== "—")),

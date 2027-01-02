@@ -18,13 +18,15 @@ import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
 import { AccessError, canDo } from "@/server/guards/guards"
 import { nextId } from "@/server/ids/next-id"
+import { usersWithFull } from "@/server/people/full-access"
 import { deliverAfterCommit, notifyUsers } from "./deliver"
 import { runSelfAction } from "./self-action"
 
 // Support tickets. Anyone signed in raises and follows their own; the desk
 // (students full: admin, coordinator, front desk) sees all, replies, assigns
 // and changes status. A desk reply moves Open to In progress and tells the
-// raiser; any reply on a Resolved ticket reopens it.
+// raiser; any reply on a Resolved ticket reopens it. The desk hears of a new
+// ticket and of the raiser's replies (only the assignee, once there is one).
 
 const statusFromDb = {
   OPEN: "Open",
@@ -54,6 +56,56 @@ const roleOf = (key: string): Ticket["raisedByRole"] =>
       : key === "parent"
         ? "Parent"
         : "Staff"
+
+/** Where each person opens this ticket. */
+function ticketLink(role: string, number: string) {
+  const portal = portalForRole(role as RoleKey)
+  return portal === "admin" ? `/admin/tickets/${number}` : `/${portal}/help`
+}
+
+/** Tells these people about a ticket, each with the link of their own portal. */
+async function tellAbout(
+  ctx: Context,
+  tx: TenantTx,
+  t: { id: string; number: string; subject: string },
+  userIds: string[],
+  title: string,
+  email?: string,
+): Promise<string[]> {
+  const me = ctx.viewer!.membershipId
+  const users = await tx.user.findMany({
+    where: {
+      id: { in: userIds.filter((id) => id !== me) },
+      status: "ACTIVE",
+    },
+    select: { id: true, role: { select: { key: true } } },
+  })
+  const byLink = new Map<string, string[]>()
+  for (const u of users) {
+    const link = ticketLink(u.role.key, t.number)
+    byLink.set(link, [...(byLink.get(link) ?? []), u.id])
+  }
+  const outbox: string[] = []
+  for (const [link, ids] of byLink)
+    outbox.push(
+      ...(await notifyUsers(tx, {
+        userIds: ids,
+        type: "Ticket",
+        title,
+        detail: t.subject,
+        link,
+        channels: email === undefined ? ["Portal"] : ["Portal", "Email"],
+        ...(email === undefined
+          ? {}
+          : {
+              email: { subject: `${t.number}: ${t.subject}`, body: email },
+            }),
+        source: "ticket",
+        sourceId: t.id,
+      })),
+    )
+  return outbox
+}
 
 const isDesk = (ctx: Context) => canDo(ctx, "students", "full")
 
@@ -89,11 +141,17 @@ const toTicket = (t: Row): Ticket => ({
   })),
 })
 
-/** The desk sees every ticket; anyone else only their own. */
-export async function listTickets(ctx: Context): Promise<Ticket[]> {
+/** The desk sees every ticket; anyone else (or with `mine`) only their own. */
+export async function listTickets(
+  ctx: Context,
+  { mine = false }: { mine?: boolean } = {},
+): Promise<Ticket[]> {
   if (!ctx.viewer) return []
   const rows = await ctx.db.ticket.findMany({
-    where: (await isDesk(ctx)) ? {} : { raisedById: ctx.viewer.membershipId },
+    where:
+      !mine && (await isDesk(ctx))
+        ? {}
+        : { raisedById: ctx.viewer.membershipId },
     include,
     orderBy: { updatedAt: "desc" },
   })
@@ -155,8 +213,14 @@ const raiseSchema = z.object({
   body: z.string().trim().min(10, "Tell us a bit more.").max(MESSAGE_MAX),
 })
 
-export function raiseTicketFor(ctx: Context, raw: unknown) {
-  return runSelfAction<typeof raiseSchema, { id: string; number: string }>(
+export async function raiseTicketFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string; number: string }>> {
+  const result = await runSelfAction<
+    typeof raiseSchema,
+    { id: string; number: string; outbox: string[] }
+  >(
     ctx,
     {
       input: raiseSchema,
@@ -185,10 +249,23 @@ export function raiseTicketFor(ctx: Context, raw: unknown) {
           },
         },
       })
-      return { id: t.id, number }
+      const outbox = await tellAbout(
+        ctx,
+        tx,
+        t,
+        await usersWithFull(tx, "students"),
+        `New ticket ${number} from ${ctx.viewer!.name}`,
+      )
+      return { id: t.id, number, outbox }
     },
     raw,
   )
+  if (!result.ok) return result
+  await deliverAfterCommit(ctx.tenantId, result.data.outbox)
+  return {
+    ok: true,
+    data: { id: result.data.id, number: result.data.number },
+  }
 }
 
 async function ticketFor(tx: TenantTx, number: string) {
@@ -200,6 +277,7 @@ async function ticketFor(tx: TenantTx, number: string) {
       subject: true,
       status: true,
       raisedById: true,
+      assigneeId: true,
     },
   })
   if (!t) throw new ActionError("This ticket no longer exists.")
@@ -251,35 +329,22 @@ export async function replyTicketFor(
         where: { id: t.id },
         data: { status, updatedAt: new Date() },
       })
-      let outbox: string[] = []
-      if (fromDesk) {
-        const user = await tx.user.findFirst({
-          where: { id: t.raisedById },
-          select: { role: { select: { key: true } } },
-        })
-        const portal = user
-          ? portalForRole(user.role.key as RoleKey)
-          : undefined
-        outbox = await notifyUsers(tx, {
-          userIds: [t.raisedById],
-          type: "Ticket",
-          title: `Reply on ${t.number}`,
-          detail: t.subject,
-          link:
-            portal === "student"
-              ? "/student/help"
-              : portal === "admin"
-                ? `/admin/tickets/${t.number}`
-                : undefined,
-          channels: ["Portal", "Email"],
-          email: {
-            subject: `${t.number}: ${t.subject}`,
-            body: input.body,
-          },
-          source: "ticket",
-          sourceId: t.id,
-        })
-      }
+      const outbox = fromDesk
+        ? await tellAbout(
+            ctx,
+            tx,
+            t,
+            [t.raisedById],
+            `Reply on ${t.number}`,
+            input.body,
+          )
+        : await tellAbout(
+            ctx,
+            tx,
+            t,
+            t.assigneeId ? [t.assigneeId] : await usersWithFull(tx, "students"),
+            `${ctx.viewer!.name} replied on ${t.number}`,
+          )
       return { number: t.number, status: statusFromDb[status], outbox }
     },
     raw,
@@ -292,18 +357,24 @@ export async function replyTicketFor(
   }
 }
 
-export function updateTicketFor(ctx: Context, raw: unknown) {
-  return runAction(
+const updateSchema = z.object({
+  number: z.string().min(1),
+  status: z.enum(["Open", "In progress", "Waiting", "Resolved"]).optional(),
+  assigneeId: z.string().nullable().optional(),
+  priority: z.enum(["Low", "Normal", "High"]).optional(),
+})
+
+export async function updateTicketFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ number: string }>> {
+  const result = await runAction<
+    typeof updateSchema,
+    { number: string; outbox: string[] }
+  >(
     ctx,
     {
-      input: z.object({
-        number: z.string().min(1),
-        status: z
-          .enum(["Open", "In progress", "Waiting", "Resolved"])
-          .optional(),
-        assigneeId: z.string().nullable().optional(),
-        priority: z.enum(["Low", "Normal", "High"]).optional(),
-      }),
+      input: updateSchema,
       module: "communication",
       permission: { module: "students", level: "full" },
       audit: (input) => ({
@@ -343,8 +414,33 @@ export function updateTicketFor(ctx: Context, raw: unknown) {
             : {}),
         },
       })
-      return { number: t.number }
+      const outbox: string[] = []
+      if (input.assigneeId && input.assigneeId !== t.assigneeId)
+        outbox.push(
+          ...(await tellAbout(
+            ctx,
+            tx,
+            t,
+            [input.assigneeId],
+            `${t.number} was given to you`,
+          )),
+        )
+      if (input.status === "Resolved" && t.status !== "RESOLVED")
+        outbox.push(
+          ...(await tellAbout(
+            ctx,
+            tx,
+            t,
+            [t.raisedById],
+            `${t.number} is resolved`,
+            "Your ticket is marked as resolved. If it is not solved yet, reply on the ticket and it opens again.",
+          )),
+        )
+      return { number: t.number, outbox }
     },
     raw,
   )
+  if (!result.ok) return result
+  await deliverAfterCommit(ctx.tenantId, result.data.outbox)
+  return { ok: true, data: { number: result.data.number } }
 }

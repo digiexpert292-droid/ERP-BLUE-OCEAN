@@ -6,9 +6,21 @@ import { prisma } from "@/server/db/prisma"
 import { localDriver } from "@/server/storage/local"
 import { fileOwners } from "@/server/storage/owners"
 import { readFileFor, setStorageDriver } from "@/server/storage/storage"
-import { lmsWorld, signInStudent, type LmsWorld } from "@/test/lms-fixture"
+import {
+  deleteLessonFor,
+  saveLessonFor,
+  setLessonPublishedFor,
+} from "@/server/modules/lms/content"
+import {
+  lmsWorld,
+  signInStudent,
+  signInTrainer,
+  UNIT_1,
+  type LmsWorld,
+} from "@/test/lms-fixture"
 import {
   deleteFolderFor,
+  deleteMediaFor,
   mediaLibrary,
   saveFolderFor,
   uploadMediaFor,
@@ -79,5 +91,46 @@ describe("media library", () => {
         parentId: sub.ok ? sub.data.id : "",
       }),
     ).toMatchObject({ ok: false })
+  })
+
+  it("lets a lesson use a library file, which then stays", async () => {
+    await uploadMediaFor(world.admin, { folderId, file: file("guide.pdf") })
+    const item = await prisma.mediaItem.findFirstOrThrow()
+    const lesson = await saveLessonFor(world.admin, {
+      courseId: world.computing,
+      module: UNIT_1,
+      title: "Guide",
+      type: "File",
+      fileKey: item.fileKey,
+      fileName: "guide.pdf",
+    })
+    if (!lesson.ok) throw new Error(lesson.error)
+    const s = await signInStudent(world, 1)
+    expect(await readFileFor(s.ctx, item.fileKey, fileOwners)).toBeNull()
+    await setLessonPublishedFor(world.admin, {
+      id: lesson.data.id,
+      published: true,
+    })
+    expect(await readFileFor(s.ctx, item.fileKey, fileOwners)).not.toBeNull()
+    expect((await mediaLibrary(world.admin)).items[0]!.usedIn).toHaveLength(1)
+    expect(await deleteMediaFor(world.admin, { id: item.id })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("uses this file"),
+    })
+    // Deleting the lesson leaves the library's copy.
+    expect(
+      await deleteLessonFor(world.admin, { id: lesson.data.id }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await readFileFor(world.admin, item.fileKey, fileOwners),
+    ).not.toBeNull()
+    expect(await deleteMediaFor(world.admin, { id: item.id })).toMatchObject({
+      ok: true,
+    })
+  })
+
+  it("opens to a trainer only with the lessons switch", async () => {
+    const off = await signInTrainer(world, { "lessons.manage": false })
+    await expect(mediaLibrary(off)).rejects.toThrow()
   })
 })

@@ -16,7 +16,7 @@ import { QuizzesTable } from "@/components/lms/quizzes-table"
 import { campusToday } from "@/lib/time"
 import { getContext } from "@/server/context/context"
 import { quizResults } from "@/server/modules/lms/attempts"
-import { marksApprovals } from "@/server/modules/lms/marks"
+import { approvedSheets, marksApprovals } from "@/server/modules/lms/marks"
 import { listQuestions } from "@/server/modules/lms/questions"
 import {
   approvalItems,
@@ -33,10 +33,11 @@ type Portal = "admin" | "trainer"
 /** Quizzes, question bank and (with full access) the approvals queue. */
 export async function QuizzesBody({ portal }: { portal: Portal }) {
   const ctx = await getContext()
-  const [rows, quizApprovals, marks, canCreate] = await Promise.all([
+  const [rows, quizApprovals, marks, approved, canCreate] = await Promise.all([
     listQuizzes(ctx),
     approvalItems(ctx),
     marksApprovals(ctx),
+    portal === "admin" ? approvedSheets(ctx) : [],
     mayDo(ctx, "quizzes.publish"),
   ])
   const hrefBase = `/${portal}/quizzes`
@@ -108,7 +109,7 @@ export async function QuizzesBody({ portal }: { portal: Portal }) {
       </TabsContent>
       {showApprovals && (
         <TabsContent value="approvals">
-          <ApprovalsQueue items={approvals} />
+          <ApprovalsQueue items={approvals} approved={approved} />
         </TabsContent>
       )}
     </UrlTabs>

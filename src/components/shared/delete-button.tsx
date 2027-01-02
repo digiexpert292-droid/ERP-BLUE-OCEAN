@@ -26,6 +26,8 @@ export function DeleteButton({
   after,
   size = "default",
   label = "Delete",
+  note = "This can't be undone. Records that are already in use can't be deleted.",
+  disabled = false,
 }: {
   /** Kind of record, e.g. "course". */
   what: string
@@ -37,6 +39,9 @@ export function DeleteButton({
   /** "icon" shows only the bin, for a table row. */
   size?: "default" | "sm" | "icon"
   label?: string
+  /** What the person should know before confirming. */
+  note?: string
+  disabled?: boolean
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -62,6 +67,7 @@ export function DeleteButton({
           variant="ghost"
           size="icon-sm"
           aria-label={`${label} ${name}`}
+          disabled={disabled}
           className="text-destructive hover:text-destructive"
           onClick={() => setOpen(true)}
         >
@@ -71,6 +77,7 @@ export function DeleteButton({
         <Button
           variant="outline"
           size={size}
+          disabled={disabled}
           className="text-destructive hover:text-destructive"
           onClick={() => setOpen(true)}
         >
@@ -82,8 +89,7 @@ export function DeleteButton({
           <DialogHeader>
             <DialogTitle>Delete this {what}?</DialogTitle>
             <DialogDescription>
-              {name} will be removed. This can&apos;t be undone. Records that
-              are already in use can&apos;t be deleted.
+              {name} will be removed. {note}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

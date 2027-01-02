@@ -1,18 +1,13 @@
 "use client"
 
 import { useState, useTransition } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Award, CheckCircle2, Eye, XCircle } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import {
   Select,
   SelectContent,
@@ -30,12 +25,7 @@ import {
 } from "@/components/ui/table"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
-import {
-  CertificateView,
-  type CertificateData,
-} from "@/components/exams/exam-ui"
 import type { CertificateTemplate, Check } from "@/lib/exam-rules"
-import { campusToday } from "@/lib/time"
 import { EmptyState } from "@/components/shared/empty-state"
 import type { Candidate } from "@/server/modules/certificates/issue"
 import { issueCertificates } from "@/server/modules/certificates/actions"
@@ -80,7 +70,6 @@ export function IssueCertificates({
   const [batchId, setBatchId] = useState(batches[0]?.id ?? "")
   const [selected, setSelected] = useState<string[]>([])
   const [issued, setIssued] = useState<Record<string, string>>({})
-  const [preview, setPreview] = useState<CertificateData | null>(null)
   const t = templates.find((x) => x.id === templateId)
 
   if (!t || !batches.length)
@@ -99,7 +88,9 @@ export function IssueCertificates({
   const rows = candidates
     .filter((c) => c.batchId === batchId)
     .map((c) => {
-      const has = issued[`${templateId}:${c.studentId}`] ?? c.issued[templateId]
+      const has =
+        issued[`${templateId}:${c.batchId}:${c.studentId}`] ??
+        c.issued[templateId]
       const eligible =
         (!t.needResults || c.results.ok) &&
         (!t.needAttendance || c.attendance.ok) &&
@@ -108,26 +99,17 @@ export function IssueCertificates({
     })
   const pickable = rows.filter((r) => r.eligible && !r.has)
 
-  const dataFor = (c: Candidate, number: string): CertificateData => ({
-    number,
-    studentName: c.name,
-    studentId: c.studentNo,
-    fatherName: c.fatherName,
-    course: c.course,
-    programme: c.programme,
-    award: c.award ?? undefined,
-    credits: c.credits,
-    batch: c.batch,
-    issued: campusToday(),
-  })
-
   function issue() {
     start(async () => {
-      const r = await issueCertificates({ templateId, studentIds: selected })
+      const r = await issueCertificates({
+        templateId,
+        batchId,
+        studentIds: selected,
+      })
       if (!r.ok) return void toast.error(r.error)
       const next = { ...issued }
       for (const x of r.data.issued)
-        next[`${templateId}:${x.studentId}`] = x.number
+        next[`${templateId}:${batchId}:${x.studentId}`] = x.number
       setIssued(next)
       const n = r.data.issued.length
       toast.success(`${n} certificate${n === 1 ? "" : "s"} issued`, {
@@ -135,7 +117,7 @@ export function IssueCertificates({
           ? `${r.data.skipped.length} skipped: ${r.data.skipped
               .map((x) => x.reason)
               .join("; ")}`
-          : "Students can download them from their portal.",
+          : "Students are told and can download them from their portal.",
       })
       setSelected([])
       router.refresh()
@@ -263,7 +245,8 @@ export function IssueCertificates({
                       variant="ghost"
                       size="sm"
                       className="font-mono text-xs"
-                      onClick={() => setPreview(dataFor(r, r.has!))}
+                      nativeButton={false}
+                      render={<Link href={`/admin/certificates/${r.has}`} />}
                     >
                       <Eye /> {r.has}
                     </Button>
@@ -279,15 +262,6 @@ export function IssueCertificates({
           </TableBody>
         </Table>
       </Card>
-
-      <Dialog open={!!preview} onOpenChange={(o) => !o && setPreview(null)}>
-        <DialogContent className="sm:max-w-4xl">
-          <DialogHeader>
-            <DialogTitle>Certificate {preview?.number}</DialogTitle>
-          </DialogHeader>
-          {preview && <CertificateView template={t} data={preview} />}
-        </DialogContent>
-      </Dialog>
     </>
   )
 }

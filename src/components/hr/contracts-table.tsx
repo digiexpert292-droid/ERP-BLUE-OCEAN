@@ -3,7 +3,14 @@
 import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import type { ColumnDef } from "@tanstack/react-table"
-import { FileCheck2, FilePlus2, FileX2, RefreshCw } from "lucide-react"
+import {
+  FileCheck2,
+  FilePlus2,
+  FileX2,
+  History,
+  Pencil,
+  RefreshCw,
+} from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
@@ -20,24 +27,20 @@ import { ChoiceField, InputField } from "@/components/shared/choice-field"
 import { DataTable, SortableHeader } from "@/components/shared/data-table"
 import { PersonCell } from "@/components/shared/person-cell"
 import { StatusBadge } from "@/components/shared/status-badge"
-import { contractTone } from "@/components/hr/hr-tones"
-import type { ContractKind, ContractRow, PayBasis } from "@/lib/hr-rules"
-import { formatMoney } from "@/lib/format"
+import { DeleteButton } from "@/components/shared/delete-button"
+import { contractTone, payLabel } from "@/components/hr/hr-tones"
+import type {
+  ContractKind,
+  ContractRow,
+  ContractTerms,
+  PayBasis,
+} from "@/lib/hr-rules"
 import { formatDate } from "@/lib/time"
-import { saveContract, uploadHrFile } from "@/server/modules/hr/actions"
-
-export const payLabel = (r: {
-  payBasis: PayBasis
-  salary?: number
-  rate?: number
-}) =>
-  r.payBasis === "Hourly"
-    ? r.rate
-      ? `${formatMoney(r.rate)} / hour`
-      : "—"
-    : r.salary
-      ? `${formatMoney(r.salary)} / month`
-      : "—"
+import {
+  deleteContract,
+  saveContract,
+  uploadHrFile,
+} from "@/server/modules/hr/actions"
 
 type Form = {
   kind: ContractKind
@@ -74,27 +77,58 @@ function formFor(r: ContractRow, today: string): Form {
   }
 }
 
-/** Latest contract per person; HR adds or renews one (old rows are kept). */
+/** The form filled with a saved contract, to correct it. */
+const formOf = (c: ContractTerms): Form => ({
+  kind: c.kind,
+  designation: c.designation,
+  startDate: c.start,
+  endDate: c.end ?? "",
+  payBasis: c.payBasis,
+  salary: c.salary ? String(c.salary) : "",
+  hourlyRate: c.rate ? String(c.rate) : "",
+  allowances: String(c.allowances),
+  noticeDays: String(c.noticeDays),
+  annual: String(c.leave.Annual),
+  casual: String(c.leave.Casual),
+  sick: String(c.leave.Sick),
+  bankAccount: c.bankAccount,
+})
+
+/**
+ * Latest contract per person; HR adds or renews one (old rows are kept) and
+ * corrects any of them under History. Admins can delete one.
+ */
 export function ContractsTable({
   rows,
   today,
   canEdit,
+  canDelete,
+  lockedId,
 }: {
   rows: ContractRow[]
   today: string
   canEdit: boolean
+  canDelete: boolean
+  /** The viewer's own user id when they may not change their own contract. */
+  lockedId?: string
 }) {
   const router = useRouter()
   const [editing, setEditing] = useState<ContractRow | null>(null)
   const [form, setForm] = useState<Form | null>(null)
+  /** The saved contract being corrected, or null for a new one. */
+  const [correcting, setCorrecting] = useState<string | null>(null)
+  const [historyOf, setHistoryOf] = useState<string | null>(null)
+  const history = rows.find((r) => r.userId === historyOf)
   const [file, setFile] = useState<File | null>(null)
   const [errors, setErrors] = useState<Record<string, string[]>>({})
   const [saving, start] = useTransition()
   const set = (patch: Partial<Form>) => setForm((f) => f && { ...f, ...patch })
 
-  function open(r: ContractRow) {
+  function open(r: ContractRow, saved?: ContractTerms) {
+    setHistoryOf(null)
     setEditing(r)
-    setForm(formFor(r, today))
+    setCorrecting(saved?.id ?? null)
+    setForm(saved ? formOf(saved) : formFor(r, today))
     setFile(null)
     setErrors({})
   }
@@ -114,6 +148,7 @@ export function ContractsTable({
         fileKey = up.data.key
       }
       const r = await saveContract({
+        id: correcting ?? undefined,
         userId: editing.userId,
         kind: form.kind,
         designation: form.designation,
@@ -232,20 +267,41 @@ export function ContractsTable({
     {
       id: "actions",
       header: "",
-      cell: ({ row }) =>
-        canEdit && (
-          <Button variant="ghost" size="sm" onClick={() => open(row.original)}>
-            {row.original.kind ? (
-              <>
-                <RefreshCw /> Renew
-              </>
+      cell: ({ row }) => (
+        <div className="flex justify-end gap-1">
+          {row.original.history.length > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setHistoryOf(row.original.userId)}
+            >
+              <History /> History
+            </Button>
+          )}
+          {canEdit &&
+            (row.original.userId === lockedId ? (
+              <span className="self-center text-xs text-muted-foreground">
+                An admin changes yours
+              </span>
             ) : (
-              <>
-                <FilePlus2 /> Add contract
-              </>
-            )}
-          </Button>
-        ),
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => open(row.original)}
+              >
+                {row.original.kind ? (
+                  <>
+                    <RefreshCw /> Renew
+                  </>
+                ) : (
+                  <>
+                    <FilePlus2 /> Add contract
+                  </>
+                )}
+              </Button>
+            ))}
+        </div>
+      ),
     },
   ]
 
@@ -272,15 +328,80 @@ export function ContractsTable({
         ]}
       />
 
+      <Dialog open={!!history} onOpenChange={(o) => !o && setHistoryOf(null)}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Contracts · {history?.name}</DialogTitle>
+            <DialogDescription>
+              Correct a mistake here. Payslips already made don&apos;t change;
+              prepare a draft payroll again to use the new figures.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="grid max-h-[60vh] gap-3 overflow-y-auto">
+            {history?.history.map((c) => (
+              <li
+                key={c.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm"
+              >
+                <div>
+                  <p className="flex items-center gap-2 font-medium">
+                    {formatDate(c.start)} –{" "}
+                    {c.end ? formatDate(c.end) : "no end date"}
+                    <StatusBadge
+                      status={c.use}
+                      tone={
+                        c.use === "In force"
+                          ? "success"
+                          : c.use === "Later"
+                            ? "info"
+                            : "neutral"
+                      }
+                    />
+                  </p>
+                  <p className="text-muted-foreground">
+                    {c.kind} · {c.designation} · {payLabel(c)}
+                  </p>
+                </div>
+                <div className="flex gap-1">
+                  {canEdit && history.userId !== lockedId && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => open(history, c)}
+                    >
+                      <Pencil /> Correct
+                    </Button>
+                  )}
+                  {canDelete && (
+                    <DeleteButton
+                      what="contract"
+                      name={`The contract from ${formatDate(c.start)}`}
+                      size="sm"
+                      remove={() => deleteContract({ id: c.id })}
+                    />
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>
-              {editing?.kind ? "Renew contract" : "Add contract"} ·{" "}
-              {editing?.name}
+              {correcting
+                ? "Correct contract"
+                : editing?.kind
+                  ? "Renew contract"
+                  : "Add contract"}{" "}
+              · {editing?.name}
             </DialogTitle>
             <DialogDescription>
-              A new contract row is added; earlier contracts stay as history.
+              {correcting
+                ? "This replaces what was saved. For a raise or new terms, use Renew instead."
+                : "A new contract row is added; earlier contracts stay as history."}
             </DialogDescription>
           </DialogHeader>
           {form && (
@@ -403,7 +524,9 @@ export function ContractsTable({
               </div>
               <Field className="sm:col-span-2">
                 <FieldLabel htmlFor="ct-file">
-                  Signed copy (optional)
+                  {correcting
+                    ? "New signed copy (optional; keeps the saved one)"
+                    : "Signed copy (optional)"}
                 </FieldLabel>
                 <Input
                   id="ct-file"

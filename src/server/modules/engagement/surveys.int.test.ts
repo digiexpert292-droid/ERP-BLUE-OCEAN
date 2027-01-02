@@ -4,9 +4,11 @@ import { prisma } from "@/server/db/prisma"
 import { lmsWorld, signInStudent, type LmsWorld } from "@/test/lms-fixture"
 import {
   answerSurveyFor,
+  closeSurveyFor,
   listSurveys,
   mySurveys,
   sendSurveyFor,
+  updateSurveyFor,
 } from "./surveys"
 
 describe("surveys", () => {
@@ -99,5 +101,43 @@ describe("surveys", () => {
         answers: answers(s.q, "Very fast"),
       }),
     ).toMatchObject({ ok: false })
+  })
+
+  const change = (id: string, text: string) =>
+    updateSurveyFor(world.admin, {
+      id,
+      title: "New title",
+      audience: { kind: "batch", batchId: world.batchId },
+      anonymous: true,
+      closes: addDays(campusToday(), 9),
+      questions: [{ kind: "rating", text }],
+    })
+
+  it("edits everything before the first answer, and only the title and date after", async () => {
+    const s = await send()
+    expect(await change(s.id, "First version")).toMatchObject({ ok: true })
+    const [q] = await prisma.surveyQuestion.findMany()
+    expect(q).toMatchObject({ text: "First version" })
+    await answerSurveyFor(ayesha.ctx, {
+      surveyId: s.id,
+      answers: [{ questionId: q!.id, value: 5 }],
+    })
+    await change(s.id, "Second version")
+    expect(await prisma.surveyQuestion.findMany()).toMatchObject([
+      { id: q!.id, text: "First version" },
+    ])
+    expect(await prisma.surveyResponse.count()).toBe(1)
+  })
+
+  it("closes a survey early", async () => {
+    const s = await send()
+    expect(await closeSurveyFor(world.admin, { id: s.id })).toMatchObject({
+      ok: true,
+    })
+    expect(await mySurveys(ayesha.ctx)).toEqual([])
+    expect((await listSurveys(world.admin))[0]!.status).toBe("Closed")
+    expect(await closeSurveyFor(world.admin, { id: s.id })).toMatchObject({
+      ok: false,
+    })
   })
 })

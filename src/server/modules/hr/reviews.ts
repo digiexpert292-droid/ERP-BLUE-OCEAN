@@ -38,7 +38,10 @@ export async function onboarding(ctx: Context): Promise<OnboardingRow[]> {
       people.map((p) => p.id),
     ),
     ctx.db.document.findMany({
-      where: { OR: [{ staffId: { not: null } }, { trainerId: { not: null } }] },
+      where: {
+        status: { not: "REJECTED" },
+        OR: [{ staffId: { not: null } }, { trainerId: { not: null } }],
+      },
       select: { staffId: true, trainerId: true },
     }),
   ])

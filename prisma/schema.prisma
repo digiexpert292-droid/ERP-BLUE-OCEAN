@@ -509,6 +509,8 @@ model StaffMember {
   phone       String           @db.VarChar(32)
   status      EmploymentStatus @default(ACTIVE)
   joinedOn    DateTime         @map("joined_on") @db.Date
+  /// Last working day, set when made inactive; payroll pays up to it.
+  leftOn      DateTime?        @map("left_on") @db.Date
   contractEnd DateTime?        @map("contract_end") @db.Date
   salary      Decimal          @db.Decimal(12, 2)
 
@@ -541,6 +543,8 @@ model Trainer {
   city          String?          @db.VarChar(80)
   status        EmploymentStatus @default(ACTIVE)
   joinedOn      DateTime         @map("joined_on") @db.Date
+  /// Last working day, set when made inactive; payroll pays up to it.
+  leftOn        DateTime?        @map("left_on") @db.Date
 
   user      User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
   batches   BatchTrainer[]
@@ -903,6 +907,9 @@ model Event {
   needsRsvp   Boolean       @default(false) @map("needs_rsvp")
   kind        String        @default("Workshop") @db.VarChar(20)
   capacity    Int?
+  /// Set when it was called off; answers are kept.
+  cancelledAt  DateTime? @map("cancelled_at")
+  cancelReason String?   @map("cancel_reason") @db.VarChar(255)
 
   rsvps EventRsvp[]
 
@@ -1036,7 +1043,10 @@ model Submission {
   fileKey      String    @map("file_key") @db.VarChar(255)
   submittedAt  DateTime  @default(now()) @map("submitted_at")
   isLate       Boolean   @default(false) @map("is_late")
+  /// Marks the student gets, after any late penalty.
   marks        Int?      @db.SmallInt
+  /// Marks as given, before the late penalty.
+  givenMarks   Int?      @map("given_marks") @db.SmallInt
   feedback     String?   @db.Text
   markedById   String?   @map("marked_by_id")
   markedAt     DateTime? @map("marked_at")
@@ -1220,7 +1230,8 @@ model UnitMark {
   sheetId   String  @map("sheet_id")
   tenantId  String  @map("tenant_id") @db.VarChar(30)
   studentId String  @map("student_id")
-  score     Int     @db.SmallInt
+  /// Empty while only feedback is written.
+  score     Int?    @db.SmallInt
   feedback  String? @db.Text
 
   sheet   UnitMarkSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
@@ -1789,6 +1800,8 @@ model Exam {
   maxMarks    Int        @default(100) @map("max_marks") @db.SmallInt
   /// Share of the unit result that comes from this exam (the rest is coursework).
   weight      Int        @default(40) @db.SmallInt
+  /// 1 is the first sitting; 2 and up are resits for those who did not pass.
+  attempt     Int        @default(1) @db.SmallInt
   status      ExamStatus @default(SCHEDULED)
   createdById String?    @map("created_by_id")
   createdAt   DateTime   @default(now()) @map("created_at")
@@ -1853,6 +1866,8 @@ model ResultSheet {
   tenantId      String       @map("tenant_id") @db.VarChar(30)
   batchId       String       @map("batch_id")
   unit          String       @db.VarChar(160)
+  /// Matches the exam's attempt: each resit has its own sheet.
+  attempt       Int          @default(1) @db.SmallInt
   status        ResultStatus @default(DRAFT)
   submittedById String?      @map("submitted_by_id")
   approvedById  String?      @map("approved_by_id")
@@ -1865,7 +1880,7 @@ model ResultSheet {
   approvedBy  User?    @relation("ResultApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
   results     Result[]
 
-  @@unique([batchId, unit])
+  @@unique([batchId, unit, attempt])
   @@index([tenantId])
   @@map("result_sheets")
 }
@@ -1879,6 +1894,8 @@ model Result {
   exam       Decimal? @db.Decimal(5, 2)
   final      Decimal  @db.Decimal(5, 2)
   grade      String   @db.VarChar(30)
+  /// Whether the grade was a pass when given, so renaming bands changes nothing.
+  passing    Boolean
   credits    Int      @default(15) @db.SmallInt
 
   sheet   ResultSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
@@ -1965,13 +1982,15 @@ model Certificate {
   studentName  String            @map("student_name") @db.VarChar(120)
   course       String            @db.VarChar(160)
   award        String?           @db.VarChar(60)
+  /// Wording, colour and signatures as printed (see CertificateDesign).
+  design       Json?
   issuedOn     DateTime          @map("issued_on") @db.Date
   issuedById   String            @map("issued_by_id")
   status       CertificateStatus @default(VALID)
   cancelReason String?           @map("cancel_reason") @db.VarChar(255)
   replacesId   String?           @unique @map("replaces_id")
-  /// "templateId:studentId" while Valid, null once cancelled or replaced:
-  /// one Valid certificate per student per template, even under races.
+  /// "templateId:studentId:courseId" while Valid, null once cancelled or
+  /// replaced: one Valid certificate per student, course and template.
   validKey     String?           @unique @map("valid_key") @db.VarChar(80)
   createdAt    DateTime          @default(now()) @map("created_at")
 
@@ -2189,6 +2208,8 @@ model Tenant {
   settings  Json
   /// Students, staff, storage, AI credits.
   limits    Json
+  /// Last day the daily reminders ran for this institute.
+  remindersOn DateTime?   @map("reminders_on") @db.Date
   createdAt DateTime      @default(now()) @map("created_at")
   updatedAt DateTime      @updatedAt @map("updated_at")
 
@@ -2702,6 +2723,8 @@ model LessonRule {
   releaseDate DateTime?      @map("release_date") @db.Date
   completion  CompletionRule @default(VIEWED)
   minutes     Int?
+  /// "Quiz passed": passing any one of these quizzes finishes the lesson.
+  quizIds     String[]       @default([]) @map("quiz_ids")
 
   @@map("lesson_rules")
 }
@@ -2893,6 +2916,9 @@ model GradeItem {
   max        Decimal     @db.Decimal(6, 2)
   sourceKind GradeSource @default(MANUAL) @map("source_kind")
   sourceId   String?     @map("source_id")
+  /// Kept out of the gradebook while its source is not counted (e.g. a
+  /// returned mark sheet), so marks changed by hand are not lost.
+  hidden     Boolean     @default(false)
 
   category GradebookCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   entries  GradeEntry[]

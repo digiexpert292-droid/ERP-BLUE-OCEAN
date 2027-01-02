@@ -41,6 +41,12 @@ export type Employee = {
   allowances: number
   /** ISO date. */
   joined: string
+  /** Last working day of someone who has left, when HR entered one. */
+  left?: string
+  /** End date of the contract in force, if it has one. */
+  contractEnd?: string
+  /** Pay comes from a contract, not from the staff or trainer record. */
+  hasContract: boolean
   status: string
   /** Salary account, or "" when not on file. */
   bank: string
@@ -124,7 +130,23 @@ export type PayLine = {
   amount: number
   /** Stored payslips only, on a zero line: first paid day of a new joiner. */
   from?: string
+  /** On the same line: last paid day of someone who left during the month. */
+  to?: string
+  /** Stored payslips only, on a zero line: days deducted for this month. */
+  daysOff?: number
+  /** A correction for an earlier, already paid month: which one, and how much. */
+  forMonth?: string
+  hours?: number
+  days?: number
 }
+
+/**
+ * What an already paid month still owes, either way: classes completed (or
+ * unpaid days approved) after it was paid. Negative means the reverse.
+ */
+export type Arrear =
+  | { month: string; hours: number; rate: number }
+  | { month: string; days: number; dayRate: number }
 
 export type Payslip = {
   number: string
@@ -140,6 +162,8 @@ export type Payslip = {
   net: number
   /** First paid day, when the person joined during this month. */
   from?: string
+  /** Last paid day, when the person left during this month. */
+  to?: string
   /** The account the payslip was made for; "" when none was on file. */
   bank?: string
   daysWorked?: number
@@ -173,26 +197,37 @@ export const SALARY_DAYS = 26
 
 const money = (n: number) => n.toLocaleString("en-US")
 
-/** The basic salary line; a new joiner's says from which day it counts. */
-export const basicLabel = (from?: string) =>
-  from
-    ? `Basic salary (from ${formatDate(from, { day: "numeric", month: "short" })})`
-    : "Basic salary"
+const shortDay = (d: string) =>
+  formatDate(d, { day: "numeric", month: "short" })
+
+/** The basic salary line; for part of a month it says which days count. */
+export const basicLabel = (from?: string, to?: string) => {
+  const part = [from && `from ${shortDay(from)}`, to && `until ${shortDay(to)}`]
+    .filter(Boolean)
+    .join(" ")
+  return part ? `Basic salary (${part})` : "Basic salary"
+}
 
 /**
- * The part of a month's salary someone has earned by their joining date:
- * working days (Mon–Sat) from joining over all working days of the month.
+ * The part of a month's salary someone has earned: working days (Mon–Sat)
+ * from joining until their last day, over all working days of the month.
  */
-export function joiningShare(month: string, joined: string): number {
+export function joiningShare(
+  month: string,
+  joined: string,
+  lastDay?: string,
+): number {
   const first = monthStart(month)
   const last = monthEnd(month)
-  if (joined <= first) return 1
-  return countWorkingDays(joined, last, []) / countWorkingDays(first, last, [])
+  const from = joined > first ? joined : first
+  const to = lastDay && lastDay < last ? lastDay : last
+  if (from === first && to === last) return 1
+  return countWorkingDays(from, to, []) / countWorkingDays(first, last, [])
 }
 
 /**
  * One month's pay for one person, in whole rupees. Income tax is on what is
- * left after unpaid leave, so pay never goes below zero.
+ * left after unpaid leave and absent days, so pay never goes below zero.
  */
 export function buildPayslip(p: {
   payBasis: PayBasis
@@ -202,10 +237,16 @@ export function buildPayslip(p: {
   hours: number
   isTrainer: boolean
   unpaidDays: number
+  /** Days marked absent; a half day counts 0.5. */
+  absentDays?: number
+  /** Corrections for earlier months that are already paid. */
+  arrears?: Arrear[]
   /** Part of the month earned (see `joiningShare`); the whole month by default. */
   share?: number
   /** First paid day, when they joined during the month. */
   from?: string
+  /** Last paid day, when they left during the month. */
+  to?: string
   /** Days they should have worked; on unpaid leave for all of them, no salary is due. */
   workingDays?: number
 }): {
@@ -219,7 +260,7 @@ export function buildPayslip(p: {
   const deductions: PayLine[] = []
   const rate = p.rate ?? 0
   const share = p.share ?? 1
-  let unpaid = 0
+  const plural = (n: number) => `${n} day${n === 1 ? "" : "s"}`
   if (p.payBasis === "Hourly") {
     earnings.push({
       label: `Teaching ${p.hours} h × ${money(rate)}`,
@@ -228,29 +269,86 @@ export function buildPayslip(p: {
   } else {
     const salary = p.salary ?? 0
     const basic = Math.round(salary * share)
-    earnings.push({ label: basicLabel(p.from), amount: basic })
+    earnings.push({ label: basicLabel(p.from, p.to), amount: basic })
     const allowances = Math.round(p.allowances * share)
     if (allowances > 0)
       earnings.push({ label: "Allowances", amount: allowances })
-    const extra = p.isTrainer ? p.hours - TEACHING_LOAD : 0
+    const extra = p.isTrainer
+      ? Math.round((p.hours - TEACHING_LOAD) * 10) / 10
+      : 0
     if (extra > 0 && rate > 0)
       earnings.push({
         label: `Extra teaching ${extra} h × ${money(rate)}`,
         amount: Math.round(extra * rate),
       })
-    if (p.unpaidDays > 0) {
-      unpaid =
-        p.unpaidDays >= (p.workingDays ?? Infinity)
+    const absentDays = p.absentDays ?? 0
+    const off = p.unpaidDays + absentDays
+    if (off > 0) {
+      const whole =
+        off >= (p.workingDays ?? Infinity)
           ? basic
-          : Math.min(basic, Math.round((salary / SALARY_DAYS) * p.unpaidDays))
-      deductions.push({
-        label: `Unpaid leave ${p.unpaidDays} day${p.unpaidDays > 1 ? "s" : ""}`,
-        amount: unpaid,
-      })
+          : Math.min(basic, Math.round((salary / SALARY_DAYS) * off))
+      const unpaid = absentDays
+        ? Math.round((whole * p.unpaidDays) / off)
+        : whole
+      if (p.unpaidDays > 0)
+        deductions.push({
+          label: `Unpaid leave ${plural(p.unpaidDays)}`,
+          amount: unpaid,
+        })
+      if (absentDays > 0)
+        deductions.push({
+          label: `Absent ${plural(absentDays)}`,
+          amount: whole - unpaid,
+        })
     }
   }
-  const gross = earnings.reduce((n, l) => n + l.amount, 0)
-  const tax = monthlyTax(gross - unpaid, p.payBasis)
+  const monthLabel = (m: string) =>
+    formatDate(monthStart(m), { month: "long", year: "numeric" })
+  const sum = (lines: PayLine[]) => lines.reduce((n, l) => n + l.amount, 0)
+  // What is owed to the person first, so that it can cover what they owe.
+  for (const a of p.arrears ?? []) {
+    if ("hours" in a && a.hours > 0)
+      earnings.push({
+        label: `${monthLabel(a.month)}: ${a.hours} h more × ${money(a.rate)}`,
+        amount: Math.round(a.hours * a.rate),
+        forMonth: a.month,
+        hours: a.hours,
+      })
+    if ("days" in a && a.days < 0)
+      earnings.push({
+        label: `${monthLabel(a.month)}: ${plural(-a.days)} paid back`,
+        amount: Math.round(-a.days * a.dayRate),
+        forMonth: a.month,
+        days: a.days,
+      })
+  }
+  for (const a of p.arrears ?? []) {
+    const left = sum(earnings) - sum(deductions)
+    if ("hours" in a && a.hours < 0) {
+      // Never below zero: what doesn't fit waits for the next month.
+      const hours = Math.min(-a.hours, Math.floor((left / a.rate) * 10) / 10)
+      if (hours > 0)
+        deductions.push({
+          label: `${monthLabel(a.month)}: ${hours} h paid too much`,
+          amount: Math.round(hours * a.rate),
+          forMonth: a.month,
+          hours: -hours,
+        })
+    }
+    if ("days" in a && a.days > 0) {
+      const days = Math.min(a.days, Math.floor((left / a.dayRate) * 2) / 2)
+      if (days > 0)
+        deductions.push({
+          label: `${monthLabel(a.month)}: unpaid or absent ${plural(days)}`,
+          amount: Math.min(left, Math.round(days * a.dayRate)),
+          forMonth: a.month,
+          days,
+        })
+    }
+  }
+  const gross = sum(earnings)
+  const tax = monthlyTax(gross - sum(deductions), p.payBasis)
   deductions.unshift({
     label: p.payBasis === "Hourly" ? "Withholding tax (10%)" : "Income tax",
     amount: tax,
@@ -268,6 +366,25 @@ export function monthEnd(month: string) {
   const next =
     m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`
   return addDays(next, -1)
+}
+
+/** One saved contract, as the edit form needs it. */
+export type ContractTerms = {
+  id: string
+  kind: ContractKind
+  designation: string
+  start: string
+  end?: string
+  payBasis: PayBasis
+  salary?: number
+  rate?: number
+  allowances: number
+  noticeDays: number
+  leave: Record<PaidLeaveType, number>
+  bankAccount: string
+  fileKey?: string
+  /** "In force" for the one payroll uses now. */
+  use: "In force" | "Later" | "Past"
 }
 
 /** A person's contract in force (or none yet), for the contracts screen. */
@@ -290,6 +407,8 @@ export type ContractRow = {
   /** Stored file key of the signed copy. */
   fileKey?: string
   state: ContractState | "No contract"
+  /** Every saved contract, newest start first. */
+  history: ContractTerms[]
   /** Saved terms that start later; payroll uses them from then. */
   next?: { start: string; payBasis: PayBasis; salary?: number; rate?: number }
 }

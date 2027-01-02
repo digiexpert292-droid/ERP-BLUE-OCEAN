@@ -123,6 +123,10 @@ export async function deskLearning(ctx: Context): Promise<LearningApproval[]> {
   ])
   return [
     { label: "Quizzes", count: quizzes, href: "/admin/quizzes?tab=approvals" },
-    { label: "Unit marks", count: sheets, href: "/admin/quizzes?tab=approvals" },
+    {
+      label: "Unit marks",
+      count: sheets,
+      href: "/admin/quizzes?tab=approvals",
+    },
   ]
 }

@@ -9,6 +9,7 @@ import {
   tenantRewrite,
   portalPath,
   toClientTenant,
+  verifyBaseFor,
 } from "@/lib/tenancy"
 
 describe("resolveTenantSlug", () => {
@@ -147,5 +148,25 @@ describe("rootHostFor", () => {
 
   it("leaves the root host alone", () => {
     expect(rootHostFor("localhost:3000")).toBe("localhost:3000")
+  })
+})
+
+describe("verifyBaseFor", () => {
+  const t = tenantBySlug(DEFAULT_TENANT)!
+
+  it("uses the live address when the institute is served there", () => {
+    expect(verifyBaseFor(t, "https://campus.studyblueocean.com/x")).toBe(
+      "https://campus.studyblueocean.com",
+    )
+    expect(verifyBaseFor(t, "http://localhost:3000")).toBe(
+      "http://localhost:3000",
+    )
+  })
+
+  it("falls back to the settings", () => {
+    expect(verifyBaseFor(t, "")).toBe(t.settings.portalUrl)
+    expect(
+      verifyBaseFor({ ...t, slug: "other" }, "http://localhost:3000"),
+    ).toBe(t.settings.portalUrl)
   })
 })

@@ -1,15 +1,16 @@
 import "server-only"
 import {
   awardFor,
+  bestResults,
   type Award,
   type GradeRule,
   type UnitResult,
 } from "@/lib/exam-rules"
-import { addDays, campusToday } from "@/lib/time"
+import { addDays, campusClock, campusToday } from "@/lib/time"
 import type { Context } from "@/server/context/context"
 import { AccessError } from "@/server/guards/guards"
 import { studentAttendance } from "@/server/modules/schedule/attendance-stats"
-import { examRow, unitNoOf, resultStatusFromDb, type ExamRow } from "./exams"
+import { examRows, unitNoOf, resultStatusFromDb, type ExamRow } from "./exams"
 import { gradeRulesFor } from "./grades"
 import { examScope, isExamDesk, requireExamDesk, resultStudents } from "./scope"
 
@@ -23,9 +24,9 @@ async function assertMayRead(ctx: Context, studentId: string) {
   if (scope && !scope.includes(studentId)) throw new AccessError("FORBIDDEN")
 }
 
-/** The student's current course: the latest place they hold. */
-async function placeOf(ctx: Context, studentId: string) {
-  const e = await ctx.db.enrolment.findFirst({
+/** Every place the student holds, latest first. */
+async function placesOf(ctx: Context, studentId: string) {
+  const rows = await ctx.db.enrolment.findMany({
     where: { ...seated, studentId },
     orderBy: { enrolledOn: "desc" },
     select: {
@@ -46,34 +47,48 @@ async function placeOf(ctx: Context, studentId: string) {
       },
     },
   })
-  return e?.batch ?? null
+  return rows.map((r) => r.batch)
 }
 
-/** Every unit result of a student, in the course's unit order. */
+/**
+ * A student's result in each unit, in the course's unit order: the best
+ * published one when they sat it more than once. One course only when given.
+ */
 export async function studentResults(
   ctx: Context,
   studentId: string,
+  courseId?: string,
 ): Promise<UnitResult[]> {
   await assertMayRead(ctx, studentId)
   const desk = await isExamDesk(ctx)
   const rows = await ctx.db.result.findMany({
     where: {
       studentId,
-      ...(desk ? {} : { sheet: { status: "PUBLISHED" } }),
+      sheet: {
+        ...(desk ? {} : { status: "PUBLISHED" }),
+        ...(courseId ? { batch: { courseId } } : {}),
+      },
     },
     include: {
       sheet: {
         select: {
           unit: true,
           status: true,
-          batch: { select: { course: { select: { units: true } } } },
+          attempt: true,
+          batch: {
+            select: {
+              course: { select: { id: true, name: true, units: true } },
+            },
+          },
         },
       },
     },
   })
-  const rules = await gradeRulesFor(ctx.db)
-  return rows
-    .map((r) => ({
+  return bestResults(
+    rows.map((r) => ({
+      courseId: r.sheet.batch.course.id,
+      course: r.sheet.batch.course.name,
+      attempt: r.sheet.attempt,
       unit: r.sheet.unit,
       unitNo: unitNoOf(r.sheet.batch.course.units, r.sheet.unit),
       credits: r.credits,
@@ -82,18 +97,23 @@ export async function studentResults(
       exam: r.exam === null ? null : Number(r.exam),
       score: Number(r.final),
       grade: r.grade,
-      passing: rules.find((g) => g.grade === r.grade)?.passing ?? false,
+      passing: r.passing,
       status: resultStatusFromDb[r.sheet.status],
       published: r.sheet.status === "PUBLISHED",
-    }))
-    .sort((a, b) => a.unitNo - b.unitNo)
+    })),
+  ).sort((a, b) => a.course!.localeCompare(b.course!) || a.unitNo - b.unitNo)
 }
 
 export type Transcript = {
   student: { id: string; studentNo: string; name: string; fatherName: string }
   programme: string
   course: string
+  courseId: string
+  /** Every course the student holds a place on, latest first. */
+  courses: { id: string; name: string }[]
   batch: string
+  /** All their batches of this course. */
+  batches: string[]
   units: string[]
   totalCredits: number
   /** Published results only. */
@@ -104,9 +124,11 @@ export type Transcript = {
   issued: string
 }
 
+/** One course's transcript: the one named, else the latest course. */
 export async function transcript(
   ctx: Context,
   studentId: string,
+  courseId?: string,
 ): Promise<Transcript | null> {
   await assertMayRead(ctx, studentId)
   const student = await ctx.db.student.findFirst({
@@ -114,18 +136,30 @@ export async function transcript(
     select: { id: true, studentNo: true, name: true, fatherName: true },
   })
   if (!student) return null
-  const batch = await placeOf(ctx, studentId)
+  const places = await placesOf(ctx, studentId)
+  const batch =
+    (courseId && places.find((b) => b.course.id === courseId)) || places[0]
+  const mine = places.filter((b) => b.course.id === batch?.course.id)
   const units = (batch?.course.units as string[] | undefined) ?? []
   const [all, rules, attendance] = await Promise.all([
-    studentResults(ctx, studentId),
+    batch ? studentResults(ctx, studentId, batch.course.id) : [],
     gradeRulesFor(ctx.db),
-    studentAttendance(ctx, studentId).catch(() => null),
+    studentAttendance(
+      ctx,
+      studentId,
+      mine.map((b) => b.id),
+    ).catch(() => null),
   ])
   const results = all.filter((r) => r.published)
   return {
     student,
     programme: batch?.course.programme.name ?? "",
     course: batch?.course.name ?? "",
+    courseId: batch?.course.id ?? "",
+    courses: [
+      ...new Map(places.map((b) => [b.course.id, b.course.name])).entries(),
+    ].map(([id, name]) => ({ id, name })),
+    batches: mine.map((b) => b.code),
     batch: batch?.code ?? "",
     units,
     totalCredits: batch?.course.credits ?? 0,
@@ -170,6 +204,7 @@ export async function transcriptRows(ctx: Context): Promise<TranscriptRow[]> {
                 code: true,
                 course: {
                   select: {
+                    id: true,
                     units: true,
                     programme: { select: { shortName: true } },
                   },
@@ -183,8 +218,11 @@ export async function transcriptRows(ctx: Context): Promise<TranscriptRow[]> {
           select: {
             final: true,
             grade: true,
+            passing: true,
             credits: true,
-            sheet: { select: { unit: true } },
+            sheet: {
+              select: { unit: true, batch: { select: { courseId: true } } },
+            },
           },
         },
       },
@@ -194,7 +232,10 @@ export async function transcriptRows(ctx: Context): Promise<TranscriptRow[]> {
   return students.map((s) => {
     const batch = s.enrolments[0]!.batch
     const units = batch.course.units as string[]
-    const results: UnitResult[] = s.results.map((r) => ({
+    const ofCourse = s.results.filter(
+      (r) => r.sheet.batch.courseId === batch.course.id,
+    )
+    const results = ofCourse.map((r): UnitResult => ({
       unit: r.sheet.unit,
       unitNo: unitNoOf(units, r.sheet.unit),
       credits: r.credits,
@@ -203,11 +244,11 @@ export async function transcriptRows(ctx: Context): Promise<TranscriptRow[]> {
       exam: null,
       score: Number(r.final),
       grade: r.grade,
-      passing: rules.find((g) => g.grade === r.grade)?.passing ?? false,
+      passing: r.passing,
       status: "Published",
       published: true,
     }))
-    const a = awardFor(results, units.length, rules)
+    const a = awardFor(bestResults(results), units.length, rules)
     return {
       id: s.id,
       studentNo: s.studentNo,
@@ -222,7 +263,7 @@ export async function transcriptRows(ctx: Context): Promise<TranscriptRow[]> {
   })
 }
 
-/** The signed-in student's results, or a parent's children's. */
+/** The signed-in student's results, or a parent's children's: one per course. */
 export async function myResults(
   ctx: Context,
 ): Promise<(Transcript & { all: UnitResult[] })[]> {
@@ -230,8 +271,15 @@ export async function myResults(
   if (!scope) return []
   const out: (Transcript & { all: UnitResult[] })[] = []
   for (const id of scope) {
-    const t = await transcript(ctx, id)
-    if (t) out.push({ ...t, all: await studentResults(ctx, id) })
+    const latest = await transcript(ctx, id)
+    if (!latest) continue
+    const others = await Promise.all(
+      latest.courses
+        .filter((c) => c.id !== latest.courseId)
+        .map((c) => transcript(ctx, id, c.id)),
+    )
+    for (const t of [latest, ...others])
+      if (t) out.push({ ...t, all: await studentResults(ctx, id, t.courseId) })
   }
   return out
 }
@@ -269,7 +317,11 @@ export async function upcomingExams(
       invigilators: { select: { user: { select: { id: true, name: true } } } },
     },
   })
-  return rows.map(examRow)
+  // One that is already over today is no longer ahead.
+  const now = campusClock(new Date()).time
+  return (await examRows(ctx, rows)).filter(
+    (e) => e.date > today || e.end > now,
+  )
 }
 
 /** Batches of the students whose results the viewer reads (students, parents). */

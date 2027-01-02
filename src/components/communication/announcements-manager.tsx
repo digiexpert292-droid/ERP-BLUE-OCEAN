@@ -81,6 +81,8 @@ export function AnnouncementsManager({
   const list = initial
   const [filter, setFilter] = useState("all")
   const [composing, setComposing] = useState(false)
+  // A fresh form for each edit.
+  const [edits, setEdits] = useState(0)
   const [editing, setEditing] = useState<Announcement | null>(null)
   const [viewing, setViewing] = useState<Announcement | null>(null)
   const [receipts, setReceipts] = useState<Receipt[] | null>(null)
@@ -181,11 +183,23 @@ export function AnnouncementsManager({
                   })}{" "}
                   {a.status === "Scheduled" && a.sendAt.slice(11)}
                 </span>
-                {a.status !== "Sent" && (canEditAll || a.authorId === me) && (
-                  <span className="ml-auto inline-flex items-center gap-2">
+                {(canEditAll || a.authorId === me) && (
+                  <span className="ml-auto inline-flex items-center gap-3">
+                    {a.status === "Sent" && (
+                      <button
+                        type="button"
+                        onClick={() => openReceipts(a)}
+                        className="inline-flex items-center gap-2 font-medium text-ocean-500 hover:underline dark:text-wave-400"
+                      >
+                        <Progress value={pct} className="w-20" />
+                        <Eye className="size-3.5" /> {a.reads}/{a.recipients}{" "}
+                        read
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
+                        setEdits((n) => n + 1)
                         setEditing(a)
                         setComposing(true)
                       }}
@@ -194,26 +208,17 @@ export function AnnouncementsManager({
                       <Pencil className="size-3.5" /> Edit
                     </button>
                     <DeleteButton
-                      what={
-                        a.status === "Draft"
-                          ? "draft"
-                          : "scheduled announcement"
+                      what={a.status === "Draft" ? "draft" : "announcement"}
+                      note={
+                        a.status === "Sent"
+                          ? "It disappears from everyone's portal. Emails already sent can't be called back."
+                          : "This can't be undone."
                       }
                       name={a.title}
                       size="icon"
                       remove={() => deleteAnnouncement({ id: a.id })}
                     />
                   </span>
-                )}
-                {a.status === "Sent" && (canEditAll || a.authorId === me) && (
-                  <button
-                    type="button"
-                    onClick={() => openReceipts(a)}
-                    className="ml-auto inline-flex items-center gap-2 font-medium text-ocean-500 hover:underline dark:text-wave-400"
-                  >
-                    <Progress value={pct} className="w-20" />
-                    <Eye className="size-3.5" /> {a.reads}/{a.recipients} read
-                  </button>
                 )}
               </div>
             </Card>
@@ -222,7 +227,7 @@ export function AnnouncementsManager({
       </div>
 
       <ComposeSheet
-        key={editing?.id ?? "new"}
+        key={editing ? `${editing.id}-${edits}` : "new"}
         open={composing}
         onOpenChange={setComposing}
         audiences={audiences}
@@ -303,6 +308,8 @@ function ComposeSheet({
 }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
+  /** Already out: only its words and the pin can change. */
+  const sent = editing?.status === "Sent"
   const [title, setTitle] = useState(editing?.title ?? "")
   const [body, setBody] = useState(editing?.body ?? "")
   const [kind, setKind] = useState<Audience["kind"]>(
@@ -359,11 +366,13 @@ function ComposeSheet({
         return
       }
       toast.success(
-        r.data.status === "Sent"
-          ? "Announcement sent"
-          : r.data.status === "Scheduled"
-            ? "Announcement scheduled"
-            : "Draft saved",
+        sent
+          ? "Announcement changed"
+          : r.data.status === "Sent"
+            ? "Announcement sent"
+            : r.data.status === "Scheduled"
+              ? "Announcement scheduled"
+              : "Draft saved",
       )
       setTitle("")
       setBody("")
@@ -382,7 +391,9 @@ function ComposeSheet({
             {editing ? "Edit announcement" : "New announcement"}
           </SheetTitle>
           <SheetDescription>
-            Shows in the portal and goes out on the channels you pick.
+            {sent
+              ? `Already sent to ${editing.audienceName}. The new words show in the portal; nobody is told again.`
+              : "Shows in the portal and goes out on the channels you pick."}
           </SheetDescription>
         </SheetHeader>
         <div className="grid flex-1 content-start gap-4 overflow-y-auto p-4">
@@ -403,83 +414,94 @@ function ComposeSheet({
               onChange={(e) => setBody(e.target.value)}
             />
           </Field>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field>
-              <FieldLabel htmlFor="an-kind">Send to</FieldLabel>
-              <Select
-                value={kind}
-                items={kinds.map((k) => ({ value: k, label: k }))}
-                onValueChange={(v) => {
-                  if (v) {
-                    setKind(v as Audience["kind"])
-                    setValue(null)
-                  }
-                }}
-              >
-                <SelectTrigger id="an-kind" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {kinds.map((k) => (
-                    <SelectItem key={k} value={k}>
-                      {k}
-                    </SelectItem>
+          {!sent && (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="an-kind">Send to</FieldLabel>
+                  <Select
+                    value={kind}
+                    items={kinds.map((k) => ({ value: k, label: k }))}
+                    onValueChange={(v) => {
+                      if (v) {
+                        setKind(v as Audience["kind"])
+                        setValue(null)
+                      }
+                    }}
+                  >
+                    <SelectTrigger id="an-kind" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {kinds.map((k) => (
+                        <SelectItem key={k} value={k}>
+                          {k}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                {kind !== "Everyone" && (
+                  <Field>
+                    <FieldLabel htmlFor="an-value">{kind}</FieldLabel>
+                    <Select
+                      value={value}
+                      items={values.map((v) => ({
+                        value: v.id,
+                        label: v.name,
+                      }))}
+                      onValueChange={setValue}
+                    >
+                      <SelectTrigger id="an-value" className="w-full">
+                        <SelectValue
+                          placeholder={`Select ${kind.toLowerCase()}`}
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {values.map((v) => (
+                          <SelectItem key={v.id} value={v.id}>
+                            {v.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                )}
+              </div>
+              <fieldset className="grid gap-2">
+                <legend className="mb-1 text-sm font-medium">Channels</legend>
+                <div className="grid grid-cols-2 gap-2">
+                  {channels.map((c) => (
+                    <label
+                      key={c.value}
+                      className={cn(
+                        "flex items-center gap-2 rounded-lg border p-2.5 text-sm",
+                        c.later && "opacity-60",
+                      )}
+                    >
+                      <Checkbox
+                        checked={picked.includes(c.value)}
+                        disabled={c.later || c.value === "Portal"}
+                        onCheckedChange={(on) =>
+                          setPicked((p) =>
+                            on
+                              ? [...p, c.value]
+                              : p.filter((x) => x !== c.value),
+                          )
+                        }
+                      />
+                      {c.value}
+                      {c.later && (
+                        <span className="ml-auto text-[10px] text-muted-foreground">
+                          coming later
+                        </span>
+                      )}
+                    </label>
                   ))}
-                </SelectContent>
-              </Select>
-            </Field>
-            {kind !== "Everyone" && (
-              <Field>
-                <FieldLabel htmlFor="an-value">{kind}</FieldLabel>
-                <Select
-                  value={value}
-                  items={values.map((v) => ({ value: v.id, label: v.name }))}
-                  onValueChange={setValue}
-                >
-                  <SelectTrigger id="an-value" className="w-full">
-                    <SelectValue placeholder={`Select ${kind.toLowerCase()}`} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {values.map((v) => (
-                      <SelectItem key={v.id} value={v.id}>
-                        {v.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            )}
-          </div>
-          <fieldset className="grid gap-2">
-            <legend className="mb-1 text-sm font-medium">Channels</legend>
-            <div className="grid grid-cols-2 gap-2">
-              {channels.map((c) => (
-                <label
-                  key={c.value}
-                  className={cn(
-                    "flex items-center gap-2 rounded-lg border p-2.5 text-sm",
-                    c.later && "opacity-60",
-                  )}
-                >
-                  <Checkbox
-                    checked={picked.includes(c.value)}
-                    disabled={c.later || c.value === "Portal"}
-                    onCheckedChange={(on) =>
-                      setPicked((p) =>
-                        on ? [...p, c.value] : p.filter((x) => x !== c.value),
-                      )
-                    }
-                  />
-                  {c.value}
-                  {c.later && (
-                    <span className="ml-auto text-[10px] text-muted-foreground">
-                      coming later
-                    </span>
-                  )}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+                </div>
+              </fieldset>
+            </>
+          )}
           <label className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
             <span>
               <span className="flex items-center gap-1.5 font-medium">
@@ -491,15 +513,21 @@ function ComposeSheet({
             </span>
             <Switch checked={pinned} onCheckedChange={setPinned} />
           </label>
-          <Field orientation="horizontal">
-            <div className="flex-1">
-              <FieldLabel htmlFor="an-later">Schedule for later</FieldLabel>
-              <FieldDescription>
-                Sends automatically at the chosen time.
-              </FieldDescription>
-            </div>
-            <Switch id="an-later" checked={later} onCheckedChange={setLater} />
-          </Field>
+          {!sent && (
+            <Field orientation="horizontal">
+              <div className="flex-1">
+                <FieldLabel htmlFor="an-later">Schedule for later</FieldLabel>
+                <FieldDescription>
+                  Sends automatically at the chosen time.
+                </FieldDescription>
+              </div>
+              <Switch
+                id="an-later"
+                checked={later}
+                onCheckedChange={setLater}
+              />
+            </Field>
+          )}
           {later && (
             <Input
               type="datetime-local"
@@ -511,20 +539,28 @@ function ComposeSheet({
           )}
         </div>
         <SheetFooter className="flex-row justify-end border-t">
-          <Button
-            variant="outline"
-            disabled={pending || title.trim().length < 3}
-            onClick={() => save(false)}
-          >
-            Save draft
-          </Button>
-          <Button
-            disabled={pending || !valid || (later && sendAt <= now)}
-            onClick={() => save(true)}
-          >
-            {later ? <CalendarClock /> : <Send />}{" "}
-            {later ? "Schedule" : "Send now"}
-          </Button>
+          {sent ? (
+            <Button disabled={pending || !valid} onClick={() => save(true)}>
+              Save changes
+            </Button>
+          ) : (
+            <>
+              <Button
+                variant="outline"
+                disabled={pending || title.trim().length < 3}
+                onClick={() => save(false)}
+              >
+                Save draft
+              </Button>
+              <Button
+                disabled={pending || !valid || (later && sendAt <= now)}
+                onClick={() => save(true)}
+              >
+                {later ? <CalendarClock /> : <Send />}{" "}
+                {later ? "Schedule" : "Send now"}
+              </Button>
+            </>
+          )}
         </SheetFooter>
       </SheetContent>
     </Sheet>

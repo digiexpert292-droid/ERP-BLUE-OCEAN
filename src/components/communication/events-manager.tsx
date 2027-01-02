@@ -44,20 +44,30 @@ const kinds = EVENT_KINDS
 /** Audience choices: fixed groups plus courses and batches (by id). */
 export type EventAudienceChoice = { value: string; label: string }
 
+const Cancelled = ({ event }: { event: EventCard }) =>
+  event.cancelled === undefined ? null : (
+    <StatusBadge status="Cancelled" tone="danger" />
+  )
+
 export function EventsManager({
   initial,
   audiences,
   canEdit,
-  today,
+  now,
 }: {
   initial: EventCard[]
   audiences: EventAudienceChoice[]
   canEdit: boolean
-  today: string
+  /** Campus "YYYY-MM-DD HH:MM". */
+  now: string
 }) {
+  const today = now.slice(0, 10)
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const events = initial
+  const over = (e: EventCard) => `${e.date} ${e.end}` <= now
+  const canChange = (e: EventCard) =>
+    canEdit && !over(e) && e.cancelled === undefined
   const [view, setView] = useState<RecordView>("grid")
   const [open, setOpen] = useState(false)
   const blank = {
@@ -72,6 +82,8 @@ export function EventsManager({
     description: "",
     rsvp: true,
     capacity: "",
+    /** The date it had, which may stay even when it is today or earlier. */
+    was: "",
   }
   const [d, setD] = useState(blank)
   const editing = !!d.id
@@ -98,22 +110,23 @@ export function EventsManager({
       description: e.description,
       rsvp: e.rsvp,
       capacity: e.capacity ? String(e.capacity) : "",
+      was: e.date,
     })
     setOpen(true)
   }
 
   const valid =
     d.title.trim().length >= 3 &&
-    d.date >= today &&
+    (d.date >= today || d.date === d.was) &&
     d.end > d.start &&
     d.location.trim()
 
   const upcoming = events
-    .filter((e) => e.date >= today)
-    .sort((a, b) => a.date.localeCompare(b.date))
-  const past = events
-    .filter((e) => e.date < today)
-    .sort((a, b) => b.date.localeCompare(a.date))
+    .filter((e) => !over(e))
+    .sort((a, b) =>
+      `${a.date} ${a.start}`.localeCompare(`${b.date} ${b.start}`),
+    )
+  const past = events.filter(over).sort((a, b) => b.date.localeCompare(a.date))
 
   function create() {
     // "Course:<id>" / "Batch:<id>" carry the record id.
@@ -140,7 +153,9 @@ export function EventsManager({
         return
       }
       toast.success(editing ? "Event updated" : "Event created", {
-        description: editing ? undefined : "Its audience was notified.",
+        description: editing
+          ? "A new time or place is told to everyone invited."
+          : "Its audience was notified.",
       })
       setOpen(false)
       router.refresh()
@@ -165,7 +180,12 @@ export function EventsManager({
         fields={[
           {
             label: "Type",
-            cell: (e) => <StatusBadge status={e.kind} tone="info" />,
+            cell: (e) => (
+              <span className="flex flex-wrap gap-1">
+                <StatusBadge status={e.kind} tone="info" />
+                <Cancelled event={e} />
+              </span>
+            ),
           },
           {
             label: "When",
@@ -187,7 +207,7 @@ export function EventsManager({
         actions={
           canEdit
             ? (e) =>
-                e.date >= today ? (
+                canChange(e) ? (
                   <Button
                     variant="ghost"
                     size="icon-sm"
@@ -204,7 +224,7 @@ export function EventsManager({
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {items.map((e) => (
           <div key={e.id} className="relative">
-            {canEdit && e.date >= today && (
+            {canChange(e) && (
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -230,7 +250,10 @@ export function EventsManager({
                     <p className="font-semibold group-hover:text-ocean-500">
                       {e.title}
                     </p>
-                    <StatusBadge status={e.kind} tone="info" />
+                    <span className="flex flex-wrap gap-1">
+                      <StatusBadge status={e.kind} tone="info" />
+                      <Cancelled event={e} />
+                    </span>
                   </div>
                 </div>
                 <ul className="grid gap-1 text-xs text-muted-foreground">

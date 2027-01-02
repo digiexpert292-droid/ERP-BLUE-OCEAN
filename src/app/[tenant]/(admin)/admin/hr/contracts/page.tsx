@@ -8,7 +8,8 @@ import { StatCard } from "@/components/shared/stat-card"
 import { ContractsTable } from "@/components/hr/contracts-table"
 import { campusToday } from "@/lib/time"
 import { getContext } from "@/server/context/context"
-import { canDo } from "@/server/guards/guards"
+import { canAdminDelete } from "@/server/actions/admin-delete"
+import { canDo, isAdmin } from "@/server/guards/guards"
 import { listContracts } from "@/server/modules/hr/contracts"
 
 export const metadata: Metadata = { title: "Contracts" }
@@ -16,9 +17,10 @@ export const metadata: Metadata = { title: "Contracts" }
 async function Contracts() {
   const ctx = await getContext()
   const today = campusToday()
-  const [rows, canEdit] = await Promise.all([
+  const [rows, canEdit, canDelete] = await Promise.all([
     listContracts(ctx),
     canDo(ctx, "staff", "full"),
+    canAdminDelete(ctx, "staff"),
   ])
   const count = (state: string) => rows.filter((r) => r.state === state).length
   return (
@@ -51,7 +53,13 @@ async function Contracts() {
       </div>
       <Card className="gap-0 py-0">
         <CardContent className="p-4">
-          <ContractsTable rows={rows} today={today} canEdit={canEdit} />
+          <ContractsTable
+            rows={rows}
+            today={today}
+            canEdit={canEdit}
+            canDelete={canDelete}
+            lockedId={isAdmin(ctx) ? undefined : ctx.viewer?.membershipId}
+          />
         </CardContent>
       </Card>
     </>
@@ -63,7 +71,7 @@ export default function ContractsPage() {
     <>
       <PageHeader
         title="Contracts"
-        description="Employment terms payroll uses: pay, allowances, leave and the signed copy. Staff and trainers need a login to be on HR."
+        description="Employment terms payroll uses: pay, allowances, leave and the signed copy."
       />
       <Suspense fallback={<DetailSkeleton />}>
         <Contracts />

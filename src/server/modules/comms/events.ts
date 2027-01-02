@@ -10,7 +10,7 @@ import {
   type Rsvp,
 } from "@/lib/comms-rules"
 import { portalForRole, type RoleKey } from "@/lib/rbac"
-import { campusClock, campusInstant, campusToday } from "@/lib/time"
+import { campusClock, campusInstant, campusToday, formatDate } from "@/lib/time"
 import {
   ActionError,
   runAction,
@@ -153,6 +153,7 @@ async function toCards(
         : "Workshop") as EventKind,
       going: e.rsvps.filter((r) => r.answer === "GOING").length,
       myAnswer: mine ? answerFromDb[mine.answer] : undefined,
+      ...(e.cancelledAt ? { cancelled: e.cancelReason ?? "" } : {}),
     }
   })
 }
@@ -269,6 +270,67 @@ async function audienceUsers(
   return [...new Set(ids.filter((id): id is string => !!id))]
 }
 
+/** Tells these people about an event, each with the link of their own portal. */
+async function tellAbout(
+  ctx: Context,
+  tx: TenantTx,
+  e: { id: string },
+  userIds: string[],
+  title: string,
+  detail: string,
+): Promise<string[]> {
+  const users = await tx.user.findMany({
+    where: {
+      id: { in: userIds.filter((id) => id !== ctx.viewer?.membershipId) },
+      status: "ACTIVE",
+    },
+    select: { id: true, role: { select: { key: true } } },
+  })
+  const byLink = new Map<string, string[]>()
+  for (const u of users) {
+    const portal = portalForRole(u.role.key as RoleKey)
+    const link =
+      portal === "admin" ? `/admin/events/${e.id}` : `/${portal}/events`
+    byLink.set(link, [...(byLink.get(link) ?? []), u.id])
+  }
+  const outbox: string[] = []
+  for (const [link, ids] of byLink)
+    outbox.push(
+      ...(await notifyUsers(tx, {
+        userIds: ids,
+        type: "Event",
+        title,
+        detail,
+        link,
+        channels: ["Portal", "Email"],
+        source: "event",
+        sourceId: e.id,
+      })),
+    )
+  return outbox
+}
+
+/** The audience plus anyone who answered before it was narrowed. */
+async function invited(
+  tx: TenantTx,
+  e: {
+    id: string
+    audience: keyof typeof audienceFromDb
+    audienceRef: string | null
+  },
+) {
+  const answered = await tx.eventRsvp.findMany({
+    where: { eventId: e.id, answer: { not: "NOT_GOING" } },
+    select: { userId: true },
+  })
+  return [
+    ...new Set([
+      ...(await audienceUsers(tx, audienceFromDb[e.audience], e.audienceRef)),
+      ...answered.map((r) => r.userId),
+    ]),
+  ]
+}
+
 const time = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter a time like 09:30")
@@ -344,14 +406,52 @@ export async function saveEventFor(
         needsRsvp: input.rsvp,
         capacity: input.rsvp ? (input.capacity ?? null) : null,
       }
+      const when = `${formatDate(input.date)} ${input.start}–${input.end} · ${input.location}`
       if (input.id) {
-        const found = await tx.event.findFirst({
-          where: { id: input.id },
-          select: { id: true },
-        })
+        const found = await tx.event.findFirst({ where: { id: input.id } })
         if (!found) throw new ActionError("This event no longer exists.")
+        if (found.cancelledAt)
+          throw new ActionError("This event was cancelled.")
+        const moved =
+          found.startsAt.getTime() !== data.startsAt.getTime() ||
+          found.endsAt.getTime() !== data.endsAt.getTime() ||
+          found.location !== data.location
+        if (
+          input.date < campusToday() &&
+          found.startsAt.getTime() !== data.startsAt.getTime()
+        )
+          throw new ActionError("The date has passed.", {
+            date: ["The date has passed."],
+          })
+        const before = await invited(tx, found)
         await tx.event.update({ where: { id: found.id }, data })
-        return { id: found.id, created: false, outbox: [] }
+        if (data.endsAt <= new Date())
+          return { id: found.id, created: false, outbox: [] }
+        // Those already invited hear of a new time or place; people the event
+        // was opened to get the invitation.
+        const now = await audienceUsers(tx, input.audience, ref)
+        const old = new Set(before)
+        const outbox = [
+          ...(moved
+            ? await tellAbout(
+                ctx,
+                tx,
+                found,
+                before,
+                `Event changed: ${input.title}`,
+                `Now ${when}`,
+              )
+            : []),
+          ...(await tellAbout(
+            ctx,
+            tx,
+            found,
+            now.filter((id) => !old.has(id)),
+            `New event: ${input.title}`,
+            when,
+          )),
+        ]
+        return { id: found.id, created: false, outbox }
       }
       if (input.date < campusToday())
         throw new ActionError("The date has passed.", {
@@ -360,37 +460,14 @@ export async function saveEventFor(
       const e = await tx.event.create({
         data: { ...data, tenantId: ctx.tenantId },
       })
-      // Invite the audience: students go to their events page.
-      const userIds = await audienceUsers(tx, input.audience, ref)
-      const users = await tx.user.findMany({
-        where: { id: { in: userIds } },
-        select: { id: true, role: { select: { key: true } } },
-      })
-      const groups = new Map<string | undefined, string[]>()
-      for (const u of users) {
-        const portal = portalForRole(u.role.key as RoleKey)
-        const link =
-          portal === "student"
-            ? "/student/events"
-            : portal === "admin"
-              ? `/admin/events/${e.id}`
-              : undefined
-        groups.set(link, [...(groups.get(link) ?? []), u.id])
-      }
-      const outbox: string[] = []
-      for (const [link, ids] of groups)
-        outbox.push(
-          ...(await notifyUsers(tx, {
-            userIds: ids,
-            type: "Event",
-            title: `New event: ${input.title}`,
-            detail: `${input.date} ${input.start}–${input.end} · ${input.location}`,
-            link,
-            channels: ["Portal", "Email"],
-            source: "event",
-            sourceId: e.id,
-          })),
-        )
+      const outbox = await tellAbout(
+        ctx,
+        tx,
+        e,
+        await audienceUsers(tx, input.audience, ref),
+        `New event: ${input.title}`,
+        when,
+      )
       return { id: e.id, created: true, outbox }
     },
     raw,
@@ -401,6 +478,66 @@ export async function saveEventFor(
     ok: true,
     data: { id: result.data.id, created: result.data.created },
   }
+}
+
+const cancelSchema = z.object({
+  id: z.string().min(1),
+  reason: z
+    .string()
+    .trim()
+    .min(3, "Say why, so people know what happened.")
+    .max(255),
+})
+
+/** Calls an event off before it ends; everyone invited is told why. */
+export async function cancelEventFor(
+  ctx: Context,
+  raw: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  const result = await runAction<
+    typeof cancelSchema,
+    { id: string; title: string; outbox: string[] }
+  >(
+    ctx,
+    {
+      input: cancelSchema,
+      module: "events",
+      permission: { module: "events", level: "full" },
+      audit: (input, r) => ({
+        action: "update",
+        module: "events",
+        recordType: "event",
+        recordId: input.id,
+        summary: `Cancelled event “${r.title}”: ${input.reason}`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const e = await tx.event.findFirst({ where: { id: input.id } })
+      if (!e) throw new ActionError("This event no longer exists.")
+      if (e.cancelledAt)
+        throw new ActionError("This event is already cancelled.")
+      if (e.endsAt <= new Date())
+        throw new ActionError("This event is already over.")
+      await tx.event.update({
+        where: { id: e.id },
+        data: { cancelledAt: new Date(), cancelReason: input.reason },
+      })
+      const was = campusClock(e.startsAt)
+      const outbox = await tellAbout(
+        ctx,
+        tx,
+        e,
+        await invited(tx, e),
+        `Event cancelled: ${e.title}`,
+        `It was on ${formatDate(was.date)} ${was.time}. ${input.reason}`,
+      )
+      return { id: e.id, title: e.title, outbox }
+    },
+    raw,
+  )
+  if (!result.ok) return result
+  await deliverAfterCommit(ctx.tenantId, result.data.outbox)
+  return { ok: true, data: { id: result.data.id } }
 }
 
 /** The viewer's own RSVP: only for their events, before the start. */
@@ -425,6 +562,7 @@ export function rsvpFor(ctx: Context, raw: unknown) {
           startsAt: true,
           needsRsvp: true,
           capacity: true,
+          cancelledAt: true,
           audience: true,
           audienceRef: true,
         },
@@ -434,6 +572,7 @@ export function rsvpFor(ctx: Context, raw: unknown) {
         if (!inAudience(await viewerReach(ctx), e))
           throw new AccessError("FORBIDDEN")
       }
+      if (e.cancelledAt) throw new ActionError("This event was cancelled.")
       if (!e.needsRsvp) throw new ActionError("This event has no RSVP.")
       if (e.startsAt <= new Date())
         throw new ActionError("This event has already started.")
@@ -497,9 +636,10 @@ export function markEventAttendanceFor(ctx: Context, raw: unknown) {
     async ({ tx }, input) => {
       const e = await tx.event.findFirst({
         where: { id: input.eventId },
-        select: { id: true, title: true, startsAt: true },
+        select: { id: true, title: true, startsAt: true, cancelledAt: true },
       })
       if (!e) throw new ActionError("This event no longer exists.")
+      if (e.cancelledAt) throw new ActionError("This event was cancelled.")
       if (campusToday() < campusClock(e.startsAt).date)
         throw new ActionError("Attendance opens on the day of the event.")
       const { count } = await tx.eventRsvp.updateMany({
@@ -512,7 +652,7 @@ export function markEventAttendanceFor(ctx: Context, raw: unknown) {
   )
 }
 
-/** Deletes an event nobody has answered yet. */
+/** Deletes an event nobody has answered yet, or one that was cancelled. */
 export const deleteEventFor = adminDelete(
   {
     module: "events",
@@ -523,12 +663,16 @@ export const deleteEventFor = adminDelete(
   async ({ tx }, id) => {
     const found = await tx.event.findFirst({
       where: { id },
-      select: { title: true, _count: { select: { rsvps: true } } },
+      select: {
+        title: true,
+        cancelledAt: true,
+        _count: { select: { rsvps: true } },
+      },
     })
     if (!found) throw new ActionError("This event no longer exists.")
-    if (found._count.rsvps)
+    if (found._count.rsvps && !found.cancelledAt)
       throw new ActionError(
-        "People have already answered this event, so it can't be deleted.",
+        "People have already answered this event. Cancel it first, so they are told.",
       )
     await tx.event.delete({ where: { id } })
     return found.title

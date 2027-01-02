@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { addDays, campusToday } from "@/lib/time"
 import { prisma } from "@/server/db/prisma"
-import { lmsWorld, signInStudent, type LmsWorld } from "@/test/lms-fixture"
 import {
+  lmsWorld,
+  signInStudent,
+  signInTrainer,
+  type LmsWorld,
+} from "@/test/lms-fixture"
+import {
+  cancelEventFor,
+  deleteEventFor,
   eventDetail,
   listEvents,
   markEventAttendanceFor,
@@ -51,6 +58,47 @@ describe("events", () => {
       event({ start: "12:00", end: "10:00" }),
     )
     expect(bad.ok).toBe(false)
+  })
+
+  it("tells everyone invited when an event moves or is called off", async () => {
+    const s1 = await signInStudent(world, 1)
+    const trainer = await signInTrainer(world)
+    const told = async (ctx: typeof trainer) =>
+      (
+        await prisma.notification.findMany({
+          where: { userId: ctx.viewer!.membershipId, type: "Event" },
+          orderBy: { createdAt: "asc" },
+        })
+      ).map((n) => [n.title, n.link])
+    const batch = { audience: "Batch", audienceRef: world.batchId }
+    const id = await create(batch)
+    await rsvpFor(s1.ctx, { eventId: id, answer: "Going" })
+    await create({ ...batch, id, description: "Bring your CV." })
+    expect(await told(s1.ctx)).toHaveLength(1)
+    await create({ ...batch, id, location: "Library" })
+    expect(await told(trainer)).toEqual([
+      ["New event: CV workshop", "/trainer/events"],
+      ["Event changed: CV workshop", "/trainer/events"],
+    ])
+    expect((await deleteEventFor(world.admin, { id })).ok).toBe(false)
+    expect((await cancelEventFor(s1.ctx, { id, reason: "No" })).ok).toBe(false)
+    expect(
+      (await cancelEventFor(world.admin, { id, reason: "Speaker is ill" })).ok,
+    ).toBe(true)
+    expect((await told(s1.ctx)).at(-1)).toEqual([
+      "Event cancelled: CV workshop",
+      "/student/events",
+    ])
+    expect(await listEvents(s1.ctx)).toMatchObject([
+      { cancelled: "Speaker is ill" },
+    ])
+    expect((await rsvpFor(s1.ctx, { eventId: id, answer: "Maybe" })).ok).toBe(
+      false,
+    )
+    expect((await saveEventFor(world.admin, event({ ...batch, id }))).ok).toBe(
+      false,
+    )
+    expect((await deleteEventFor(world.admin, { id })).ok).toBe(true)
   })
 
   it("refuses an RSVP over capacity", async () => {

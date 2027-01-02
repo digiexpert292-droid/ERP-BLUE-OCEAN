@@ -11,9 +11,13 @@ import { ActionError, runAction } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
 import { canDo } from "@/server/guards/guards"
+import {
+  notifyResultsReviewed,
+  notifyResultsSent,
+} from "@/server/modules/comms/exam-notices"
 import { notifyResultsPublished } from "@/server/modules/comms/notifications"
 import { trainerSwitchOn, taughtBatchIds } from "@/server/modules/lms/scope"
-import { resultStatusFromDb, unitNoOf } from "./exams"
+import { resitStudentIds, resultStatusFromDb, unitNoOf } from "./exams"
 import { gradeRulesFor } from "./grades"
 import {
   candidatesOf,
@@ -40,8 +44,8 @@ export const unitCreditsOf = (credits: number, units: unknown) =>
  * Saves the marks, then sends the unit's result sheet: every candidate needs
  * a mark or "absent", and the unit's coursework must be approved.
  */
-export function sendResultsFor(ctx: Context, raw: unknown) {
-  return runAction(
+export async function sendResultsFor(ctx: Context, raw: unknown) {
+  const result = await runAction(
     ctx,
     {
       input: marksSchema,
@@ -61,7 +65,7 @@ export function sendResultsFor(ctx: Context, raw: unknown) {
     async ({ tx }, input) => {
       const exam = await writeExamMarks(tx, ctx, input)
       const [candidates, coursework, rules, marks, batch] = await Promise.all([
-        candidatesOf(tx, exam.batchId),
+        candidatesOf(tx, exam),
         courseworkFor(tx, exam.batchId, exam.unit),
         gradeRulesFor(tx),
         tx.examMark.findMany({ where: { examId: exam.id } }),
@@ -93,11 +97,16 @@ export function sendResultsFor(ctx: Context, raw: unknown) {
         ? "APPROVED"
         : "PENDING_APPROVAL"
       const found = await tx.resultSheet.findFirst({
-        where: { batchId: exam.batchId, unit: exam.unit },
+        where: {
+          batchId: exam.batchId,
+          unit: exam.unit,
+          attempt: exam.attempt,
+        },
       })
       const sheetData = {
         status,
         submittedById: ctx.viewer!.membershipId,
+        publishedAt: null,
         returnNote: null,
         ...(status === "APPROVED"
           ? { approvedById: ctx.viewer!.membershipId, approvedAt: new Date() }
@@ -114,6 +123,7 @@ export function sendResultsFor(ctx: Context, raw: unknown) {
               tenantId: ctx.tenantId,
               batchId: exam.batchId,
               unit: exam.unit,
+              attempt: exam.attempt,
             },
           })
       const credits = unitCreditsOf(batch.course.credits, batch.course.units)
@@ -127,6 +137,7 @@ export function sendResultsFor(ctx: Context, raw: unknown) {
               : round2((Number(m.marks) / exam.maxMarks) * 100)
           const cw = coursework.get(s.id)!
           const final = finalScore(cw, examPct, exam.weight)
+          const band = gradeFor(final, rules)
           return {
             tenantId: ctx.tenantId,
             sheetId: sheet.id,
@@ -134,7 +145,8 @@ export function sendResultsFor(ctx: Context, raw: unknown) {
             coursework: cw,
             exam: examPct,
             final,
-            grade: gradeFor(final, rules).grade,
+            grade: band.grade,
+            passing: band.passing,
             credits,
           }
         }),
@@ -151,6 +163,9 @@ export function sendResultsFor(ctx: Context, raw: unknown) {
     },
     raw,
   )
+  if (result.ok && result.data.status === "Pending approval")
+    await notifyResultsSent(ctx, result.data.id)
+  return result
 }
 
 // ---------- Review and publish ----------
@@ -176,17 +191,22 @@ const reviewAudit =
 /** Sets the status of the sheet's exam (not cancelled) for the batch and unit. */
 async function setExamStatus(
   tx: TenantTx,
-  s: { batchId: string; unit: string },
+  s: { batchId: string; unit: string; attempt: number },
   status: "MARKING" | "APPROVED",
 ) {
   await tx.exam.updateMany({
-    where: { batchId: s.batchId, unit: s.unit, status: { not: "CANCELLED" } },
+    where: {
+      batchId: s.batchId,
+      unit: s.unit,
+      attempt: s.attempt,
+      status: { not: "CANCELLED" },
+    },
     data: { status },
   })
 }
 
-export function approveResultsFor(ctx: Context, raw: unknown) {
-  return runAction(
+export async function approveResultsFor(ctx: Context, raw: unknown) {
+  const result = await runAction(
     ctx,
     {
       input: z.object({ sheetId: z.string().min(1) }),
@@ -210,14 +230,20 @@ export function approveResultsFor(ctx: Context, raw: unknown) {
         },
       })
       await setExamStatus(tx, s, "APPROVED")
-      return { title: `${s.batch.code} ${s.unit}` }
+      return { id: s.id, title: `${s.batch.code} ${s.unit}` }
     },
     raw,
   )
+  if (result.ok) await notifyResultsReviewed(ctx, result.data.id)
+  return result
 }
 
-export function returnResultsFor(ctx: Context, raw: unknown) {
-  return runAction(
+/**
+ * Sends a sheet back for changes. A published one can be taken back too, to
+ * correct a mistake: students stop seeing it until it is published again.
+ */
+export async function returnResultsFor(ctx: Context, raw: unknown) {
+  const result = await runAction(
     ctx,
     {
       input: z.object({
@@ -234,19 +260,37 @@ export function returnResultsFor(ctx: Context, raw: unknown) {
     },
     async ({ tx }, input) => {
       const s = await sheetOrThrow(tx, input.sheetId)
-      if (s.status !== "PENDING_APPROVAL" && s.status !== "APPROVED")
-        throw new ActionError(
-          "Only results waiting for approval or approved can be returned.",
-        )
+      if (s.status === "DRAFT" || s.status === "RETURNED")
+        throw new ActionError("These results are already open for changes.")
+      if (s.status === "PUBLISHED") {
+        const resit = await tx.exam.count({
+          where: {
+            batchId: s.batchId,
+            unit: s.unit,
+            attempt: { gt: s.attempt },
+            status: { not: "CANCELLED" },
+          },
+        })
+        if (resit)
+          throw new ActionError(
+            "A resit was planned from these results. Cancel it first.",
+          )
+      }
       await tx.resultSheet.update({
         where: { id: s.id },
-        data: { status: "RETURNED", returnNote: input.note },
+        data: {
+          status: "RETURNED",
+          returnNote: input.note,
+          publishedAt: null,
+        },
       })
       await setExamStatus(tx, s, "MARKING")
-      return { title: `${s.batch.code} ${s.unit}` }
+      return { id: s.id, title: `${s.batch.code} ${s.unit}` }
     },
     raw,
   )
+  if (result.ok) await notifyResultsReviewed(ctx, result.data.id)
+  return result
 }
 
 /** Whether the viewer may publish this batch's results. */
@@ -294,6 +338,8 @@ export type SheetCard = {
   unit: string
   unitNo: number
   status: ResultStatus
+  /** 1 is the first sitting; more is a resit. */
+  attempt: number
   submittedBy: string
   updated: string
   students: number
@@ -301,22 +347,16 @@ export type SheetCard = {
   average: number
 }
 
-const passes = (grade: string, rules: GradeRule[]) =>
-  rules.find((r) => r.grade === grade)?.passing ?? false
-
 export async function resultSheetCards(ctx: Context): Promise<SheetCard[]> {
   const scope = await examScope(ctx)
-  const [sheets, rules] = await Promise.all([
-    ctx.db.resultSheet.findMany({
-      where: scope ? { batchId: { in: scope } } : {},
-      include: {
-        batch: { select: { code: true, course: { select: { units: true } } } },
-        submittedBy: { select: { name: true } },
-        results: { select: { final: true, grade: true } },
-      },
-    }),
-    gradeRulesFor(ctx.db),
-  ])
+  const sheets = await ctx.db.resultSheet.findMany({
+    where: scope ? { batchId: { in: scope } } : {},
+    include: {
+      batch: { select: { code: true, course: { select: { units: true } } } },
+      submittedBy: { select: { name: true } },
+      results: { select: { final: true, passing: true } },
+    },
+  })
   return sheets
     .map((s) => {
       const n = s.results.length
@@ -326,21 +366,24 @@ export async function resultSheetCards(ctx: Context): Promise<SheetCard[]> {
         unit: s.unit,
         unitNo: unitNoOf(s.batch.course.units, s.unit),
         status: resultStatusFromDb[s.status],
+        attempt: s.attempt,
         submittedBy: s.submittedBy?.name ?? "—",
         updated: fmt(s.publishedAt) ?? fmt(s.approvedAt) ?? "",
         students: n,
         passRate: n
-          ? Math.round(
-              (100 * s.results.filter((r) => passes(r.grade, rules)).length) /
-                n,
-            )
+          ? Math.round((100 * s.results.filter((r) => r.passing).length) / n)
           : 0,
         average: n
           ? Math.round(s.results.reduce((t, r) => t + Number(r.final), 0) / n)
           : 0,
       }
     })
-    .sort((a, b) => a.batch.localeCompare(b.batch) || a.unitNo - b.unitNo)
+    .sort(
+      (a, b) =>
+        a.batch.localeCompare(b.batch) ||
+        a.unitNo - b.unitNo ||
+        a.attempt - b.attempt,
+    )
 }
 
 export type SheetRow = {
@@ -355,6 +398,9 @@ export type SheetRow = {
 }
 
 export type SheetView = SheetCard & {
+  batchId: string
+  /** Students who can be given a resit now (published, none planned yet). */
+  resitFor: number
   course: string
   examId: string | null
   weight: number | null
@@ -390,16 +436,35 @@ export async function resultSheet(
     },
   })
   if (!s) return null
-  const [rules, exam] = await Promise.all([
+  const [rules, exam, later] = await Promise.all([
     gradeRulesFor(ctx.db),
     ctx.db.exam.findFirst({
-      where: { batchId: s.batchId, unit: s.unit, status: { not: "CANCELLED" } },
+      where: {
+        batchId: s.batchId,
+        unit: s.unit,
+        attempt: s.attempt,
+        status: { not: "CANCELLED" },
+      },
       select: { id: true, weight: true },
+    }),
+    ctx.db.exam.count({
+      where: {
+        batchId: s.batchId,
+        unit: s.unit,
+        attempt: { gt: s.attempt },
+        status: { not: "CANCELLED" },
+      },
     }),
   ])
   const card = (await resultSheetCards(ctx)).find((c) => c.id === s.id)!
   return {
     ...card,
+    batchId: s.batchId,
+    resitFor:
+      s.status === "PUBLISHED" && !later
+        ? (await resitStudentIds(ctx.db, { ...s, attempt: s.attempt + 1 }))
+            .length
+        : 0,
     course: s.batch.course.name,
     examId: exam?.id ?? null,
     weight: exam?.weight ?? null,
@@ -414,7 +479,7 @@ export async function resultSheet(
       exam: r.exam === null ? null : Number(r.exam),
       final: Number(r.final),
       grade: r.grade,
-      passing: passes(r.grade, rules),
+      passing: r.passing,
     })),
     rules,
     canReview: await canDo(ctx, "exams", "full"),

@@ -268,7 +268,7 @@ export function QuizBuilder({
                   Show results immediately
                 </FieldLabel>
                 <FieldDescription>
-                  Off: students see marks after you publish them.
+                  Off: students see their marks once the quiz has closed.
                 </FieldDescription>
               </div>
               <Switch

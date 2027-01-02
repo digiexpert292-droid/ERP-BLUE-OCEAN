@@ -7,6 +7,7 @@ import {
   campusToday,
   startOfWeek,
 } from "@/lib/time"
+import { dayAfter, type ReportFilter } from "@/lib/report-period"
 import type { Context } from "@/server/context/context"
 import { inScope, ownBatchIds } from "./scope"
 
@@ -105,6 +106,13 @@ function heldIn(s: {
   return { online, room: online && !onlineRoom ? null : (s.room?.name ?? null) }
 }
 
+/** A report's batch and dates as a marks filter. */
+const marksOf = ({ batchId, from, to }: ReportFilter) => ({
+  batchIds: batchId ? [batchId] : undefined,
+  from: from ? campusInstant(from, "00:00") : undefined,
+  to: to ? campusInstant(dayAfter(to), "00:00") : undefined,
+})
+
 const groupBy = <T>(rows: T[], key: (r: T) => string) => {
   const map = new Map<string, T[]>()
   for (const r of rows) map.set(key(r), [...(map.get(key(r)) ?? []), r])
@@ -161,12 +169,13 @@ export type StudentAttendance = {
   }[]
 }
 
-/** One student's marks, newest first, with counts and the rate. */
+/** One student's marks, newest first, with counts and the rate (in these batches only when given). */
 export async function studentAttendance(
   ctx: Context,
   studentId: string,
+  batchIds?: string[],
 ): Promise<StudentAttendance> {
-  const rows = await marks(ctx, { studentIds: [studentId] })
+  const rows = await marks(ctx, { studentIds: [studentId], batchIds })
   const counts: Record<Mark, number> = {
     Present: 0,
     Late: 0,
@@ -206,8 +215,13 @@ export type LowAttendanceRow = {
 export async function lowAttendance(
   ctx: Context,
   limit = LOW_ATTENDANCE_LIMIT,
+  filter: ReportFilter = {},
 ): Promise<LowAttendanceRow[]> {
-  const rates = await studentRates(ctx)
+  const rates = new Map(
+    [...groupBy(await marks(ctx, marksOf(filter)), (r) => r.studentId)].map(
+      ([id, rows]) => [id, attendanceRate(rows.map((r) => r.mark))],
+    ),
+  )
   const below = [...rates]
     .filter(([, r]) => r !== null && r < limit)
     .map(([id]) => id)
@@ -255,20 +269,39 @@ export type AttendanceOverview = {
     students: number
     rate: number | null
     sessions: number
+    /** Students below the warning limit in this batch. */
+    low: number
   }[]
 }
 
-/** The Attendance page: unfinished batches with their rates, and this week's absences. */
+/**
+ * The Attendance page and report: unfinished batches with their rates, and
+ * this week's absences. With dates, finished batches that met then as well.
+ */
 export async function attendanceOverview(
   ctx: Context,
+  filter: ReportFilter = {},
 ): Promise<AttendanceOverview> {
   const scope = await ownBatchIds(ctx, "attendance")
   const today = campusToday()
   const weekStart = startOfWeek(today)
-  const [all, batches, week] = await Promise.all([
-    marks(ctx),
+  const all = await marks(ctx, marksOf(filter))
+  const met = [...new Set(all.map((r) => r.batchId))]
+  const [batches, week] = await Promise.all([
     ctx.db.batch.findMany({
-      where: { id: inScope(scope), endDate: { gte: new Date(today) } },
+      where: {
+        AND: [
+          { id: inScope(scope) },
+          filter.batchId
+            ? { id: filter.batchId }
+            : {
+                OR: [
+                  { endDate: { gte: new Date(today) } },
+                  ...(filter.from || filter.to ? [{ id: { in: met } }] : []),
+                ],
+              },
+        ],
+      },
       orderBy: { code: "asc" },
       select: {
         id: true,
@@ -301,6 +334,10 @@ export async function attendanceOverview(
         students: b._count.enrolments,
         rate: attendanceRate(rows.map((r) => r.mark)),
         sessions: new Set(rows.map((r) => r.sessionId)).size,
+        low: [...groupBy(rows, (r) => r.studentId).values()].filter((own) => {
+          const rate = attendanceRate(own.map((r) => r.mark))
+          return rate !== null && rate < LOW_ATTENDANCE_LIMIT
+        }).length,
       }
     }),
   }
@@ -358,4 +395,40 @@ export async function attendanceSummary(
       }))
       .sort((a, b) => a.programme.localeCompare(b.programme)),
   }
+}
+
+/** Marks of each student in each batch (custom export). */
+export async function attendanceExport(ctx: Context) {
+  const all = await marks(ctx)
+  const [students, batches] = await Promise.all([
+    ctx.db.student.findMany({
+      where: { id: { in: [...new Set(all.map((r) => r.studentId))] } },
+      select: { id: true, studentNo: true, name: true },
+    }),
+    ctx.db.batch.findMany({
+      where: { id: { in: [...new Set(all.map((r) => r.batchId))] } },
+      select: { id: true, code: true },
+    }),
+  ])
+  const student = new Map(students.map((s) => [s.id, s]))
+  const code = new Map(batches.map((b) => [b.id, b.code]))
+  return [...groupBy(all, (r) => `${r.batchId}:${r.studentId}`).values()]
+    .map((rows) => {
+      const count = (m: Mark) => rows.filter((r) => r.mark === m).length
+      const s = student.get(rows[0]!.studentId)
+      return {
+        Batch: code.get(rows[0]!.batchId) ?? "",
+        "Student ID": s?.studentNo ?? "",
+        Name: s?.name ?? "",
+        Classes: rows.length,
+        Present: count("Present"),
+        Late: count("Late"),
+        Absent: count("Absent"),
+        Excused: count("Excused"),
+        "Attendance %": attendanceRate(rows.map((r) => r.mark)) ?? "",
+      }
+    })
+    .sort(
+      (a, b) => a.Batch.localeCompare(b.Batch) || a.Name.localeCompare(b.Name),
+    )
 }

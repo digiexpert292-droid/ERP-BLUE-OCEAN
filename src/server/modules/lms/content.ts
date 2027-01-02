@@ -162,6 +162,7 @@ export async function lessonsFor(
         .map((p) => p.requiresLessonId),
       minutes: rule?.minutes ?? undefined,
       completeWhen: rule ? completionFromDb[rule.completion] : undefined,
+      quizIds: rule?.quizIds.length ? rule.quizIds : undefined,
     }
   })
   // Modules follow the course's unit order; lessons keep their position.
@@ -197,6 +198,30 @@ export async function materialsFor(
     size: fileSize(m.sizeBytes),
     updated: iso(m.uploadedAt),
     fileKey: m.fileKey,
+  }))
+}
+
+export type CourseQuiz = { id: string; courseId: string; label: string }
+
+/** Quizzes of the courses' batches, to choose what finishes a lesson. */
+export async function courseQuizzes(
+  ctx: Context,
+  courseIds: string[],
+): Promise<CourseQuiz[]> {
+  if (!courseIds.length) return []
+  const rows = await ctx.db.quiz.findMany({
+    where: { batch: { courseId: { in: courseIds } } },
+    orderBy: [{ batch: { code: "asc" } }, { opensAt: "asc" }],
+    select: {
+      id: true,
+      title: true,
+      batch: { select: { code: true, courseId: true } },
+    },
+  })
+  return rows.map((q) => ({
+    id: q.id,
+    courseId: q.batch.courseId,
+    label: `${q.title} (${q.batch.code})`,
   }))
 }
 
@@ -236,6 +261,11 @@ async function lessonOrThrow(tx: TenantTx, id: string) {
   const lesson = await tx.lesson.findFirst({ where: { id } })
   if (!lesson) throw new ActionError("This lesson no longer exists.")
   return lesson
+}
+
+/** Deletes a lesson's own file; a media library file belongs to the library. */
+async function dropLessonFile(key: string | null) {
+  if (key && parseKey(key)?.area === "lesson") await deleteFile(key)
 }
 
 /** Numbers a module's lessons 1, 2, 3… in their current order. */
@@ -293,7 +323,16 @@ export function saveLessonFor(ctx: Context, raw: unknown) {
         })
       if (input.type === "File") {
         const key = parseKey(input.fileKey)
-        if (!key || key.area !== "lesson" || key.tenantId !== ctx.tenantId)
+        // A file of its own, or one from the media library.
+        const known =
+          key?.tenantId === ctx.tenantId &&
+          (key.area === "lesson" ||
+            (key.area === "media" &&
+              !!(await tx.mediaItem.findFirst({
+                where: { fileKey: input.fileKey },
+                select: { id: true },
+              }))))
+        if (!known)
           throw new ActionError("Upload the lesson's file.", {
             fileKey: ["Upload the lesson's file."],
           })
@@ -324,8 +363,8 @@ export function saveLessonFor(ctx: Context, raw: unknown) {
           await renumber(tx, lesson.courseId, lesson.module)
           await renumber(tx, lesson.courseId, input.module)
         }
-        if (lesson.fileKey && lesson.fileKey !== data.fileKey)
-          await deleteFile(lesson.fileKey)
+        if (lesson.fileKey !== data.fileKey)
+          await dropLessonFile(lesson.fileKey)
         return { id: lesson.id, created: false }
       }
 
@@ -440,7 +479,7 @@ export function deleteLessonFor(ctx: Context, raw: unknown) {
       })
       await tx.lesson.delete({ where: { id: lesson.id } })
       await renumber(tx, lesson.courseId, lesson.module)
-      if (lesson.fileKey) await deleteFile(lesson.fileKey)
+      await dropLessonFile(lesson.fileKey)
       return { title: lesson.title }
     },
     raw,
@@ -459,6 +498,7 @@ export const lessonRuleSchema = z.object({
   completeWhen: z.enum(
     completionRules as [CompletionRule, ...CompletionRule[]],
   ),
+  quizIds: z.array(z.string().min(1)).max(50).default([]),
 })
 
 export function saveLessonRuleFor(ctx: Context, raw: unknown) {
@@ -486,6 +526,21 @@ export function saveLessonRuleFor(ctx: Context, raw: unknown) {
         throw new ActionError("Enter the minutes a student must spend.", {
           minutes: ["Enter the minutes a student must spend."],
         })
+
+      const quizIds =
+        input.completeWhen === "Quiz passed" ? [...new Set(input.quizIds)] : []
+      if (input.completeWhen === "Quiz passed") {
+        const found = await tx.quiz.count({
+          where: {
+            id: { in: quizIds },
+            batch: { courseId: lesson.courseId },
+          },
+        })
+        if (!quizIds.length || found !== quizIds.length)
+          throw new ActionError("Choose the quiz a student must pass.", {
+            quizIds: ["Choose the quiz a student must pass."],
+          })
+      }
 
       const prerequisiteIds = [...new Set(input.prerequisiteIds)]
       const siblings = await tx.lesson.findMany({
@@ -515,6 +570,7 @@ export function saveLessonRuleFor(ctx: Context, raw: unknown) {
           input.release === "On date" ? new Date(input.releaseDate) : null,
         completion: completionToDb[input.completeWhen],
         minutes: input.minutes,
+        quizIds,
       }
       await tx.lessonRule.upsert({
         where: { lessonId: lesson.id },
@@ -665,13 +721,15 @@ export async function canReadLessonFile(
   ctx: Context,
   key: string,
 ): Promise<boolean> {
-  const lesson = await ctx.db.lesson.findFirst({
+  // A media library file can be in several lessons; one the viewer may open
+  // is enough.
+  const lessons = await ctx.db.lesson.findMany({
     where: { fileKey: key },
     select: { courseId: true, published: true },
   })
-  return (
-    !!lesson && (await mayReadCourse(ctx, lesson.courseId, lesson.published))
-  )
+  for (const l of lessons)
+    if (await mayReadCourse(ctx, l.courseId, l.published)) return true
+  return false
 }
 
 /** Course editors and students on the course. */

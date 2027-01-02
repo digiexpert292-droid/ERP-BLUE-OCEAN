@@ -17,6 +17,7 @@ import type { TenantTx } from "@/server/db/tenant-scope"
 import { AccessError, requirePermission } from "@/server/guards/guards"
 import { parseKey } from "@/server/storage/rules"
 import { deleteFile, FileRefused, uploadFile } from "@/server/storage/storage"
+import { notifyWorkMarked } from "@/server/modules/comms/learning-notices"
 import { rubricFromDb } from "./assignments"
 import { syncGradeItem } from "./gradebook"
 import { assertBatchWork, assessmentScope, currentStudent } from "./scope"
@@ -252,8 +253,9 @@ const markSchema = z
  * Marks one submission. Rubric picks are scaled to the assignment's marks; a
  * late submission loses the assignment's penalty percent.
  */
-export function markSubmissionFor(ctx: Context, raw: unknown) {
-  return runAction(
+export async function markSubmissionFor(ctx: Context, raw: unknown) {
+  let changed = false
+  const result = await runAction(
     ctx,
     {
       input: markSchema,
@@ -262,7 +264,13 @@ export function markSubmissionFor(ctx: Context, raw: unknown) {
       permission: { module: "assessments", level: "view" },
       audit: (
         input,
-        r: { name: string; title: string; marks: number; penalty: number },
+        r: {
+          id: string
+          name: string
+          title: string
+          marks: number
+          penalty: number
+        },
       ) => ({
         action: "update",
         module: "assessments",
@@ -307,13 +315,17 @@ export function markSubmissionFor(ctx: Context, raw: unknown) {
         where: { id: s.id },
         data: {
           marks,
+          givenMarks: given,
           feedback: input.feedback || null,
           markedById: ctx.viewer!.membershipId,
           markedAt: new Date(),
         },
       })
+      changed =
+        marks !== s.marks || (input.feedback || null) !== (s.feedback || null)
       await syncGradeItem(tx, { kind: "ASSIGNMENT", sourceId: a.id })
       return {
+        id: s.id,
         name: s.student.name,
         title: a.title,
         marks,
@@ -322,6 +334,9 @@ export function markSubmissionFor(ctx: Context, raw: unknown) {
     },
     raw,
   )
+  // Saving the same marks and feedback again tells nobody.
+  if (result.ok && changed) await notifyWorkMarked(ctx, result.data.id)
+  return result
 }
 
 // ---------- Files ----------

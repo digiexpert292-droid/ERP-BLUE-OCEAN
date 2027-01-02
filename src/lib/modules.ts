@@ -130,7 +130,14 @@ export const moduleDefs: ModuleDef[] = [
     "Calendar & events",
     "Academics",
     "Shared calendar, events, RSVP and holidays.",
-    ["/admin/events", "/admin/calendar", "/admin/holidays", "/student/events"],
+    [
+      "/admin/events",
+      "/admin/calendar",
+      "/admin/holidays",
+      "/trainer/events",
+      "/student/events",
+      "/parent/events",
+    ],
   ),
   m(
     "communication",
@@ -143,6 +150,7 @@ export const moduleDefs: ModuleDef[] = [
       "/admin/tickets",
       "/admin/notifications",
       "/trainer/announcements",
+      "/trainer/messages",
     ],
   ),
   m(
@@ -184,7 +192,7 @@ export const moduleDefs: ModuleDef[] = [
     "Exams & results",
     "Academics",
     "Exam schedule, marks, results, transcripts and grade rules.",
-    ["/admin/exams", "/student/results"],
+    ["/admin/exams", "/trainer/exams", "/student/results", "/parent/results"],
   ),
   m(
     "certificates",

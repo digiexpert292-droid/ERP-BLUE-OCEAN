@@ -9,7 +9,7 @@ import {
   type TrainerPermissionKey,
 } from "@/lib/rbac"
 import { campusToday } from "@/lib/time"
-import { salaryRule, trainerFields } from "@/lib/validators/people"
+import { leftOn, salaryRule, trainerFields } from "@/lib/validators/people"
 import {
   ActionError,
   runAction,
@@ -24,6 +24,7 @@ import {
 } from "@/server/guards/guards"
 import { hoursTaught } from "@/server/modules/hr/attendance"
 import { batchClash } from "@/server/modules/schedule/slots"
+import { leavingDate } from "@/server/people/leaving"
 import { assertLoginFree, inviteLogin, syncLogin } from "@/server/people/logins"
 
 // Trainers: the list, Add trainer (invited login with permission switches and
@@ -172,6 +173,8 @@ export type TrainerProfile = {
   joined: string
   /** Joining date for the edit form (YYYY-MM-DD). */
   joinedOn: string
+  /** Last working day, or "". */
+  leftOn: string
   switches: Record<TrainerPermissionKey, boolean>
   batches: {
     id: string
@@ -270,6 +273,7 @@ async function loadTrainer(
     employment: statusLabel[t.status],
     joined: dayLabel(t.joinedOn),
     joinedOn: t.joinedOn.toISOString().slice(0, 10),
+    leftOn: t.leftOn ? t.leftOn.toISOString().slice(0, 10) : "",
     switches: { ...defaultTrainerSwitches(), ...saved },
     batches: t.batches.map(({ isMain, batch: b }) => ({
       id: b.id,
@@ -329,6 +333,7 @@ export const editTrainerSchema = trainerFields
   .extend({
     id: z.string().min(1),
     status: z.enum(["Active", "On leave", "Inactive"]),
+    leftOn,
   })
   .refine(...salaryRule)
 
@@ -467,7 +472,13 @@ export function updateTrainerFor(
     async ({ tx }, input) => {
       const trainer = await tx.trainer.findFirst({
         where: { id: input.id },
-        select: { id: true, userId: true },
+        select: {
+          id: true,
+          userId: true,
+          status: true,
+          leftOn: true,
+          joinedOn: true,
+        },
       })
       if (!trainer) throw new ActionError("This trainer no longer exists.")
       const email = input.email.toLowerCase()
@@ -486,6 +497,7 @@ export function updateTrainerFor(
           monthlySalary: salaryOf(input),
           city: input.city,
           status: fromStatus[input.status],
+          leftOn: leavingDate(input, trainer),
           ...(input.joined ? { joinedOn: new Date(input.joined) } : {}),
         },
       })

@@ -1,6 +1,8 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
+import Link from "next/link"
 import { notFound } from "next/navigation"
+import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { BackButton } from "@/components/shared/profile-header"
@@ -11,14 +13,35 @@ import { transcript } from "@/server/modules/exams/transcripts"
 
 export const metadata: Metadata = { title: "Transcript" }
 
-async function Content({ params }: { params: Promise<{ id: string }> }) {
+type Props = PageProps<"/[tenant]/admin/exams/transcripts/[id]">
+
+async function Content({ params, searchParams }: Props) {
   const { id } = await params
-  const t = await transcript(await getContext(), id)
+  const { course } = await searchParams
+  const t = await transcript(
+    await getContext(),
+    id,
+    typeof course === "string" ? course : undefined,
+  )
   if (!t) notFound()
   return (
     <>
-      <div className="mb-4">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         <BackButton href="/admin/exams/transcripts" label="Transcripts" />
+        {t.courses.length > 1 &&
+          t.courses.map((c) => (
+            <Button
+              key={c.id}
+              size="sm"
+              variant={c.id === t.courseId ? "default" : "outline"}
+              nativeButton={false}
+              render={
+                <Link href={`/admin/exams/transcripts/${id}?course=${c.id}`} />
+              }
+            >
+              {c.name}
+            </Button>
+          ))}
       </div>
       <Tabs defaultValue="transcript">
         <TabsList className="mb-4">
@@ -46,12 +69,10 @@ async function Content({ params }: { params: Promise<{ id: string }> }) {
   )
 }
 
-export default function TranscriptPage({
-  params,
-}: PageProps<"/[tenant]/admin/exams/transcripts/[id]">) {
+export default function TranscriptPage(props: Props) {
   return (
     <Suspense fallback={<DetailSkeleton />}>
-      <Content params={params} />
+      <Content {...props} />
     </Suspense>
   )
 }

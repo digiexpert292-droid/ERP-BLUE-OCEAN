@@ -4,6 +4,7 @@ import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import {
   useForm,
+  useWatch,
   type Control,
   type FieldValues,
   type Path,
@@ -49,8 +50,11 @@ type RoleChoice = { value: string; label: string }
 /** Fields shared by Add and Edit. */
 function StaffFields<T extends FieldValues>({
   control,
+  hasContract,
 }: {
   control: Control<T>
+  /** Pay and its end date are on the contract, so not asked here. */
+  hasContract?: boolean
 }) {
   const name = (n: string) => n as Path<T>
   return (
@@ -88,13 +92,15 @@ function StaffFields<T extends FieldValues>({
         placeholder="+92 300 1234567"
         required
       />
-      <TextField
-        control={control}
-        name={name("salary")}
-        label="Monthly salary (PKR)"
-        inputMode="numeric"
-        required
-      />
+      {!hasContract && (
+        <TextField
+          control={control}
+          name={name("salary")}
+          label="Monthly salary (PKR)"
+          inputMode="numeric"
+          required
+        />
+      )}
       <TextField
         control={control}
         name={name("joined")}
@@ -102,13 +108,20 @@ function StaffFields<T extends FieldValues>({
         type="date"
         required
       />
-      <TextField
-        control={control}
-        name={name("contractEnd")}
-        label="Contract ends"
-        type="date"
-        description="Leave empty for a permanent contract."
-      />
+      {hasContract ? (
+        <p className="text-sm text-muted-foreground sm:col-span-2">
+          Salary and contract dates come from the contract. Change them under HR
+          › Contracts.
+        </p>
+      ) : (
+        <TextField
+          control={control}
+          name={name("contractEnd")}
+          label="Contract ends"
+          type="date"
+          description="Leave empty for a permanent contract."
+        />
+      )}
     </>
   )
 }
@@ -241,11 +254,36 @@ export function AddStaffButton({
   )
 }
 
-export function EditStaffButton({ member }: { member: StaffUpdateValues }) {
+/** Last working day, shown while the status is Inactive. */
+export function LeftOnField<T extends FieldValues>({
+  control,
+}: {
+  control: Control<T>
+}) {
+  return (
+    <TextField
+      control={control}
+      name={"leftOn" as Path<T>}
+      label="Last working day"
+      type="date"
+      max={campusToday()}
+      description="Payroll pays them up to and including this day."
+    />
+  )
+}
+
+export function EditStaffButton({
+  member,
+  hasContract,
+}: {
+  member: StaffUpdateValues
+  hasContract: boolean
+}) {
   const form = useForm<StaffUpdateValues>({
     resolver: zodResolver(staffUpdateSchema),
     defaultValues: member,
   })
+  const status = useWatch({ control: form.control, name: "status" })
   const d = useStaffDialog(form, updateStaff, "Staff member updated")
 
   return (
@@ -273,14 +311,20 @@ export function EditStaffButton({ member }: { member: StaffUpdateValues }) {
             noValidate
             className="grid gap-4 sm:grid-cols-2"
           >
-            <StaffFields control={form.control} />
+            <StaffFields control={form.control} hasContract={hasContract} />
             <SelectField
               control={form.control}
               name="status"
               label="Status"
               required
               options={options(["Active", "On leave", "Inactive"])}
+              onValueChange={(v) =>
+                v === "Inactive" &&
+                !form.getValues("leftOn") &&
+                form.setValue("leftOn", campusToday())
+              }
             />
+            {status === "Inactive" && <LeftOnField control={form.control} />}
           </form>
           <DialogFooter>
             <Button variant="outline" onClick={() => d.setOpen(false)}>

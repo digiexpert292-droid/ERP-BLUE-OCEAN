@@ -41,7 +41,11 @@ export function ExamMarksEntry({
   rules,
   canEnter,
   approvesOwn,
-}: MarksEntry) {
+  base = "/admin/exams",
+}: MarksEntry & {
+  /** The portal's exam pages. */
+  base?: string
+}) {
   const params = useSearchParams()
   const router = useRouter()
   const [busy, start] = useTransition()
@@ -54,6 +58,8 @@ export function ExamMarksEntry({
   const [state, setState] = useState(() =>
     Object.fromEntries(sheets.map((s) => [s.examId, s])),
   )
+  /** What is being typed, so "7." can become "7.5". */
+  const [typing, setTyping] = useState({ key: "", text: "" })
   const sheet = state[examId]
   if (!sheet)
     return (
@@ -153,11 +159,19 @@ export function ExamMarksEntry({
           tone={resultTone[sheet.sheetStatus]}
         />
         <Link
-          href={`/admin/exams/${examId}`}
+          href={`${base}/${examId}`}
           className="text-sm text-ocean-600 hover:underline dark:text-wave-400"
         >
           Exam details
         </Link>
+        {sheet.sheetId && (
+          <Link
+            href={`${base}/results/${sheet.sheetId}`}
+            className="text-sm text-ocean-600 hover:underline dark:text-wave-400"
+          >
+            Result sheet
+          </Link>
+        )}
       </div>
 
       {sheet.returnNote && sheet.sheetStatus === "Returned" && (
@@ -169,6 +183,12 @@ export function ExamMarksEntry({
         <p className="mb-4 rounded-lg bg-warning/10 p-3 text-sm text-warning">
           Coursework for this unit is not approved yet. Marks can be saved, but
           results can be sent only after the unit marks are approved.
+        </p>
+      )}
+      {!canEnter && (
+        <p className="mb-4 flex items-center gap-2 rounded-lg bg-muted p-3 text-sm text-muted-foreground">
+          <Lock className="size-4" /> You can read these marks. Entering them is
+          switched off for you; ask the office.
         </p>
       )}
       {locked && canEnter && (
@@ -248,7 +268,12 @@ export function ExamMarksEntry({
                       aria-label={`Exam marks for ${r.name}`}
                       className="h-8 w-20"
                       disabled={locked || r.absent}
-                      value={r.marks ?? ""}
+                      value={
+                        typing.key === `${examId}:${r.studentId}`
+                          ? typing.text
+                          : (r.marks ?? "")
+                      }
+                      onBlur={() => setTyping({ key: "", text: "" })}
                       aria-invalid={
                         r.marks !== null && r.marks > sheet.maxMarks
                           ? true
@@ -256,8 +281,10 @@ export function ExamMarksEntry({
                       }
                       onChange={(e) => {
                         const v = e.target.value.replace(/[^\d.]/g, "")
+                        if (!/^\d*\.?\d{0,2}$/.test(v)) return
+                        setTyping({ key: `${examId}:${r.studentId}`, text: v })
                         update(r.studentId, {
-                          marks: v === "" ? null : Number(v),
+                          marks: v === "" || v === "." ? null : Number(v),
                         })
                       }}
                     />

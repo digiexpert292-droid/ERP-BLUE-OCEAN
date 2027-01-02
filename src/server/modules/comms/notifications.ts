@@ -14,7 +14,13 @@ import {
 } from "@/lib/comms-rules"
 import { formatMoney } from "@/lib/format"
 import { attendanceRate } from "@/lib/schedule-rules"
-import { addDays, campusClock, campusInstant, formatDate } from "@/lib/time"
+import {
+  addDays,
+  campusClock,
+  campusInstant,
+  formatDate,
+  startOfWeek,
+} from "@/lib/time"
 import { ActionError, runAction } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import { forTenant, type TenantDb } from "@/server/db/tenant-scope"
@@ -284,7 +290,7 @@ export async function notifyRule(
 const seated = { status: { not: "CANCELLED" as const } }
 
 /** Login ids of the students holding a place on a batch. */
-async function batchStudentUsers(db: TenantDb, batchId: string) {
+export async function batchStudentUsers(db: TenantDb, batchId: string) {
   const rows = await db.enrolment.findMany({
     where: { batchId, ...seated, student: { userId: { not: null } } },
     select: { student: { select: { userId: true } } },
@@ -292,7 +298,10 @@ async function batchStudentUsers(db: TenantDb, batchId: string) {
   return rows.map((r) => r.student.userId!)
 }
 
-/** A class was cancelled, moved or got a link: tell the batch's students. */
+/**
+ * A class was cancelled, moved, restored or got a link: tell the batch's
+ * students, and its trainers unless they did it themselves.
+ */
 export async function notifyClassChange(
   ctx: Context,
   sessionId: string,
@@ -301,14 +310,34 @@ export async function notifyClassChange(
 ) {
   const s = await ctx.db.classSession.findFirst({
     where: { id: sessionId },
-    select: { batchId: true, batch: { select: { code: true } } },
+    select: {
+      batchId: true,
+      batch: {
+        select: {
+          code: true,
+          trainers: { select: { trainer: { select: { userId: true } } } },
+        },
+      },
+    },
   })
   if (!s) return 0
-  return notifyRule(ctx, "class-change", {
+  const values = { batch_code: s.batch.code, change }
+  const trainers = s.batch.trainers.flatMap(({ trainer }) =>
+    trainer.userId && trainer.userId !== ctx.viewer?.membershipId
+      ? [trainer.userId]
+      : [],
+  )
+  const students = await notifyRule(ctx, "class-change", {
     userIds: await batchStudentUsers(ctx.db, s.batchId),
-    values: { batch_code: s.batch.code, change },
+    values,
     link,
   })
+  const staff = await notifyRule(ctx, "class-change", {
+    userIds: trainers,
+    values,
+    link: `/trainer/classes/${sessionId}`,
+  })
+  return students + staff
 }
 
 /** A new assignment was published: tell the batch's students. */
@@ -331,18 +360,44 @@ export async function notifyAssignmentPublished(
   })
 }
 
-/** Results were published: tell the batch's students. */
+/** Results were published: tell the students on the sheet and their parents. */
 export async function notifyResultsPublished(ctx: Context, sheetId: string) {
   const s = await ctx.db.resultSheet.findFirst({
     where: { id: sheetId },
-    select: { batchId: true, unit: true, batch: { select: { code: true } } },
+    select: {
+      unit: true,
+      batch: { select: { code: true } },
+      results: {
+        select: {
+          student: {
+            select: {
+              userId: true,
+              guardians: {
+                where: { portalAccess: true },
+                select: { guardian: { select: { userId: true } } },
+              },
+            },
+          },
+        },
+      },
+    },
   })
   if (!s) return 0
-  return notifyRule(ctx, "marks", {
-    userIds: await batchStudentUsers(ctx.db, s.batchId),
-    values: { exam: `${s.batch.code} ${s.unit}`, unit: s.unit },
+  const values = { exam: `${s.batch.code} ${s.unit}`, unit: s.unit }
+  const people = s.results.map((r) => r.student)
+  const students = await notifyRule(ctx, "marks", {
+    userIds: people.flatMap((p) => p.userId ?? []),
+    values,
     link: "/student/results",
   })
+  const parents = await notifyRule(ctx, "marks", {
+    userIds: people.flatMap((p) =>
+      p.guardians.flatMap((g) => g.guardian.userId ?? []),
+    ),
+    values,
+    link: "/parent/results",
+  })
+  return students + parents
 }
 
 // ---------- Daily reminders ----------
@@ -476,14 +531,41 @@ export async function runDailyReminders(tenantId: string, today: string) {
     })
   }
 
-  // Attendance below the limit (students still studying, with a login).
-  const marks = await db.attendance.findMany({
+  // Attendance below the limit: once a week, and only in batches still
+  // running that the student still holds a place on.
+  const places = await db.enrolment.findMany({
     where: {
-      session: { status: { not: "CANCELLED" } },
-      student: { status: { not: "WITHDRAWN" }, userId: { not: null } },
+      status: { in: ["ACTIVE", "PENDING_PAYMENT"] },
+      student: {
+        status: { notIn: ["WITHDRAWN", "COMPLETED"] },
+        userId: { not: null },
+      },
+      batch: {
+        status: { not: "COMPLETED" },
+        endDate: { gte: new Date(today) },
+      },
     },
-    select: { mark: true, student: { select: { id: true, userId: true } } },
+    select: { studentId: true, batchId: true },
   })
+  const studying = new Set(places.map((p) => `${p.studentId}:${p.batchId}`))
+  const attended = await db.attendance.findMany({
+    where: {
+      session: {
+        status: { not: "CANCELLED" },
+        batchId: { in: [...new Set(places.map((p) => p.batchId))] },
+      },
+      student: { userId: { not: null } },
+    },
+    select: {
+      mark: true,
+      session: { select: { batchId: true } },
+      student: { select: { id: true, userId: true } },
+    },
+  })
+  const marks = attended.filter((m) =>
+    studying.has(`${m.student.id}:${m.session.batchId}`),
+  )
+  const week = startOfWeek(today)
   const label = {
     PRESENT: "Present",
     LATE: "Late",
@@ -509,7 +591,7 @@ export async function runDailyReminders(tenantId: string, today: string) {
       userIds: [row.userId],
       values: { attendance: String(rate) },
       link: "/student/attendance",
-      once: `attendance:${studentId}:${today}`,
+      once: `attendance:${studentId}:${week}`,
     })
   }
   return sent

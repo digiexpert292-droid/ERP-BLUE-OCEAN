@@ -4,10 +4,12 @@ import { z } from "zod"
 import { Prisma } from "@/generated/prisma/client"
 import type { SurveyQuestionKind } from "@/generated/prisma/enums"
 import type { SurveyQuestion, SurveyResponse } from "@/lib/engagement-rules"
-import { campusToday } from "@/lib/time"
+import { addDays, campusToday } from "@/lib/time"
 import { ActionError, runAction } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
+import type { TenantTx } from "@/server/db/tenant-scope"
 import { requirePermission } from "@/server/guards/guards"
+import { notifySurveySent } from "@/server/modules/comms/learning-notices"
 import { currentStudent } from "@/server/modules/lms/scope"
 
 // Student surveys (Call 8): all students, one course or one batch; open from
@@ -37,6 +39,8 @@ export type SurveyCard = {
   id: string
   title: string
   audience: string
+  /** The audience as the builder's choice value. */
+  audienceValue: string
   anonymous: boolean
   closes: string
   status: "Open" | "Closed"
@@ -107,6 +111,7 @@ export async function listSurveys(ctx: Context): Promise<SurveyCard[]> {
     audience:
       labels.find((l) => l.value === JSON.stringify(s.audience))?.label ??
       "Students",
+    audienceValue: JSON.stringify(s.audience),
     anonymous: s.anonymous,
     closes: iso(s.closes),
     status: iso(s.closes) >= today ? "Open" : "Closed",
@@ -148,17 +153,67 @@ const questionSchema = z
     { message: "A choice question needs 2 to 10 options." },
   )
 
-export function sendSurveyFor(ctx: Context, raw: unknown) {
-  return runAction(
+const surveySchema = z.object({
+  title: z.string().trim().min(3, "Give the survey a title.").max(160),
+  audience: audienceSchema,
+  anonymous: z.boolean(),
+  closes: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a close date."),
+  questions: z.array(questionSchema).min(1).max(30),
+})
+type SurveyInput = z.infer<typeof surveySchema>
+
+const notPast = (closes: string) => {
+  if (closes < campusToday())
+    throw new ActionError("The close date cannot be in the past.")
+}
+
+async function assertAudience(tx: TenantTx, a: Audience) {
+  if (
+    a.kind === "course" &&
+    !(await tx.course.findFirst({
+      where: { id: a.courseId },
+      select: { id: true },
+    }))
+  )
+    throw new ActionError("This course no longer exists.")
+  if (
+    a.kind === "batch" &&
+    !(await tx.batch.findFirst({
+      where: { id: a.batchId },
+      select: { id: true },
+    }))
+  )
+    throw new ActionError("This batch no longer exists.")
+}
+
+const questionRows = (questions: SurveyInput["questions"]) =>
+  questions.map((q, i) => ({
+    kind: kindToDb[q.kind],
+    text: q.text,
+    options: q.kind === "choice" ? q.options : undefined,
+    sortOrder: i,
+  }))
+
+/** Tells the students a survey is for; never fails the save. */
+const tellStudents = (
+  ctx: Context,
+  s: { title: string; closes: string; audience: Audience },
+) =>
+  notifySurveySent(
+    ctx,
+    s,
+    s.audience.kind === "course"
+      ? { courseId: s.audience.courseId }
+      : s.audience.kind === "batch"
+        ? { batchId: s.audience.batchId }
+        : {},
+  )
+
+export async function sendSurveyFor(ctx: Context, raw: unknown) {
+  const result = await runAction(
     ctx,
     {
-      input: z.object({
-        title: z.string().trim().min(3, "Give the survey a title.").max(160),
-        audience: audienceSchema,
-        anonymous: z.boolean(),
-        closes: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a close date."),
-        questions: z.array(questionSchema).min(1).max(30),
-      }),
+      input: surveySchema,
       module: "lms",
       permission: { module: "lessons", level: "full" },
       audit: (input, r: { id: string }) => ({
@@ -170,45 +225,107 @@ export function sendSurveyFor(ctx: Context, raw: unknown) {
       }),
     },
     async ({ tx }, input) => {
-      const today = campusToday()
-      if (input.closes < today)
-        throw new ActionError("The close date cannot be in the past.")
-      const a = input.audience
-      if (
-        a.kind === "course" &&
-        !(await tx.course.findFirst({
-          where: { id: a.courseId },
-          select: { id: true },
-        }))
-      )
-        throw new ActionError("This course no longer exists.")
-      if (
-        a.kind === "batch" &&
-        !(await tx.batch.findFirst({
-          where: { id: a.batchId },
-          select: { id: true },
-        }))
-      )
-        throw new ActionError("This batch no longer exists.")
+      notPast(input.closes)
+      await assertAudience(tx, input.audience)
       const s = await tx.survey.create({
         data: {
           tenantId: ctx.tenantId,
           title: input.title,
-          audience: a,
+          audience: input.audience,
           anonymous: input.anonymous,
-          opens: new Date(`${today}T00:00:00Z`),
+          opens: new Date(`${campusToday()}T00:00:00Z`),
           closes: new Date(`${input.closes}T00:00:00Z`),
-          questions: {
-            create: input.questions.map((q, i) => ({
-              kind: kindToDb[q.kind],
-              text: q.text,
-              options: q.kind === "choice" ? q.options : undefined,
-              sortOrder: i,
-            })),
-          },
+          questions: { create: questionRows(input.questions) },
         },
       })
       return { id: s.id }
+    },
+    raw,
+  )
+  if (result.ok) await tellStudents(ctx, surveySchema.parse(raw))
+  return result
+}
+
+/**
+ * Edits a survey. Once someone answered, only its title and close date change:
+ * the answers belong to the questions as they were asked. A later close date
+ * opens a closed survey again.
+ */
+export function updateSurveyFor(ctx: Context, raw: unknown) {
+  return runAction(
+    ctx,
+    {
+      input: surveySchema.extend({ id: z.string().min(1) }),
+      module: "lms",
+      permission: { module: "lessons", level: "full" },
+      audit: (input) => ({
+        action: "update",
+        module: "lms",
+        recordType: "survey",
+        recordId: input.id,
+        summary: `Edited survey "${input.title}" (closes ${input.closes})`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const s = await tx.survey.findFirst({
+        where: { id: input.id },
+        include: { _count: { select: { responses: true, completions: true } } },
+      })
+      if (!s) throw new ActionError("This survey no longer exists.")
+      if (input.closes !== iso(s.closes)) notPast(input.closes)
+      const answered = s._count.responses + s._count.completions > 0
+      if (!answered) await assertAudience(tx, input.audience)
+      await tx.survey.update({
+        where: { id: s.id },
+        data: {
+          title: input.title,
+          closes: new Date(`${input.closes}T00:00:00Z`),
+          ...(answered
+            ? {}
+            : {
+                audience: input.audience,
+                anonymous: input.anonymous,
+                questions: {
+                  deleteMany: {},
+                  create: questionRows(input.questions),
+                },
+              }),
+        },
+      })
+      return { id: s.id }
+    },
+    raw,
+  )
+}
+
+/** Stops a survey now: students can no longer see or answer it. */
+export function closeSurveyFor(ctx: Context, raw: unknown) {
+  return runAction(
+    ctx,
+    {
+      input: z.object({ id: z.string().min(1) }),
+      module: "lms",
+      permission: { module: "lessons", level: "full" },
+      audit: (input, r: { title: string }) => ({
+        action: "update",
+        module: "lms",
+        recordType: "survey",
+        recordId: input.id,
+        summary: `Closed survey "${r.title}"`,
+      }),
+    },
+    async ({ tx }, input) => {
+      const s = await tx.survey.findFirst({ where: { id: input.id } })
+      if (!s) throw new ActionError("This survey no longer exists.")
+      const today = campusToday()
+      if (iso(s.closes) < today)
+        throw new ActionError("This survey is already closed.")
+      // Open through its last day, so the last day becomes yesterday.
+      await tx.survey.update({
+        where: { id: s.id },
+        data: { closes: new Date(`${addDays(today, -1)}T00:00:00Z`) },
+      })
+      return { title: s.title }
     },
     raw,
   )

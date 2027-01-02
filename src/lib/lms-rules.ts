@@ -67,6 +67,8 @@ export type Lesson = {
   /** Estimated minutes to finish. */
   minutes?: number
   completeWhen?: CompletionRule
+  /** "Quiz passed": passing any one of these finishes the lesson. */
+  quizIds?: string[]
   packageKind?: "SCORM" | "xAPI" | "H5P"
 }
 

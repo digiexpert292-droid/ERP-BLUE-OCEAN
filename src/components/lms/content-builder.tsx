@@ -11,7 +11,6 @@ import {
   Pencil,
   Plus,
   Settings2,
-  Trash2,
 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -45,6 +44,7 @@ import {
   LessonSettingsSheet,
   ruleSummary,
 } from "@/components/lms/lesson-settings-sheet"
+import { DeleteButton } from "@/components/shared/delete-button"
 import { LessonTypeIcon } from "@/components/lms/lesson-type-icon"
 import {
   LessonQuestionsInbox,
@@ -81,6 +81,10 @@ type ContentBuilderProps = {
   questions: (InboxQuestion & { courseId: string })[]
   /** Admins, and trainers with "Add lessons and upload materials" on. */
   canEdit: boolean
+  /** Quizzes that can finish a lesson. */
+  quizzes: { id: string; courseId: string; label: string }[]
+  /** Media library files a File lesson can use. */
+  libraryFiles: { key: string; label: string }[]
 }
 
 /** Lesson types that point at a web address. */
@@ -114,6 +118,8 @@ export function ContentBuilder({
   materials,
   questions,
   canEdit,
+  quizzes,
+  libraryFiles,
 }: ContentBuilderProps) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -225,8 +231,7 @@ export function ContentBuilder({
         </Select>
         <p className="text-sm text-muted-foreground">
           {countOf(course.units.length, "module")} ·{" "}
-          {countOf(courseLessons.length, "lesson")} ·{" "}
-          {published} published
+          {countOf(courseLessons.length, "lesson")} · {published} published
         </p>
       </div>
 
@@ -411,20 +416,14 @@ export function ContentBuilder({
                               >
                                 <Pencil />
                               </Button>
-                              <Button
-                                size="icon-sm"
-                                variant="ghost"
-                                aria-label="Delete lesson"
+                              <DeleteButton
+                                what="lesson"
+                                name={l.title}
+                                size="icon"
                                 disabled={pending}
-                                onClick={() =>
-                                  run(
-                                    () => deleteLesson({ id: l.id }),
-                                    "Lesson removed",
-                                  )
-                                }
-                              >
-                                <Trash2 />
-                              </Button>
+                                remove={() => deleteLesson({ id: l.id })}
+                                note="This can't be undone. A lesson students have started can't be deleted; unpublish it instead."
+                              />
                             </div>
                           ) : (
                             <span className="text-xs text-muted-foreground">
@@ -524,20 +523,14 @@ export function ContentBuilder({
                     <Download />
                   </Button>
                   {canEdit && (
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={`Remove ${m.title}`}
+                    <DeleteButton
+                      what="file"
+                      name={m.title}
+                      size="icon"
                       disabled={pending}
-                      onClick={() =>
-                        run(
-                          () => deleteMaterial({ id: m.id }),
-                          (d) => `${d.title} removed`,
-                        )
-                      }
-                    >
-                      <Trash2 />
-                    </Button>
+                      remove={() => deleteMaterial({ id: m.id })}
+                      note="Students can no longer open it. This can't be undone."
+                    />
                   )}
                 </li>
               ))}
@@ -561,6 +554,7 @@ export function ContentBuilder({
               )
             : []
         }
+        quizzes={quizzes.filter((q) => q.courseId === course.id)}
         onClose={() => setSettingsFor(null)}
         onSave={(id, settings) =>
           run(
@@ -575,6 +569,7 @@ export function ContentBuilder({
                 prerequisiteIds: settings.prerequisiteIds ?? [],
                 minutes: settings.minutes ?? null,
                 completeWhen: settings.completeWhen ?? "Viewed",
+                quizIds: settings.quizIds ?? [],
               }),
             "Lesson settings saved",
             () => setSettingsFor(null),
@@ -693,6 +688,38 @@ export function ContentBuilder({
                         })
                       }
                     />
+                    {libraryFiles.length > 0 && (
+                      <Select
+                        value={
+                          !draft.file &&
+                          libraryFiles.some((f) => f.key === draft.fileKey)
+                            ? draft.fileKey
+                            : null
+                        }
+                        items={libraryFiles.map((f) => ({
+                          value: f.key,
+                          label: f.label,
+                        }))}
+                        onValueChange={(v) =>
+                          v &&
+                          setDraft({ ...draft, fileKey: String(v), file: null })
+                        }
+                      >
+                        <SelectTrigger
+                          aria-label="From the media library"
+                          className="w-full"
+                        >
+                          <SelectValue placeholder="Or choose from the media library" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {libraryFiles.map((f) => (
+                            <SelectItem key={f.key} value={f.key}>
+                              {f.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
                     <FieldDescription>
                       PDF, Office, image, ZIP or text — up to 4 MB. Add videos
                       as a Video lesson with a link.

@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { prisma } from "@/server/db/prisma"
-import { lmsWorld, signInStudent, type LmsWorld } from "@/test/lms-fixture"
+import {
+  lmsWorld,
+  signInStudent,
+  signInTrainer,
+  type LmsWorld,
+} from "@/test/lms-fixture"
 import {
   deskTickets,
   listTickets,
@@ -15,6 +20,14 @@ const ticket = {
   category: "Technical",
   body: "The results page shows an error since Monday.",
 }
+
+const titles = async (userId: string) =>
+  (
+    await prisma.notification.findMany({
+      where: { userId, type: "Ticket" },
+      orderBy: { createdAt: "asc" },
+    })
+  ).map((n) => [n.title, n.link])
 
 describe("support tickets", () => {
   let world: LmsWorld
@@ -73,6 +86,32 @@ describe("support tickets", () => {
         where: { userId: s1.ctx.viewer!.membershipId, type: "Ticket" },
       }),
     ).toBe(1)
+  })
+
+  it("tells the desk, the assignee and the raiser what they need", async () => {
+    const s1 = await signInStudent(world, 1)
+    const trainer = await signInTrainer(world)
+    const desk = world.admin.viewer!.membershipId
+    const number = await raise(s1.ctx)
+    expect(await titles(desk)).toEqual([
+      [`New ticket ${number} from Student 1`, `/admin/tickets/${number}`],
+    ])
+    await replyTicketFor(s1.ctx, { number, body: "Any news?" })
+    expect(await titles(desk)).toHaveLength(2)
+    await updateTicketFor(world.admin, { number, status: "Resolved" })
+    expect(await titles(s1.ctx.viewer!.membershipId)).toEqual([
+      [`${number} is resolved`, "/student/help"],
+    ])
+    // A trainer's link opens in the trainer portal; unassigning works.
+    const own = await raise(trainer)
+    await updateTicketFor(world.admin, { number: own, assigneeId: desk })
+    await updateTicketFor(world.admin, { number: own, assigneeId: null })
+    expect((await ticketDetail(world.admin, own))?.assigneeId).toBeUndefined()
+    await replyTicketFor(world.admin, { number: own, body: "On it." })
+    expect(await titles(trainer.viewer!.membershipId)).toEqual([
+      [`Reply on ${own}`, "/trainer/help"],
+    ])
+    expect(await listTickets(world.admin, { mine: true })).toHaveLength(0)
   })
 
   it("reopens a resolved ticket when the raiser replies", async () => {

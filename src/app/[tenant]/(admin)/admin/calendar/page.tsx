@@ -7,6 +7,7 @@ import { DetailSkeleton } from "@/components/shared/detail-skeleton"
 import { PageHeader } from "@/components/shared/page-header"
 import { CampusCalendar } from "@/components/schedule/campus-calendar"
 import type { CalendarItem } from "@/components/schedule/campus-calendar"
+import { sittingName } from "@/lib/exam-rules"
 import { addDays, campusToday } from "@/lib/time"
 import { getContext } from "@/server/context/context"
 import { canDo } from "@/server/guards/guards"
@@ -58,16 +59,18 @@ async function Calendar() {
         sub: `${e.kind} · ${e.audience}`,
         type: "event" as const,
         href: `/admin/events/${e.id}`,
+        cancelled: e.cancelled !== undefined,
       })),
       ...exams.map((e) => ({
         id: `ex-${e.id}`,
         date: e.date,
         start: e.start,
         end: e.end,
-        title: `${e.unit} exam`,
+        title: `${sittingName(e)} exam`,
         sub: `${e.batch} · ${e.room}`,
         type: "exam" as const,
         href: `/admin/exams/${e.id}`,
+        cancelled: e.status === "Cancelled",
       })),
       ...assignments
         .filter((a) => a.status !== "Draft")

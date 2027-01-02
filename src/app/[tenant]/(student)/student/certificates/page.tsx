@@ -16,8 +16,8 @@ import { cn } from "@/lib/utils"
 export const metadata: Metadata = { title: "Certificates" }
 
 async function Content() {
-  const [me] = await myCertificates(await getContext())
-  if (!me)
+  const courses = await myCertificates(await getContext())
+  if (!courses.length)
     return (
       <EmptyState
         icon={Award}
@@ -25,8 +25,7 @@ async function Content() {
         description="Your certificates appear here once they are issued."
       />
     )
-  const mine = me.certificates
-  const checks = me.checks
+  const mine = courses.flatMap((c) => c.certificates)
   return (
     <>
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
@@ -62,42 +61,50 @@ async function Content() {
             />
           )}
         </div>
-        <Card className="h-fit">
-          <CardContent>
-            <SectionTitle
-              title="Qualification certificate"
-              description="What is still needed"
-            />
-            <ul className="grid gap-3 text-sm">
-              {checks.map(({ label, check }) => (
-                <li key={label} className="flex items-start gap-2">
-                  {check.ok ? (
-                    <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
-                  ) : (
-                    <XCircle className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                  )}
-                  <span>
-                    <span className="font-medium">{label}</span>
-                    <span
-                      className={cn(
-                        "block text-xs",
-                        check.ok ? "text-muted-foreground" : "text-warning",
-                      )}
-                    >
-                      {check.detail}
-                    </span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-4">
-              <StatusBadge
-                status={me.ready ? "Ready to issue" : "In progress"}
-                tone={me.ready ? "success" : "info"}
-              />
-            </div>
-          </CardContent>
-        </Card>
+        <div className="grid content-start gap-4">
+          {courses
+            .filter((c) => c.checks.length)
+            .map((me) => (
+              <Card key={me.course} className="h-fit">
+                <CardContent>
+                  <SectionTitle
+                    title="Qualification certificate"
+                    description={me.course}
+                  />
+                  <ul className="grid gap-3 text-sm">
+                    {me.checks.map(({ label, check }) => (
+                      <li key={label} className="flex items-start gap-2">
+                        {check.ok ? (
+                          <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
+                        ) : (
+                          <XCircle className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                        )}
+                        <span>
+                          <span className="font-medium">{label}</span>
+                          <span
+                            className={cn(
+                              "block text-xs",
+                              check.ok
+                                ? "text-muted-foreground"
+                                : "text-warning",
+                            )}
+                          >
+                            {check.detail}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-4">
+                    <StatusBadge
+                      status={me.ready ? "Ready to issue" : "In progress"}
+                      tone={me.ready ? "success" : "info"}
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+        </div>
       </div>
     </>
   )

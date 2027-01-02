@@ -16,6 +16,7 @@ import { AttendanceMarker } from "@/components/schedule/attendance-marker"
 import { JoinLinkButton } from "@/components/schedule/join-link-button"
 import {
   ClassRecordPanel,
+  RestoreClassButton,
   SessionActions,
 } from "@/components/schedule/session-panels"
 import { ZonedRange } from "@/components/schedule/zoned-time"
@@ -72,7 +73,17 @@ export function SessionDetail({
         icon={Presentation}
         title={s.topic}
         subtitle={`${s.batch} · ${s.course}`}
-        badges={<StatusBadge status={s.status} />}
+        badges={
+          <>
+            <StatusBadge status={s.status} />
+            {s.status === "Completed" && !s.marked && s.students > 0 && (
+              <StatusBadge status="No attendance" tone="warning" />
+            )}
+            {s.coverFor && (
+              <StatusBadge status={`Covering for ${s.coverFor}`} tone="info" />
+            )}
+          </>
+        }
         meta={[
           {
             icon: CalendarDays,
@@ -100,6 +111,14 @@ export function SessionDetail({
             {upcoming && canEditRecord && (
               <JoinLinkButton sessionId={s.id} joinUrl={s.joinUrl} />
             )}
+            {s.status === "Cancelled" &&
+              canSchedule &&
+              (portal === "admin" || s.hoursSinceEnd < 0) && (
+                <RestoreClassButton
+                  sessionId={s.id}
+                  when={`${formatDate(s.date)}, ${s.start}`}
+                />
+              )}
             {s.status === "Scheduled" && canSchedule && (
               <SessionActions
                 sessionId={s.id}

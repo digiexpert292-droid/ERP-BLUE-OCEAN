@@ -7,6 +7,7 @@ import {
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import { requirePermission } from "@/server/guards/guards"
+import { carryUnitWork } from "./unit-renames"
 
 // Programmes (qualification levels) and the courses offered under them.
 // Permission row: "courses" (Courses & batches).
@@ -425,26 +426,41 @@ export function updateCourseFor(
     {
       ...write,
       input: courseUpdateSchema,
-      audit: (input) => ({
+      audit: (input, r: { id: string; renamed: string }) => ({
         action: "update",
         module: "courses",
         recordType: "course",
         recordId: input.id,
-        summary: `Course updated: ${input.code} ${input.name}`,
+        summary:
+          `Course updated: ${input.code} ${input.name}${r.renamed}`.slice(
+            0,
+            250,
+          ),
       }),
     },
     async ({ tx }, input) => {
       const found = await tx.course.findFirst({
         where: { id: input.id },
-        select: { id: true },
+        select: { id: true, units: true },
       })
       if (!found) throw new ActionError("This course no longer exists.")
       await assertCourseInput(tx, input, input.id)
-      return tx.course.update({
+      const renames = await carryUnitWork(
+        tx,
+        input.id,
+        found.units as string[],
+        input.units,
+      )
+      await tx.course.update({
         where: { id: input.id },
         data: courseData(input),
-        select: { id: true },
       })
+      return {
+        id: input.id,
+        renamed: renames
+          .map((r) => `; unit “${r.from}” is now “${r.to}”`)
+          .join(""),
+      }
     },
     raw,
   )

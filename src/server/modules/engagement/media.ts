@@ -8,15 +8,22 @@ import {
 } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import { AccessError, canDo } from "@/server/guards/guards"
+import { canReadLessonFile } from "@/server/modules/lms/content"
+import { trainerSwitchOn } from "@/server/modules/lms/scope"
 import { deleteFile, FileRefused, uploadFile } from "@/server/storage/storage"
 import type { MediaFolderRow, MediaRow } from "@/components/lms/media-library"
 
 // The shared media library: two folder levels, uploads, tags, delete.
-// "Used in lessons" stays empty (Call 6).
+// A File lesson can use a library file; a file in use cannot be deleted.
 
 async function mayUse(ctx: Context): Promise<boolean> {
   if (await canDo(ctx, "lessons", "full")) return true
-  return ctx.viewer?.role === "trainer" && (await canDo(ctx, "lessons", "view"))
+  // A trainer with "Add lessons and upload materials" on.
+  return (
+    ctx.viewer?.role === "trainer" &&
+    (await canDo(ctx, "lessons", "view")) &&
+    (await trainerSwitchOn(ctx, "lessons.manage"))
+  )
 }
 
 async function requireLibrary(ctx: Context) {
@@ -55,6 +62,11 @@ export async function mediaLibrary(
     ctx.db.mediaFolder.findMany({ orderBy: { name: "asc" } }),
     ctx.db.mediaItem.findMany({ orderBy: { title: "asc" } }),
   ])
+  const lessons = await ctx.db.lesson.findMany({
+    where: { fileKey: { in: items.map((i) => i.fileKey) } },
+    select: { title: true, fileKey: true, course: { select: { name: true } } },
+    orderBy: { title: "asc" },
+  })
   return {
     folders: folders.map((f) => ({
       id: f.id,
@@ -68,7 +80,9 @@ export async function mediaLibrary(
       kind: kindLabel[i.kind],
       size: formatSize(i.sizeBytes),
       tags: (i.tags as string[] | null) ?? [],
-      usedIn: [],
+      usedIn: lessons
+        .filter((l) => l.fileKey === i.fileKey)
+        .map((l) => `${l.title} (${l.course.name})`),
       fileKey: i.fileKey,
       managed: true,
     })),
@@ -273,6 +287,14 @@ export async function deleteMediaFor(
       await requireLibrary(ctx)
       const item = await tx.mediaItem.findFirst({ where: { id: input.id } })
       if (!item) throw new ActionError("This file no longer exists.")
+      const lesson = await tx.lesson.findFirst({
+        where: { fileKey: item.fileKey },
+        select: { title: true },
+      })
+      if (lesson)
+        throw new ActionError(
+          `The lesson “${lesson.title}” uses this file. Change the lesson first.`,
+        )
       await tx.mediaItem.delete({ where: { id: item.id } })
       key = item.fileKey
       return { title: item.title }
@@ -283,12 +305,12 @@ export async function deleteMediaFor(
   return r
 }
 
-/** Media files: lessons full or any trainer, and only this institute's items. */
+/** Whoever uses the library, and whoever may open a lesson the file is in. */
 export async function canReadMediaFile(
   ctx: Context,
   key: string,
 ): Promise<boolean> {
-  if (!(await mayUse(ctx))) return false
+  if (!(await mayUse(ctx))) return canReadLessonFile(ctx, key)
   const item = await ctx.db.mediaItem.findFirst({
     where: { fileKey: key },
     select: { id: true },

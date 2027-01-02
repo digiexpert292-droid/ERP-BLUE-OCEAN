@@ -63,6 +63,25 @@ export type CertificateTemplate = {
   active: boolean
 }
 
+/** What an issued certificate looks like; kept with it when it is issued. */
+export type CertificateDesign = Pick<
+  CertificateTemplate,
+  "name" | "heading" | "body" | "accent" | "signatories" | "showQr"
+> & { credits?: number }
+
+export const designOf = (
+  t: CertificateTemplate,
+  credits?: number,
+): CertificateDesign => ({
+  name: t.name,
+  heading: t.heading,
+  body: t.body,
+  accent: t.accent,
+  signatories: t.signatories,
+  showQr: t.showQr,
+  ...(credits ? { credits } : {}),
+})
+
 export const templateVariables = [
   "student_name",
   "father_name",
@@ -115,6 +134,12 @@ export const verifyUrl = (portalUrl: string, number: string) =>
 
 // ---------- Exams and results ----------
 
+/** "Unit name", or "Unit name (resit)" for a later sitting. */
+export const sittingName = (e: { unit: string; attempt: number }) =>
+  e.attempt < 2
+    ? e.unit
+    : `${e.unit} (resit${e.attempt > 2 ? ` ${e.attempt - 1}` : ""})`
+
 export type ExamType = "Written" | "Practical" | "Viva" | "Presentation"
 export type ExamStatus =
   "Scheduled" | "Marking" | "Submitted" | "Approved" | "Cancelled"
@@ -124,6 +149,10 @@ export type ResultStatus =
 
 /** One unit's result for a student (profile, portal, transcript). */
 export type UnitResult = {
+  courseId?: string
+  course?: string
+  /** 1 is the first sitting; more is a resit. */
+  attempt?: number
   unit: string
   unitNo: number
   credits: number
@@ -135,6 +164,25 @@ export type UnitResult = {
   passing: boolean
   status: ResultStatus
   published: boolean
+}
+
+/**
+ * One result per course and unit: the best published one (a pass beats a
+ * fail, then the higher score), else the latest still on its way.
+ */
+export function bestResults(results: UnitResult[]): UnitResult[] {
+  const better = (a: UnitResult, b: UnitResult) =>
+    Number(b.published) - Number(a.published) ||
+    (a.published
+      ? Number(b.passing) - Number(a.passing) || b.score - a.score
+      : (b.attempt ?? 1) - (a.attempt ?? 1))
+  const best = new Map<string, UnitResult>()
+  for (const r of results) {
+    const key = `${r.courseId ?? ""}:${r.unit}`
+    const now = best.get(key)
+    if (!now || better(now, r) > 0) best.set(key, r)
+  }
+  return [...best.values()]
 }
 
 /** Credit-weighted average of published unit scores. */

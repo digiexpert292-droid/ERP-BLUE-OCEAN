@@ -9,10 +9,11 @@ import {
 } from "@/components/ui/table"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { gradeTone } from "@/components/exams/exam-ui"
-import type { UnitResult } from "@/lib/exam-rules"
+import { sittingName, type UnitResult } from "@/lib/exam-rules"
 
 /** A student's unit results, published or still on their way (staff view). */
 export function StudentResultsTable({ results }: { results: UnitResult[] }) {
+  const courses = new Set(results.map((r) => r.courseId)).size
   return (
     <Card className="gap-0 overflow-hidden py-0">
       <Table>
@@ -29,9 +30,15 @@ export function StudentResultsTable({ results }: { results: UnitResult[] }) {
         </TableHeader>
         <TableBody>
           {results.map((r) => (
-            <TableRow key={r.unit}>
+            <TableRow key={`${r.courseId}:${r.unit}`}>
               <TableCell>
-                Unit {r.unitNo}: {r.unit}
+                Unit {r.unitNo}:{" "}
+                {sittingName({ unit: r.unit, attempt: r.attempt ?? 1 })}
+                {courses > 1 && (
+                  <span className="block text-xs text-muted-foreground">
+                    {r.course}
+                  </span>
+                )}
               </TableCell>
               <TableCell className="text-right tabular-nums">
                 {r.coursework ?? "—"}

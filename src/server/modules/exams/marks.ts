@@ -7,7 +7,7 @@ import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
 import { canDo } from "@/server/guards/guards"
 import { mayDo } from "@/server/modules/lms/scope"
-import { resultStatusFromDb, unitNoOf } from "./exams"
+import { resitStudentIds, resultStatusFromDb, unitNoOf } from "./exams"
 import { gradeRulesFor } from "./grades"
 import { assertExamWork, examScope } from "./scope"
 
@@ -60,16 +60,32 @@ export async function courseworkFor(
     where: { batchId, unit, status: "APPROVED" },
     include: { marks: { select: { studentId: true, score: true } } },
   })
-  return sheet ? new Map(sheet.marks.map((m) => [m.studentId, m.score])) : null
+  return (
+    sheet &&
+    new Map(
+      sheet.marks.flatMap((m) =>
+        m.score === null ? [] : [[m.studentId, m.score] as const],
+      ),
+    )
+  )
 }
 
-/** Candidates of a batch: students holding a place (cancelled places left out). */
+/**
+ * Who sits an exam: the batch's students holding a place; on a resit only
+ * those who have not passed the unit yet.
+ */
 export async function candidatesOf(
   db: Context["db"] | TenantTx,
-  batchId: string,
+  e: { batchId: string; unit: string; attempt: number },
 ) {
   const rows = await db.enrolment.findMany({
-    where: { ...seated, batchId },
+    where: {
+      ...seated,
+      batchId: e.batchId,
+      ...(e.attempt > 1
+        ? { studentId: { in: await resitStudentIds(db, e) } }
+        : {}),
+    },
     orderBy: { student: { name: "asc" } },
     select: { student: { select: { id: true, name: true, studentNo: true } } },
   })
@@ -94,17 +110,17 @@ export async function examMarkSheets(ctx: Context): Promise<MarksEntry> {
   const sheets = await Promise.all(
     exams.map(async (e): Promise<MarksSheet> => {
       const [candidates, coursework, sheet] = await Promise.all([
-        candidatesOf(ctx.db, e.batchId),
+        candidatesOf(ctx.db, e),
         courseworkFor(ctx.db, e.batchId, e.unit),
         ctx.db.resultSheet.findFirst({
-          where: { batchId: e.batchId, unit: e.unit },
+          where: { batchId: e.batchId, unit: e.unit, attempt: e.attempt },
           select: { id: true, status: true, returnNote: true },
         }),
       ])
       const markOf = new Map(e.marks.map((m) => [m.studentId, m]))
       return {
         examId: e.id,
-        label: `${e.batch.code} · Unit ${unitNoOf(e.batch.course.units, e.unit)}: ${e.unit}`,
+        label: `${e.batch.code} · Unit ${unitNoOf(e.batch.course.units, e.unit)}: ${e.unit}${e.attempt > 1 ? " (resit)" : ""}`,
         date: iso(e.date),
         maxMarks: e.maxMarks,
         weight: e.weight,
@@ -170,17 +186,17 @@ export async function writeExamMarks(
   await assertExamWork(ctx, exam.batchId, "marks.edit")
   if (exam.status === "CANCELLED")
     throw new ActionError("This exam was cancelled.")
+  if (iso(exam.date) > campusToday())
+    throw new ActionError("Marks open on the day of the exam.")
   const sheet = await tx.resultSheet.findFirst({
-    where: { batchId: exam.batchId, unit: exam.unit },
+    where: { batchId: exam.batchId, unit: exam.unit, attempt: exam.attempt },
     select: { status: true },
   })
   if (sheet && sheet.status !== "DRAFT" && sheet.status !== "RETURNED")
     throw new ActionError(
       "These results have been sent; marks are locked until they are returned.",
     )
-  const candidates = new Set(
-    (await candidatesOf(tx, exam.batchId)).map((s) => s.id),
-  )
+  const candidates = new Set((await candidatesOf(tx, exam)).map((s) => s.id))
   for (const r of input.rows) {
     if (!candidates.has(r.studentId))
       throw new ActionError(

@@ -5,8 +5,8 @@ import { useRouter } from "next/navigation"
 import {
   AlertTriangle,
   CalendarClock,
-  CheckCircle2,
   Lock,
+  RotateCcw,
   Save,
   XCircle,
 } from "lucide-react"
@@ -28,6 +28,7 @@ import { timesInOrder } from "@/lib/schedule-rules"
 import {
   cancelSession,
   rescheduleSession,
+  restoreSession,
   saveSessionNotes,
 } from "@/server/modules/schedule/actions"
 
@@ -143,6 +144,70 @@ export function ClassRecordPanel({
   )
 }
 
+/** Puts a cancelled class back at its old time. */
+export function RestoreClassButton({
+  sessionId,
+  when,
+}: {
+  sessionId: string
+  when: string
+}) {
+  const router = useRouter()
+  const [open, setOpen] = useState(false)
+  const [saving, startSaving] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+
+  const restore = () =>
+    startSaving(async () => {
+      const result = await restoreSession({ sessionId })
+      if (!result.ok) return setError(result.error)
+      toast.success("Class restored")
+      setOpen(false)
+      router.refresh()
+    })
+
+  return (
+    <>
+      <Button
+        variant="outline"
+        onClick={() => {
+          setError(null)
+          setOpen(true)
+        }}
+      >
+        <RotateCcw /> Restore class
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Restore this class?</DialogTitle>
+            <DialogDescription>
+              It goes back to {when}. Students and the trainer are told if it is
+              still to come.
+            </DialogDescription>
+          </DialogHeader>
+          {error && (
+            <p
+              role="alert"
+              className="flex items-start gap-1.5 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+            >
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" /> {error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              Back
+            </Button>
+            <Button disabled={saving} onClick={restore}>
+              Restore class
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
 type SessionActionsProps = {
   sessionId: string
   date: string
@@ -165,7 +230,6 @@ export function SessionActions({
   const [newStart, setNewStart] = useState(start)
   const [newEnd, setNewEnd] = useState(end)
   const [reason, setReason] = useState("")
-  const [done, setDone] = useState<string | null>(null)
 
   const validTime = timesInOrder(newStart, newEnd)
   const canSave =
@@ -195,18 +259,9 @@ export function SessionActions({
           ? "Class cancelled"
           : `Moved to ${newDate} ${newStart}`
       toast.success(msg)
-      setDone(msg)
       setMode(null)
       router.refresh()
     })
-
-  if (done) {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-lg bg-success/10 px-3 py-1.5 text-sm font-medium text-success">
-        <CheckCircle2 className="size-4" /> {done}
-      </span>
-    )
-  }
 
   return (
     <>

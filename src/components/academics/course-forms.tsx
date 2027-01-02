@@ -289,6 +289,12 @@ function CourseDialog({
         <Field>
           <FieldLabel htmlFor="c-units">Units</FieldLabel>
           <Textarea id="c-units" rows={4} {...d.field("units")} />
+          {editing && (
+            <FieldDescription>
+              Change a unit&apos;s name on its own line and its lessons, work
+              and marks move with it.
+            </FieldDescription>
+          )}
           <FieldDescription>
             One unit title per line, in teaching order.
           </FieldDescription>

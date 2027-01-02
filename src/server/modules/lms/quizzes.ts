@@ -19,6 +19,11 @@ import { ActionError, runAction } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
 import { canDo, requirePermission } from "@/server/guards/guards"
+import {
+  notifyQuizPublished,
+  notifyQuizReviewed,
+  notifyQuizSent,
+} from "@/server/modules/comms/learning-notices"
 import { syncGradeItem } from "./gradebook"
 import { questionFromDb } from "./questions"
 import { assertBatchWork, assessmentScope, mayDo } from "./scope"
@@ -181,13 +186,13 @@ export type QuizDetail = {
   questions: Question[]
   totalMarks: number
   accommodations: { studentId: string; name: string; extraMinutes: number }[]
-  /** Every student on the batch, with their latest submitted score. */
+  /** Every student on the batch, with the score that counts: their best. */
   roster: {
     studentId: string
     name: string
     attempts: number
     score?: number
-    /** Marks of the questions their latest attempt drew. */
+    /** Marks of the questions that attempt drew. */
     max?: number
     tabSwitches: number
   }[]
@@ -252,15 +257,24 @@ export async function getQuiz(
   const status = statusFromDb[q.status]
   const roster = [...studentName].map(([studentId, name]) => {
     const mine = q.attempts.filter((a) => a.studentId === studentId)
-    const last = mine.filter((a) => a.submittedAt).at(-1)
+    // The best attempt counts, as in the gradebook.
+    const best = mine
+      .filter((a) => a.submittedAt && a.score !== null)
+      .map((a) => ({
+        score: Number(a.score),
+        max: a.questionIds.reduce((n, id) => n + (marksOf.get(id) ?? 0), 0),
+      }))
+      .reduce<{ score: number; max: number } | undefined>(
+        (top, a) =>
+          !top || a.score / (a.max || 1) > top.score / (top.max || 1) ? a : top,
+        undefined,
+      )
     return {
       studentId,
       name,
       attempts: mine.length,
-      score: last?.score != null ? Number(last.score) : undefined,
-      max: last
-        ? last.questionIds.reduce((n, id) => n + (marksOf.get(id) ?? 0), 0)
-        : undefined,
+      score: best?.score,
+      max: best?.max,
       tabSwitches: mine.reduce((n, a) => n + a.tabSwitches, 0),
     }
   })
@@ -517,8 +531,10 @@ async function writeOptions(
  * it (full access) or sends it for approval (trainers). Trainers edit only
  * drafts and quizzes waiting for approval.
  */
-export function saveQuizFor(ctx: Context, raw: unknown) {
-  return runAction(
+export async function saveQuizFor(ctx: Context, raw: unknown) {
+  /** The status before this save (a new quiz starts as a draft). */
+  let before = "DRAFT" as DbQuizStatus
+  const result = await runAction(
     ctx,
     {
       input: quizSchema,
@@ -616,10 +632,12 @@ export function saveQuizFor(ctx: Context, raw: unknown) {
           },
         })
         if (!current) throw new ActionError("This quiz no longer exists.")
+        before = current.status
         if (current.batchId !== input.batchId)
           throw new ActionError("A quiz stays on its batch.")
         if (current.status === "CLOSED")
           throw new ActionError("A closed quiz cannot be edited.")
+        assertNotOver(current.status, status, data.closesAt)
         if (!full && !["DRAFT", "PENDING_APPROVAL"].includes(current.status))
           throw new ActionError(
             "This quiz is published; ask a coordinator to change it.",
@@ -651,6 +669,7 @@ export function saveQuizFor(ctx: Context, raw: unknown) {
         }
         quizId = current.id
       } else {
+        assertNotOver("DRAFT", status, data.closesAt)
         const quiz = await tx.quiz.create({
           data: {
             ...data,
@@ -675,6 +694,29 @@ export function saveQuizFor(ctx: Context, raw: unknown) {
     },
     raw,
   )
+  if (result.ok) {
+    const { id, status } = result.data
+    if (status === "Published" && before !== "PUBLISHED") {
+      await notifyQuizPublished(ctx, id)
+      if (before === "PENDING_APPROVAL") await notifyQuizReviewed(ctx, id)
+    }
+    if (status === "Pending approval" && before !== "PENDING_APPROVAL")
+      await notifyQuizSent(ctx, id)
+  }
+  return result
+}
+
+/** A quiz whose last day has passed cannot be published or sent for approval. */
+function assertNotOver(from: DbQuizStatus, to: DbQuizStatus, closesAt: Date) {
+  if (
+    (to === "PUBLISHED" || to === "PENDING_APPROVAL") &&
+    from !== "PUBLISHED" &&
+    closesAt <= new Date()
+  )
+    throw new ActionError(
+      "The closing date has passed. Choose a later date first.",
+      { closes: ["Choose a closing date that has not passed."] },
+    )
 }
 
 type Transition = {
@@ -686,6 +728,8 @@ type Transition = {
   verb: string
 }
 
+type Moved = { id: string; title: string; before: DbQuizStatus }
+
 /** Moves a quiz from one status to another, checking who may. */
 async function transition(
   tx: TenantTx,
@@ -693,7 +737,7 @@ async function transition(
   id: string,
   t: Transition,
   extra: { returnNote?: string } = {},
-) {
+): Promise<Moved> {
   const q = await tx.quiz.findFirst({
     where: { id },
     include: { _count: { select: { questions: true } } },
@@ -707,6 +751,7 @@ async function transition(
     )
   if (t.to !== "DRAFT" && t.to !== "CLOSED" && !q._count.questions)
     throw new ActionError("Pick at least one question first.")
+  assertNotOver(q.status, t.to, q.closesAt)
   await tx.quiz.update({
     where: { id },
     data: {
@@ -719,18 +764,23 @@ async function transition(
     },
   })
   await syncGradeItem(tx, { kind: "QUIZ", sourceId: id })
-  return { title: q.title }
+  return { id, title: q.title, before: q.status }
 }
 
-const statusAction = (t: Transition, summary: (title: string) => string) =>
-  function (ctx: Context, raw: unknown) {
-    return runAction(
+const statusAction = (
+  t: Transition,
+  summary: (title: string) => string,
+  /** Who to tell once it is saved. */
+  tell?: (ctx: Context, id: string, before: DbQuizStatus) => Promise<unknown>,
+) =>
+  async function (ctx: Context, raw: unknown) {
+    const result = await runAction(
       ctx,
       {
         input: z.object({ id: z.string().min(1) }),
         module: "assessments",
         permission: { module: "assessments", level: "view" },
-        audit: (input, r: { title: string }) => ({
+        audit: (input, r: Moved) => ({
           action: "update",
           module: "assessments",
           recordType: "quiz",
@@ -741,6 +791,8 @@ const statusAction = (t: Transition, summary: (title: string) => string) =>
       ({ tx }, input) => transition(tx, ctx, input.id, t),
       raw,
     )
+    if (result.ok) await tell?.(ctx, result.data.id, result.data.before)
+    return result
   }
 
 /** A trainer sends a draft quiz to the coordinator. */
@@ -752,6 +804,7 @@ export const submitForApprovalFor = statusAction(
     verb: "sent for approval",
   },
   (title) => `Sent quiz “${title}” for approval`,
+  notifyQuizSent,
 )
 
 /** A coordinator or admin publishes a draft or a waiting quiz. */
@@ -763,6 +816,10 @@ export const approveQuizFor = statusAction(
     verb: "approved",
   },
   (title) => `Approved and published quiz “${title}”`,
+  async (ctx, id, before) => {
+    await notifyQuizPublished(ctx, id)
+    if (before === "PENDING_APPROVAL") await notifyQuizReviewed(ctx, id)
+  },
 )
 
 /** Stops new attempts on a published quiz. */
@@ -772,8 +829,8 @@ export const closeQuizFor = statusAction(
 )
 
 /** A coordinator sends a waiting quiz back to its trainer with a note. */
-export function returnQuizFor(ctx: Context, raw: unknown) {
-  return runAction(
+export async function returnQuizFor(ctx: Context, raw: unknown) {
+  const result = await runAction(
     ctx,
     {
       input: z.object({
@@ -782,7 +839,7 @@ export function returnQuizFor(ctx: Context, raw: unknown) {
       }),
       module: "assessments",
       permission: { module: "assessments", level: "full" },
-      audit: (input, r: { title: string }) => ({
+      audit: (input, r: Moved) => ({
         action: "update",
         module: "assessments",
         recordType: "quiz",
@@ -805,6 +862,8 @@ export function returnQuizFor(ctx: Context, raw: unknown) {
       ),
     raw,
   )
+  if (result.ok) await notifyQuizReviewed(ctx, result.data.id)
+  return result
 }
 
 /** Gives one student extra minutes on a quiz (0 removes them). */

@@ -27,12 +27,19 @@ import {
   type Lesson,
   type Release,
 } from "@/lib/lms-rules"
+import { passMark } from "@/lib/exam-rules"
 import { formatDate } from "@/lib/time"
 
 type Settings = Pick<
   Lesson,
-  "release" | "prerequisiteIds" | "minutes" | "completeWhen" | "packageKind"
+  | "release"
+  | "prerequisiteIds"
+  | "minutes"
+  | "completeWhen"
+  | "quizIds"
+  | "packageKind"
 >
+type QuizChoice = { id: string; label: string }
 
 const releaseKinds: Release["kind"][] = [
   "Immediately",
@@ -60,12 +67,15 @@ export function ruleSummary(l: Lesson, all: Lesson[]): string[] {
 export function LessonSettingsSheet({
   lesson,
   earlier,
+  quizzes,
   onClose,
   onSave,
 }: {
   lesson: Lesson | null
   /** Lessons before this one in the course (possible prerequisites). */
   earlier: Lesson[]
+  /** The course's quizzes, for "Quiz passed". */
+  quizzes: QuizChoice[]
   onClose: () => void
   onSave: (id: string, settings: Settings) => void
 }) {
@@ -77,6 +87,7 @@ export function LessonSettingsSheet({
             key={lesson.id}
             lesson={lesson}
             earlier={earlier}
+            quizzes={quizzes}
             onClose={onClose}
             onSave={onSave}
           />
@@ -89,11 +100,13 @@ export function LessonSettingsSheet({
 function SettingsForm({
   lesson,
   earlier,
+  quizzes,
   onClose,
   onSave,
 }: {
   lesson: Lesson
   earlier: Lesson[]
+  quizzes: QuizChoice[]
   onClose: () => void
   onSave: (id: string, settings: Settings) => void
 }) {
@@ -108,8 +121,14 @@ function SettingsForm({
   const [completeWhen, setCompleteWhen] = useState<CompletionRule>(
     lesson.completeWhen ?? "Viewed",
   )
+  // A deleted quiz drops out of the choice.
+  const [quizIds, setQuizIds] = useState<string[]>(
+    (lesson.quizIds ?? []).filter((id) => quizzes.some((q) => q.id === id)),
+  )
+  const needsQuiz = completeWhen === "Quiz passed"
   const [packageKind, setPackageKind] = useState(lesson.packageKind ?? "SCORM")
-  const valid = kind !== "On date" || !!date
+  const valid =
+    (kind !== "On date" || !!date) && (!needsQuiz || quizIds.length > 0)
   const release: Release | undefined =
     kind === "On date"
       ? { kind: "On date", date }
@@ -203,6 +222,44 @@ function SettingsForm({
             </SelectContent>
           </Select>
         </Field>
+        {needsQuiz && (
+          <Field>
+            <FieldLabel>Which quiz</FieldLabel>
+            {quizzes.length ? (
+              <>
+                <div className="grid max-h-48 gap-2 overflow-y-auto">
+                  {quizzes.map((q) => (
+                    <label
+                      key={q.id}
+                      className="flex items-center gap-2 text-sm"
+                    >
+                      <Checkbox
+                        checked={quizIds.includes(q.id)}
+                        onCheckedChange={(v) =>
+                          setQuizIds((all) =>
+                            v === true
+                              ? [...all, q.id]
+                              : all.filter((x) => x !== q.id),
+                          )
+                        }
+                      />
+                      <span className="truncate">{q.label}</span>
+                    </label>
+                  ))}
+                </div>
+                <FieldDescription>
+                  Tick the quiz of each batch. Students finish the lesson by
+                  passing any ticked quiz of their own batch ({passMark()}% or
+                  more); a batch with none ticked just marks it complete.
+                </FieldDescription>
+              </>
+            ) : (
+              <FieldDescription>
+                This course has no quizzes yet. Make one first.
+              </FieldDescription>
+            )}
+          </Field>
+        )}
         {lesson.type === "Package" && (
           <Field>
             <FieldLabel htmlFor="lr-pkg">Package</FieldLabel>
@@ -246,6 +303,7 @@ function SettingsForm({
               prerequisiteIds: prereqs.length ? prereqs : undefined,
               minutes: minutes ? Number(minutes) : undefined,
               completeWhen,
+              quizIds: needsQuiz ? quizIds : undefined,
               packageKind: lesson.type === "Package" ? packageKind : undefined,
             })
           }

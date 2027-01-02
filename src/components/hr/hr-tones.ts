@@ -1,5 +1,11 @@
 import type { StatusTone } from "@/components/shared/status-badge"
-import type { ContractRow, LeaveStatus, PayrollStatus } from "@/lib/hr-rules"
+import { formatMoney } from "@/lib/format"
+import type {
+  ContractRow,
+  LeaveStatus,
+  PayBasis,
+  PayrollStatus,
+} from "@/lib/hr-rules"
 
 // Badge colours for HR screens. Data-free, so server and client components
 // can both import it.
@@ -31,3 +37,17 @@ export const payrollTone: Record<PayrollStatus, StatusTone> = {
   Approved: "info",
   Paid: "success",
 }
+
+/** "PKR 90,000 / month" or "PKR 2,500 / hour". */
+export const payLabel = (r: {
+  payBasis: PayBasis
+  salary?: number
+  rate?: number
+}) =>
+  r.payBasis === "Hourly"
+    ? r.rate
+      ? `${formatMoney(r.rate)} / hour`
+      : "—"
+    : r.salary
+      ? `${formatMoney(r.salary)} / month`
+      : "—"

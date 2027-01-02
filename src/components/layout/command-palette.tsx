@@ -139,7 +139,8 @@ export function CommandPalette() {
           >
             {q.length < MIN_QUERY ? (
               <p className="p-4 text-center text-sm text-muted-foreground">
-                Type at least {MIN_QUERY} letters to search pages, students, staff, batches and invoices.
+                Type at least {MIN_QUERY} letters to search pages, students,
+                staff, batches and invoices.
               </p>
             ) : !groups.length && !pending ? (
               <p className="p-4 text-center text-sm text-muted-foreground">

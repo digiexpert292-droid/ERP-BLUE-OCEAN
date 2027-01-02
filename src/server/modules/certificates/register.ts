@@ -3,21 +3,25 @@ import { z } from "zod"
 import type { CertificateStatus as DbStatus } from "@/generated/prisma/enums"
 import type { CertificateData } from "@/components/exams/exam-ui"
 import type {
+  CertificateDesign,
   CertificateStatus,
   CertificateTemplate,
   Check,
 } from "@/lib/exam-rules"
+import { designOf } from "@/lib/exam-rules"
 import { campusToday } from "@/lib/time"
 import { ActionError, runAction } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import {
   AccessError,
   accessLevel,
+  canDo,
   requirePermission,
 } from "@/server/guards/guards"
 import { nextId } from "@/server/ids/next-id"
+import { notifyCertificate } from "@/server/modules/comms/exam-notices"
 import { resultStudents } from "@/server/modules/exams/scope"
-import { issueCandidates, type Candidate } from "./issue"
+import { issueCandidates, validKeyOf, type Candidate } from "./issue"
 import { certificatePrefix, templateFromRow } from "./templates"
 
 // The certificate register, cancel and re-issue, the student's own
@@ -50,7 +54,11 @@ const include = {
     select: {
       code: true,
       course: {
-        select: { credits: true, programme: { select: { name: true } } },
+        select: {
+          id: true,
+          credits: true,
+          programme: { select: { name: true } },
+        },
       },
     },
   },
@@ -109,6 +117,7 @@ export type CertificateDetail = {
   cancelReason?: string
   replaces?: string
   replacedBy?: string
+  /** As printed: later changes to the template do not show here. */
   template: CertificateTemplate
   data: CertificateData
 }
@@ -116,6 +125,7 @@ export type CertificateDetail = {
 function detailOf(
   c: Awaited<ReturnType<typeof findCert>> & object,
 ): CertificateDetail {
+  const design = c.design as CertificateDesign | null
   return {
     number: c.number,
     studentId: c.studentId,
@@ -130,7 +140,7 @@ function detailOf(
     cancelReason: c.cancelReason ?? undefined,
     replaces: c.replaces?.number,
     replacedBy: c.replacedBy?.number,
-    template: templateFromRow(c.template),
+    template: { ...templateFromRow(c.template), ...design },
     data: {
       number: c.number,
       studentName: c.studentName,
@@ -139,7 +149,7 @@ function detailOf(
       course: c.course,
       programme: c.batch?.course.programme.name ?? "",
       award: c.award ?? undefined,
-      credits: c.batch?.course.credits,
+      credits: design?.credits ?? c.batch?.course.credits,
       batch: c.batch?.code ?? "",
       issued: iso(c.issuedOn),
     },
@@ -173,8 +183,8 @@ const reasonSchema = z.object({
     .max(255),
 })
 
-export function cancelCertificateFor(ctx: Context, raw: unknown) {
-  return runAction(
+export async function cancelCertificateFor(ctx: Context, raw: unknown) {
+  const result = await runAction(
     ctx,
     {
       input: reasonSchema,
@@ -208,10 +218,17 @@ export function cancelCertificateFor(ctx: Context, raw: unknown) {
     },
     raw,
   )
+  if (result.ok) await notifyCertificate(ctx, result.data.number, "cancelled")
+  return result
 }
 
-export function reissueCertificateFor(ctx: Context, raw: unknown) {
-  return runAction(
+/**
+ * Replaces a certificate with a corrected copy: today's name, template
+ * wording and award for the same course.
+ */
+export async function reissueCertificateFor(ctx: Context, raw: unknown) {
+  const award = await currentAward(ctx, raw)
+  const result = await runAction(
     ctx,
     {
       input: reasonSchema,
@@ -228,7 +245,11 @@ export function reissueCertificateFor(ctx: Context, raw: unknown) {
     async ({ tx }, input) => {
       const old = await tx.certificate.findFirst({
         where: { number: input.number },
-        include: { student: { select: { name: true } } },
+        include: {
+          student: { select: { name: true } },
+          template: true,
+          batch: { select: { courseId: true } },
+        },
       })
       if (!old) throw new ActionError("This certificate no longer exists.")
       if (old.status !== "VALID")
@@ -253,22 +274,48 @@ export function reissueCertificateFor(ctx: Context, raw: unknown) {
           batchId: old.batchId,
           studentName: old.student.name,
           course: old.course,
-          award: old.award,
+          award: award ? award.award : old.award,
+          design: designOf(
+            templateFromRow(old.template),
+            award?.credits || undefined,
+          ),
           issuedOn: new Date(`${campusToday()}T00:00:00Z`),
           issuedById: ctx.viewer!.membershipId,
           replacesId: old.id,
-          validKey: `${old.templateId}:${old.studentId}`,
+          validKey: old.batch
+            ? validKeyOf(old.templateId, old.studentId, old.batch.courseId)
+            : `${old.templateId}:${old.studentId}`,
         },
       })
       return { number }
     },
     raw,
   )
+  if (result.ok) await notifyCertificate(ctx, result.data.number, "re-issued")
+  return result
+}
+
+/** The award the student holds today in the certificate's course, if known. */
+async function currentAward(ctx: Context, raw: unknown) {
+  const number = reasonSchema.safeParse(raw).data?.number
+  if (!number || !(await canDo(ctx, "certificates", "full"))) return null
+  const c = await ctx.db.certificate.findFirst({
+    where: { number },
+    select: { studentId: true, batchId: true },
+  })
+  if (!c?.batchId) return null
+  const [now] = await issueCandidates(ctx, {
+    batchId: c.batchId,
+    studentIds: [c.studentId],
+  })
+  // Results taken back since then leave the award as it was printed.
+  return now?.award ? now : null
 }
 
 export type MyCertificates = {
   studentId: string
   name: string
+  course: string
   certificates: CertificateDetail[]
   checks: { label: string; check: Check }[]
   ready: boolean
@@ -290,7 +337,26 @@ export async function myCertificates(ctx: Context): Promise<MyCertificates[]> {
       orderBy: { name: "asc" },
     }),
   ])
-  return candidates.map((c) => {
+  // Checks for each course; the certificates, whatever course, come once.
+  const seen = new Set<string>()
+  const shown = candidates.filter((c) => {
+    const key = `${c.studentId}:${c.course}`
+    return !seen.has(key) && seen.add(key)
+  })
+  const missing = scope.filter(
+    (id) =>
+      rows.some((r) => r.studentId === id) &&
+      !shown.some((c) => c.studentId === id),
+  )
+  const left = missing.map((id): MyCertificates => ({
+    studentId: id,
+    name: rows.find((r) => r.studentId === id)!.studentName,
+    course: "",
+    certificates: rows.filter((r) => r.studentId === id).map(detailOf),
+    checks: [],
+    ready: false,
+  }))
+  const studying = shown.map((c, i): MyCertificates => {
     const checks = [
       {
         label: "All units passed",
@@ -307,13 +373,16 @@ export async function myCertificates(ctx: Context): Promise<MyCertificates[]> {
     return {
       studentId: c.studentId,
       name: c.name,
-      certificates: rows
-        .filter((r) => r.studentId === c.studentId)
-        .map(detailOf),
+      course: c.course,
+      certificates:
+        shown.findIndex((x) => x.studentId === c.studentId) === i
+          ? rows.filter((r) => r.studentId === c.studentId).map(detailOf)
+          : [],
       checks: checks.map(({ label, check }) => ({ label, check })),
       ready: checks.every((x) => !x.need || x.check.ok),
     }
   })
+  return [...studying, ...left]
 }
 
 /** Eligibility checks for the viewer's own students, on every batch they hold. */

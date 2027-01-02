@@ -55,7 +55,8 @@ export type StudentListRow = {
   batch: string
   intake: string
   /** 0 until attendance is recorded. */
-  attendance: number
+  /** null until a class is marked. */
+  attendance: number | null
   /** "—" for viewers without fee access. */
   feeStatus: string
   balance: number
@@ -103,7 +104,7 @@ export async function listStudents(ctx: Context): Promise<StudentListRow[]> {
       programme: batch?.course.programme.shortName ?? "—",
       batch: batch?.code ?? "Not enrolled",
       intake: batch?.intake.name ?? "",
-      attendance: rates.get(s.id) ?? 0,
+      attendance: rates.get(s.id) ?? null,
       feeStatus: fees ? (fee?.status ?? "No fees") : "—",
       balance: fee?.balance ?? 0,
       currency: fee?.currency ?? "PKR",

@@ -63,6 +63,7 @@ export function SessionList({
               )}
               <p className="truncate text-xs text-muted-foreground">
                 {s.batch} · {s.room}
+                {s.coverFor && ` · covering for ${s.coverFor}`}
                 {attendanceAction && s.status === "Completed" && !s.marked && (
                   <span className="text-warning"> · Attendance not marked</span>
                 )}

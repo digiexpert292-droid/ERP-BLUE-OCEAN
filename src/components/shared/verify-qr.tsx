@@ -15,11 +15,6 @@ export function VerifyQr({
   number: string
   className?: string
 }) {
-  const { settings } = useTenant()
-  return (
-    <QrCode
-      value={verifyUrl(settings.portalUrl, number)}
-      className={className}
-    />
-  )
+  const { verifyBase } = useTenant()
+  return <QrCode value={verifyUrl(verifyBase, number)} className={className} />
 }

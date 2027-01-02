@@ -54,6 +54,7 @@ const priorityTone: Record<Ticket["priority"], StatusTone> = {
   Normal: "info",
   High: "danger",
 }
+const NOBODY = "__nobody__"
 const categories: Ticket["category"][] = [...TICKET_CATEGORIES]
 
 const when = (at: string) =>
@@ -298,19 +299,26 @@ export function TicketThread({
               <FieldLabel htmlFor="tk-assignee">Assigned to</FieldLabel>
               <Select
                 value={t.assigneeId ?? null}
-                items={assignees.map((a) => ({ value: a.id, label: a.name }))}
+                items={[
+                  ...assignees.map((a) => ({ value: a.id, label: a.name })),
+                  { value: NOBODY, label: "Unassigned" },
+                ]}
                 onValueChange={(v) =>
                   v &&
-                  update(
-                    { assigneeId: v },
-                    `Assigned to ${assignees.find((a) => a.id === v)?.name}`,
-                  )
+                  (v === NOBODY
+                    ? t.assigneeId &&
+                      update({ assigneeId: null }, "Nobody is assigned now")
+                    : update(
+                        { assigneeId: v },
+                        `Assigned to ${assignees.find((a) => a.id === v)?.name}`,
+                      ))
                 }
               >
                 <SelectTrigger id="tk-assignee" className="w-full">
                   <SelectValue placeholder="Unassigned" />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value={NOBODY}>Unassigned</SelectItem>
                   {assignees.map((a) => (
                     <SelectItem key={a.id} value={a.id}>
                       {a.name}
@@ -370,17 +378,19 @@ export function TicketThread({
   )
 }
 
-/** Student/trainer view: their own tickets, open one to read it, raise a new one. */
-export function MyTickets({ initial }: { initial: Ticket[] }) {
+/** "New ticket" button with its form. */
+export function NewTicket({
+  onCreated,
+}: {
+  /** Called with the ticket's number. */
+  onCreated?: (number: string) => void
+}) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
-  const list = initial
-  const [openId, setOpenId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [subject, setSubject] = useState("")
   const [category, setCategory] = useState<Ticket["category"]>("Classes")
   const [body, setBody] = useState("")
-  const current = list.find((t) => t.id === openId)
 
   function create() {
     startTransition(async () => {
@@ -396,7 +406,7 @@ export function MyTickets({ initial }: { initial: Ticket[] }) {
       setCreating(false)
       setSubject("")
       setBody("")
-      setOpenId(r.data.number)
+      onCreated?.(r.data.number)
       router.refresh()
       toast.success(`Ticket ${r.data.number} created`, {
         description: "We usually reply within one working day.",
@@ -406,59 +416,9 @@ export function MyTickets({ initial }: { initial: Ticket[] }) {
 
   return (
     <>
-      <div className="mb-4 flex justify-end">
-        <Button onClick={() => setCreating(true)}>
-          <Plus /> New ticket
-        </Button>
-      </div>
-      {current ? (
-        <div className="grid gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setOpenId(null)}>
-              ← All tickets
-            </Button>
-            <h2 className="font-semibold">{current.subject}</h2>
-            <StatusBadge
-              status={current.status}
-              tone={ticketTone[current.status]}
-            />
-          </div>
-          <TicketThread
-            key={`${current.id}-${current.updated}`}
-            ticket={current}
-            staffView={false}
-          />
-        </div>
-      ) : list.length ? (
-        <Card className="gap-0 p-0">
-          <ul className="divide-y">
-            {list.map((t) => (
-              <li key={t.id}>
-                <button
-                  type="button"
-                  onClick={() => setOpenId(t.id)}
-                  className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/50"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium">{t.subject}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {t.id} · {t.category} · updated {when(t.updated)}
-                    </p>
-                  </div>
-                  <StatusBadge status={t.status} tone={ticketTone[t.status]} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      ) : (
-        <EmptyState
-          icon={LifeBuoy}
-          title="No tickets yet"
-          description="Raise a ticket for help with classes, fees, login or certificates."
-        />
-      )}
-
+      <Button onClick={() => setCreating(true)}>
+        <Plus /> New ticket
+      </Button>
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -520,6 +480,68 @@ export function MyTickets({ initial }: { initial: Ticket[] }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </>
+  )
+}
+
+/** Everyone's own view: their tickets, open one to read it, raise a new one. */
+export function MyTickets({ initial }: { initial: Ticket[] }) {
+  const list = initial
+  const [openId, setOpenId] = useState<string | null>(null)
+  const current = list.find((t) => t.id === openId)
+
+  return (
+    <>
+      <div className="mb-4 flex justify-end">
+        <NewTicket onCreated={setOpenId} />
+      </div>
+      {current ? (
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setOpenId(null)}>
+              ← All tickets
+            </Button>
+            <h2 className="font-semibold">{current.subject}</h2>
+            <StatusBadge
+              status={current.status}
+              tone={ticketTone[current.status]}
+            />
+          </div>
+          <TicketThread
+            key={`${current.id}-${current.updated}`}
+            ticket={current}
+            staffView={false}
+          />
+        </div>
+      ) : list.length ? (
+        <Card className="gap-0 p-0">
+          <ul className="divide-y">
+            {list.map((t) => (
+              <li key={t.id}>
+                <button
+                  type="button"
+                  onClick={() => setOpenId(t.id)}
+                  className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/50"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{t.subject}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {t.id} · {t.category} · updated {when(t.updated)}
+                    </p>
+                  </div>
+                  <StatusBadge status={t.status} tone={ticketTone[t.status]} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : (
+        <EmptyState
+          icon={LifeBuoy}
+          title="No tickets yet"
+          description="Raise a ticket for help with classes, fees, login or certificates."
+        />
+      )}
     </>
   )
 }

@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import type { ColumnDef } from "@tanstack/react-table"
-import { ClipboardCheck, Plus } from "lucide-react"
+import { ClipboardCheck, Pencil, Plus } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
@@ -37,7 +37,12 @@ import { formatMoney } from "@/lib/format"
 import { campusToday, formatDate } from "@/lib/time"
 import { useTenant } from "@/components/layout/tenant-provider"
 import { EmptyState } from "@/components/shared/empty-state"
-import { saveExternal, setExternalStatus } from "@/server/modules/exams/actions"
+import { DeleteButton } from "@/components/shared/delete-button"
+import {
+  deleteExternal,
+  saveExternal,
+  setExternalStatus,
+} from "@/server/modules/exams/actions"
 
 const bodies = Object.keys(externalCatalogue) as ExternalBody[]
 const statuses = Object.keys(externalTone) as ExternalStatus[]
@@ -47,25 +52,45 @@ export function ExternalExams({
   rows,
   students,
   canEdit,
+  canDelete,
 }: {
   rows: ExternalExam[]
   students: { id: string; name: string; studentNo: string }[]
   canEdit: boolean
+  canDelete: boolean
 }) {
   const router = useRouter()
   const [pending, start] = useTransition()
   const homeCurrency = useTenant().settings.currency
   const [adding, setAdding] = useState(false)
   const [updating, setUpdating] = useState<ExternalExam | null>(null)
-  const [d, setD] = useState({
+  const blank = {
+    id: undefined as string | undefined,
     studentId: students[0]?.id ?? WALK_IN,
     candidate: "",
     body: "IELTS" as ExternalBody,
     exam: externalCatalogue.IELTS[0]!,
     testDate: "",
     centre: "",
+    bookingRef: "",
     fee: "",
-  })
+    currency: homeCurrency,
+  }
+  const [d, setD] = useState(blank)
+  // A student who has left since is not in the list, but keeps the record.
+  const choices =
+    d.id &&
+    d.studentId !== WALK_IN &&
+    !students.some((s) => s.id === d.studentId)
+      ? [
+          ...students,
+          {
+            id: d.studentId,
+            name: d.candidate,
+            studentNo: "no longer active",
+          },
+        ]
+      : students
   const [u, setU] = useState({
     status: "Booked" as ExternalStatus,
     bookingRef: "",
@@ -151,28 +176,67 @@ export function ExternalExams({
       id: "update",
       header: "",
       cell: ({ row }) =>
-        canEdit &&
-        row.original.status !== "Cancelled" &&
-        row.original.status !== "Result received" && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setUpdating(row.original)
-              setU({
-                status:
-                  row.original.status === "Registered"
-                    ? "Booked"
-                    : row.original.status === "Booked"
-                      ? "Sat"
-                      : "Result received",
-                bookingRef: row.original.bookingRef ?? "",
-                result: "",
-              })
-            }}
-          >
-            <ClipboardCheck /> Update
-          </Button>
+        canEdit && (
+          <div className="flex justify-end gap-1">
+            {row.original.status !== "Cancelled" && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Edit ${row.original.candidate}`}
+                  onClick={() => {
+                    const e = row.original
+                    setD({
+                      id: e.id,
+                      studentId: e.studentId ?? WALK_IN,
+                      candidate: e.candidate,
+                      body: e.body,
+                      exam: e.exam,
+                      testDate: e.testDate ?? "",
+                      centre: e.centre,
+                      bookingRef: e.bookingRef ?? "",
+                      fee: String(e.fee),
+                      currency: e.currency,
+                    })
+                    setAdding(true)
+                  }}
+                >
+                  <Pencil />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setUpdating(row.original)
+                    setU({
+                      status:
+                        row.original.status === "Registered"
+                          ? "Booked"
+                          : row.original.status === "Booked"
+                            ? "Sat"
+                            : "Result received",
+                      bookingRef: row.original.bookingRef ?? "",
+                      result: row.original.result ?? "",
+                    })
+                  }}
+                >
+                  <ClipboardCheck />{" "}
+                  {row.original.status === "Result received"
+                    ? "Correct result"
+                    : "Update"}
+                </Button>
+              </>
+            )}
+            {canDelete && (
+              <DeleteButton
+                what="registration"
+                name={`${row.original.exam}, ${row.original.candidate}`}
+                size="icon"
+                note="This can't be undone. To keep the record, set its status to Cancelled instead."
+                remove={deleteExternal.bind(null, { id: row.original.id })}
+              />
+            )}
+          </div>
         ),
     },
   ]
@@ -186,20 +250,26 @@ export function ExternalExams({
   function add() {
     const name = walkIn
       ? d.candidate.trim()
-      : students.find((s) => s.id === d.studentId)!.name
+      : choices.find((s) => s.id === d.studentId)!.name
     start(async () => {
       const r = await saveExternal({
+        id: d.id,
         studentId: walkIn ? undefined : d.studentId,
         candidateName: walkIn ? d.candidate : undefined,
         body: d.body,
         exam: d.exam,
         testDate: d.testDate,
         centre: d.centre,
+        bookingRef: d.bookingRef,
         fee: Number(d.fee),
-        currency: homeCurrency,
+        currency: d.currency,
       })
       if (!r.ok) return void toast.error(r.error)
-      toast.success(`${name} registered for ${d.exam}`)
+      toast.success(
+        d.id
+          ? `${name}'s registration changed`
+          : `${name} registered for ${d.exam}`,
+      )
       setAdding(false)
       router.refresh()
     })
@@ -226,7 +296,12 @@ export function ExternalExams({
     <>
       {canEdit && (
         <div className="mb-3 flex justify-end">
-          <Button onClick={() => setAdding(true)}>
+          <Button
+            onClick={() => {
+              setD(blank)
+              setAdding(true)
+            }}
+          >
             <Plus /> Register candidate
           </Button>
         </div>
@@ -252,7 +327,9 @@ export function ExternalExams({
       <Dialog open={adding} onOpenChange={setAdding}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Register candidate</DialogTitle>
+            <DialogTitle>
+              {d.id ? "Change registration" : "Register candidate"}
+            </DialogTitle>
             <DialogDescription>
               For IELTS, Cambridge, Goethe and PMI exams booked through the
               institute.
@@ -264,7 +341,7 @@ export function ExternalExams({
               <Select
                 value={d.studentId}
                 items={[
-                  ...students.map((s) => ({
+                  ...choices.map((s) => ({
                     value: s.id,
                     label: `${s.name} · ${s.studentNo}`,
                   })),
@@ -276,7 +353,7 @@ export function ExternalExams({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {students.map((s) => (
+                  {choices.map((s) => (
                     <SelectItem key={s.id} value={s.id}>
                       {s.name} · {s.studentNo}
                     </SelectItem>
@@ -352,13 +429,13 @@ export function ExternalExams({
               <Input
                 id="ext-date"
                 type="date"
-                min={campusToday()}
+                min={d.id ? undefined : campusToday()}
                 value={d.testDate}
                 onChange={(e) => setD({ ...d, testDate: e.target.value })}
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="ext-fee">Fee ({homeCurrency})</FieldLabel>
+              <FieldLabel htmlFor="ext-fee">Fee ({d.currency})</FieldLabel>
               <Input
                 id="ext-fee"
                 inputMode="numeric"
@@ -383,7 +460,7 @@ export function ExternalExams({
               Cancel
             </Button>
             <Button disabled={!valid || pending} onClick={add}>
-              Register
+              {d.id ? "Save changes" : "Register"}
             </Button>
           </DialogFooter>
         </DialogContent>

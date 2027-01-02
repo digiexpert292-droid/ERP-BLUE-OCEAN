@@ -11,19 +11,29 @@ import {
   LayoutGrid,
   List,
   Presentation,
+  Pencil,
   Search,
-  Trash2,
   Upload,
   type LucideIcon,
 } from "lucide-react"
 import { toast } from "sonner"
 import {
+  deleteFolder,
   deleteMedia,
   saveFolder,
   uploadMedia,
 } from "@/server/modules/engagement/actions"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -39,6 +49,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
+import { DeleteButton } from "@/components/shared/delete-button"
 import { EmptyState } from "@/components/shared/empty-state"
 import { cn } from "@/lib/utils"
 
@@ -87,6 +98,51 @@ export function MediaLibrary({
   const [view, setView] = useState<"grid" | "list">("grid")
   const [openId, setOpenId] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  /** The folder being named: a new one, or the open one renamed. */
+  const [naming, setNaming] = useState<{ id?: string; name: string } | null>(
+    null,
+  )
+  const [upload, setUpload] = useState<{
+    file: File
+    title: string
+    tags: string
+  } | null>(null)
+  const own = libraryFolders.includes(folderId)
+  const folder = folders.find((f) => f.id === folderId)
+  /** A new folder goes inside the open one, when that is a top folder. */
+  const parentId = own && !folder?.parentId ? folderId : undefined
+
+  const saveName = () =>
+    start(async () => {
+      if (!naming) return
+      const r = await saveFolder({
+        id: naming.id,
+        name: naming.name,
+        parentId: naming.id ? folder?.parentId : parentId,
+      })
+      if (!r.ok) return void toast.error(r.error)
+      toast.success(
+        naming.id ? "Folder renamed" : `${naming.name.trim()} created`,
+      )
+      if (!naming.id) setFolderId(r.data.id)
+      setNaming(null)
+      router.refresh()
+    })
+
+  const sendUpload = () =>
+    start(async () => {
+      if (!upload) return
+      const form = new FormData()
+      form.set("folderId", folderId)
+      form.set("file", upload.file)
+      form.set("title", upload.title)
+      form.set("tags", upload.tags)
+      const r = await uploadMedia(form)
+      if (!r.ok) return void toast.error(r.error)
+      toast.success(`${r.data.title} uploaded`)
+      setUpload(null)
+      router.refresh()
+    })
 
   const inFolder = (f: string, item: MediaRow) =>
     item.folderId === f ||
@@ -195,36 +251,37 @@ export function MediaLibrary({
           <Button
             variant="outline"
             disabled={pending}
-            onClick={() => {
-              const name = window.prompt(
-                folderId !== ALL && libraryFolders.includes(folderId)
-                  ? "New sub-folder name"
-                  : "New folder name",
-              )
-              if (!name?.trim()) return
-              const parent = folders.find((f) => f.id === folderId)
-              start(async () => {
-                const r = await saveFolder({
-                  name,
-                  parentId:
-                    parent &&
-                    !parent.parentId &&
-                    libraryFolders.includes(parent.id)
-                      ? parent.id
-                      : undefined,
-                })
-                if (!r.ok) return void toast.error(r.error)
-                toast.success(`${name.trim()} created`)
-                router.refresh()
-              })
-            }}
+            onClick={() => setNaming({ name: "" })}
           >
             <Folder /> New folder
           </Button>
+          {own && folder && (
+            <>
+              <Button
+                variant="outline"
+                disabled={pending}
+                onClick={() => setNaming({ id: folder.id, name: folder.name })}
+              >
+                <Pencil /> Rename
+              </Button>
+              <DeleteButton
+                what="folder"
+                name={folder.name}
+                label="Delete folder"
+                disabled={pending}
+                remove={async () => {
+                  const r = await deleteFolder({ id: folder.id })
+                  if (r.ok) setFolderId(ALL)
+                  return r
+                }}
+                note="Only an empty folder can be deleted."
+              />
+            </>
+          )}
           <Button
             disabled={pending}
             onClick={() => {
-              if (!libraryFolders.includes(folderId))
+              if (!own)
                 return void toast.error(
                   "Open one of the library's folders first (or create one).",
                 )
@@ -240,15 +297,11 @@ export function MediaLibrary({
             onChange={(e) => {
               const f = e.target.files?.[0]
               if (!f) return
-              const form = new FormData()
-              form.set("folderId", folderId)
-              form.set("file", f)
               e.target.value = ""
-              start(async () => {
-                const r = await uploadMedia(form)
-                if (!r.ok) return void toast.error(r.error)
-                toast.success(`${r.data.title} uploaded`)
-                router.refresh()
+              setUpload({
+                file: f,
+                title: f.name.replace(/\.[^.]+$/, ""),
+                tags: "",
               })
             }}
           />
@@ -364,22 +417,14 @@ export function MediaLibrary({
                     </Button>
                   )}
                   {open.managed ? (
-                    <Button
-                      variant="destructive"
-                      className="w-fit"
-                      disabled={pending}
-                      onClick={() =>
-                        start(async () => {
-                          const r = await deleteMedia({ id: open.id })
-                          if (!r.ok) return void toast.error(r.error)
-                          setOpenId(null)
-                          toast.success(`${open.title} deleted`)
-                          router.refresh()
-                        })
-                      }
-                    >
-                      <Trash2 /> Delete
-                    </Button>
+                    <span>
+                      <DeleteButton
+                        what="file"
+                        name={open.title}
+                        remove={() => deleteMedia({ id: open.id })}
+                        note="This can't be undone. A file used in a lesson can't be deleted."
+                      />
+                    </span>
                   ) : (
                     <p className="text-sm text-muted-foreground">
                       Course material — change or remove it in the course&apos;s
@@ -392,6 +437,86 @@ export function MediaLibrary({
           )}
         </SheetContent>
       </Sheet>
+
+      <Dialog open={!!naming} onOpenChange={(o) => !o && setNaming(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>
+              {naming?.id ? "Rename folder" : "New folder"}
+            </DialogTitle>
+            <DialogDescription>
+              {!naming?.id && parentId
+                ? `Inside ${folder?.name}.`
+                : "Files are kept in folders, two levels deep."}
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            aria-label="Folder name"
+            maxLength={120}
+            value={naming?.name ?? ""}
+            onChange={(e) => setNaming({ ...naming, name: e.target.value })}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNaming(null)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={!naming?.name.trim() || pending}
+              onClick={saveName}
+            >
+              {naming?.id ? "Save name" : "Create folder"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!upload} onOpenChange={(o) => !o && setUpload(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Upload file</DialogTitle>
+            <DialogDescription>
+              {upload?.file.name} goes into {folder?.name}.
+            </DialogDescription>
+          </DialogHeader>
+          {upload && (
+            <div className="grid gap-4">
+              <Field>
+                <FieldLabel htmlFor="ml-title">Title</FieldLabel>
+                <Input
+                  id="ml-title"
+                  maxLength={200}
+                  value={upload.title}
+                  onChange={(e) =>
+                    setUpload({ ...upload, title: e.target.value })
+                  }
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="ml-tags">Tags</FieldLabel>
+                <Input
+                  id="ml-tags"
+                  value={upload.tags}
+                  placeholder="networking, week 1"
+                  onChange={(e) =>
+                    setUpload({ ...upload, tags: e.target.value })
+                  }
+                />
+                <FieldDescription>
+                  Optional, separated by commas.
+                </FieldDescription>
+              </Field>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setUpload(null)}>
+              Cancel
+            </Button>
+            <Button disabled={pending} onClick={sendUpload}>
+              {pending ? "Uploading…" : "Upload file"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

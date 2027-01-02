@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import type { ColumnDef } from "@tanstack/react-table"
-import { FileText, Upload } from "lucide-react"
+import { Check, FileText, Upload, X } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -19,22 +19,29 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ChoiceField, InputField } from "@/components/shared/choice-field"
 import { DataTable, SortableHeader } from "@/components/shared/data-table"
+import { DeleteButton } from "@/components/shared/delete-button"
 import { EmptyState } from "@/components/shared/empty-state"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { docTone } from "@/components/hr/hr-tones"
 import { formatDate } from "@/lib/time"
-import { uploadStaffDocument } from "@/server/modules/hr/actions"
+import {
+  decideStaffDocument,
+  deleteStaffDocument,
+  uploadStaffDocument,
+} from "@/server/modules/hr/actions"
 import type { StaffDocumentRow } from "@/server/modules/hr/home"
 
-/** Staff and trainer documents; HR uploads a file for one person. */
+/** Staff and trainer documents; HR uploads, verifies or rejects, admins delete. */
 export function StaffDocuments({
   rows,
   people,
   canEdit,
+  canDelete,
 }: {
   rows: StaffDocumentRow[]
   people: { value: string; label: string }[]
   canEdit: boolean
+  canDelete: boolean
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -59,6 +66,20 @@ export function StaffDocuments({
       setOpen(false)
       setTitle("")
       setFile(null)
+      router.refresh()
+    })
+  }
+
+  function decide(row: StaffDocumentRow, status: "VERIFIED" | "REJECTED") {
+    start(async () => {
+      const r = await decideStaffDocument({ id: row.id, status })
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      toast.success(
+        `${row.title} ${status === "VERIFIED" ? "verified" : "rejected"}`,
+      )
       router.refresh()
     })
   }
@@ -111,6 +132,44 @@ export function StaffDocuments({
           status={row.original.status}
           tone={docTone[row.original.status]}
         />
+      ),
+    },
+    {
+      id: "actions",
+      header: "",
+      cell: ({ row: { original: d } }) => (
+        <div className="flex justify-end gap-1">
+          {canEdit && d.status !== "Verified" && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={saving}
+              aria-label={`Verify ${d.title} of ${d.personName}`}
+              onClick={() => decide(d, "VERIFIED")}
+            >
+              <Check /> Verify
+            </Button>
+          )}
+          {canEdit && d.status !== "Rejected" && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={saving}
+              aria-label={`Reject ${d.title} of ${d.personName}`}
+              onClick={() => decide(d, "REJECTED")}
+            >
+              <X /> Reject
+            </Button>
+          )}
+          {canDelete && (
+            <DeleteButton
+              what="document"
+              name={`${d.title} of ${d.personName}`}
+              size="icon"
+              remove={() => deleteStaffDocument({ id: d.id })}
+            />
+          )}
+        </div>
       ),
     },
   ]

@@ -244,7 +244,7 @@ async function StudentProfilePageContent({
           label="Units passed"
           value={
             current?.course.units
-              ? `${results.filter((r) => r.published && r.passing).length} / ${current.course.units}`
+              ? `${results.filter((r) => r.published && r.passing && r.course === current.course.name).length} / ${current.course.units}`
               : "—"
           }
           icon={Award}

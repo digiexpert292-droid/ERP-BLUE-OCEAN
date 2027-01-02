@@ -7,6 +7,9 @@ import { getContext } from "@/server/context/context"
 import { canDo } from "@/server/guards/guards"
 import { listExpenses } from "@/server/modules/accounting/expenses"
 import { certificateRegister } from "@/server/modules/certificates/register"
+import { EmptyState } from "@/components/shared/empty-state"
+import { unitResultsExport } from "@/server/modules/exams/stats"
+import { attendanceExport } from "@/server/modules/schedule/attendance-stats"
 import { transcriptRows } from "@/server/modules/exams/transcripts"
 import { payrollExport } from "@/server/modules/hr/payroll"
 import { canReadFees } from "@/server/modules/fees/access"
@@ -19,27 +22,41 @@ export const metadata: Metadata = { title: "Custom export" }
 async function Builder() {
   // Every dataset reads the database, limited to what the viewer may see.
   const ctx = await getContext()
-  const expenses = (await canDo(ctx, "expenses", "view"))
-    ? await listExpenses(ctx)
-    : []
-  const seesPayroll =
-    (await canDo(ctx, "staff", "view")) ||
-    (await canDo(ctx, "expenses", "view"))
-  const fees = await canReadFees(ctx)
-  const [students, invoices, payments, standing, register, payroll] =
+  const [sees, attends, exams, certificates, spends, staff, fees] =
     await Promise.all([
-      (await canDo(ctx, "students", "view")) ? listStudents(ctx) : [],
-      fees ? listInvoices(ctx) : [],
-      fees ? listPayments(ctx) : [],
-      (await canDo(ctx, "exams", "full")) ? transcriptRows(ctx) : [],
-      (await canDo(ctx, "certificates", "full"))
-        ? certificateRegister(ctx).then((r) => r.rows)
-        : [],
-      seesPayroll ? payrollExport(ctx) : [],
+      canDo(ctx, "students", "view"),
+      canDo(ctx, "attendance", "view"),
+      canDo(ctx, "exams", "full"),
+      canDo(ctx, "certificates", "full"),
+      canDo(ctx, "expenses", "view"),
+      canDo(ctx, "staff", "view"),
+      canReadFees(ctx),
     ])
+  const [
+    students,
+    attendance,
+    invoices,
+    payments,
+    standing,
+    unitResults,
+    expenses,
+    register,
+    payroll,
+  ] = await Promise.all([
+    sees ? listStudents(ctx) : [],
+    attends ? attendanceExport(ctx) : [],
+    fees ? listInvoices(ctx) : [],
+    fees ? listPayments(ctx) : [],
+    exams ? transcriptRows(ctx) : [],
+    exams ? unitResultsExport(ctx) : [],
+    spends ? listExpenses(ctx) : [],
+    certificates ? certificateRegister(ctx).then((r) => r.rows) : [],
+    staff || spends ? payrollExport(ctx) : [],
+  ])
   const datasets = [
     {
       key: "students",
+      show: sees,
       label: "Students",
       description: "Profile, batch, attendance, fee position",
       rows: students.map((s) => ({
@@ -49,13 +66,29 @@ async function Builder() {
         Batch: s.batch,
         Intake: s.intake,
         Status: s.status,
-        "Attendance %": s.attendance,
+        // Blank until a class is marked; 0 would read as "never came".
+        "Attendance %": s.attendance ?? "",
         "Fee status": s.feeStatus,
         Balance: s.balance,
       })),
     },
     {
+      key: "attendance",
+      show: attends,
+      label: "Attendance",
+      description: "Classes attended per student and batch",
+      rows: attendance,
+    },
+    {
+      key: "unit-results",
+      show: exams,
+      label: "Unit results",
+      description: "Every published result with marks and grade",
+      rows: unitResults,
+    },
+    {
       key: "results",
+      show: exams,
       label: "Results summary",
       description: "Units passed, credits and overall award",
       rows: standing.map((s) => ({
@@ -70,6 +103,7 @@ async function Builder() {
     },
     {
       key: "invoices",
+      show: fees,
       label: "Invoices",
       description: "Totals, paid and balance per invoice",
       rows: invoices.map((i) => ({
@@ -87,6 +121,7 @@ async function Builder() {
     },
     {
       key: "payments",
+      show: fees,
       label: "Payments",
       description: "Every receipt with method and reference",
       rows: payments.map((p) => ({
@@ -103,6 +138,7 @@ async function Builder() {
     },
     {
       key: "expenses",
+      show: spends,
       label: "Expenses",
       description: "Spending by category and vendor",
       rows: expenses.map((e) => ({
@@ -119,12 +155,14 @@ async function Builder() {
     },
     {
       key: "payroll",
+      show: staff || spends,
       label: "Payroll",
       description: "Every payslip, all months",
       rows: payroll,
     },
     {
       key: "certificates",
+      show: certificates,
       label: "Certificates",
       description: "Register with status",
       rows: register.map((c) => ({
@@ -138,7 +176,15 @@ async function Builder() {
       })),
     },
   ]
-  return <ExportBuilder datasets={datasets} />
+  const open = datasets.flatMap(({ show, ...d }) => (show ? [d] : []))
+  if (!open.length)
+    return (
+      <EmptyState
+        title="Nothing to export"
+        description="Your role can't read any of these records."
+      />
+    )
+  return <ExportBuilder datasets={open} />
 }
 
 export default function ExportPage() {

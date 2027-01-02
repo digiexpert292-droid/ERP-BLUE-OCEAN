@@ -6,6 +6,11 @@ import { ActionError, runAction } from "@/server/actions/define-action"
 import type { Context } from "@/server/context/context"
 import type { TenantTx } from "@/server/db/tenant-scope"
 import { AccessError, requirePermission } from "@/server/guards/guards"
+import {
+  notifyQuestionAnswered,
+  notifyQuestionAsked,
+} from "@/server/modules/comms/learning-notices"
+import { passMark } from "@/lib/exam-rules"
 import { lessonsFor, materialsFor } from "./content"
 import { assertEditsCourse, contentScope } from "./scope"
 
@@ -70,6 +75,78 @@ async function doneIds(
     select: { lessonId: true },
   })
   return new Set(rows.map((r) => r.lessonId))
+}
+
+/** The quiz a student must pass to finish a lesson. */
+export type LessonQuiz = {
+  titles: string[]
+  passPercent: number
+  /** Their best share so far, null before a submitted attempt. */
+  best: number | null
+  passed: boolean
+}
+
+/**
+ * For each "Quiz passed" lesson, its quizzes on the student's own batches.
+ * A lesson whose quizzes are all on other batches (or deleted) is left out:
+ * its rule cannot be met, so it does not hold the student back.
+ */
+async function lessonQuizzes(
+  db: Context["db"] | TenantTx,
+  studentId: string,
+  lessons: Lesson[],
+): Promise<Map<string, LessonQuiz>> {
+  const ruled = lessons.filter(
+    (l) => l.completeWhen === "Quiz passed" && l.quizIds?.length,
+  )
+  if (!ruled.length) return new Map()
+  const quizzes = await db.quiz.findMany({
+    where: {
+      id: { in: ruled.flatMap((l) => l.quizIds!) },
+      batch: { enrolments: { some: { ...seated, studentId } } },
+    },
+    select: {
+      id: true,
+      title: true,
+      questions: {
+        select: { question: { select: { id: true, marks: true } } },
+      },
+      attempts: {
+        where: { studentId, submittedAt: { not: null } },
+        select: { score: true, questionIds: true },
+      },
+    },
+  })
+  const passPercent = passMark()
+  const share = new Map(
+    quizzes.map((q) => {
+      const marksOf = new Map(
+        q.questions.map((x) => [x.question.id, x.question.marks]),
+      )
+      const shares = q.attempts.map((a) => {
+        const max = a.questionIds.reduce(
+          (n, id) => n + (marksOf.get(id) ?? 0),
+          0,
+        )
+        return max ? (Number(a.score ?? 0) / max) * 100 : 0
+      })
+      return [q.id, shares.length ? Math.max(...shares) : null] as const
+    }),
+  )
+  const out = new Map<string, LessonQuiz>()
+  for (const l of ruled) {
+    const mine = quizzes.filter((q) => l.quizIds!.includes(q.id))
+    if (!mine.length) continue
+    const done = mine.flatMap((q) => share.get(q.id) ?? [])
+    const best = done.length ? Math.max(...done) : null
+    out.set(l.id, {
+      titles: mine.map((q) => q.title),
+      passPercent,
+      best: best === null ? null : Math.floor(best),
+      passed: best !== null && best >= passPercent,
+    })
+  }
+  return out
 }
 
 export type MyCourse = {
@@ -157,6 +234,8 @@ export type StudentCourse = {
   done: string[]
   /** Seconds spent per lesson. */
   seconds: Record<string, number>
+  /** Quiz that finishes a lesson, for lessons with that rule. */
+  quizzes: Record<string, LessonQuiz>
   notes: Record<string, LessonNoteRow[]>
   questions: Record<string, LessonQuestionRow[]>
   materials: CourseMaterial[]
@@ -181,22 +260,25 @@ export async function courseForStudent(
 
   const lessons = await publishedLessons(ctx.db, courseId)
   const ids = lessons.map((l) => l.id)
-  const [done, views, notes, questions, materials] = await Promise.all([
-    doneIds(ctx.db, student.id, ids),
-    ctx.db.lessonView.findMany({
-      where: { studentId: student.id, lessonId: { in: ids } },
-      select: { lessonId: true, seconds: true },
-    }),
-    ctx.db.learnerNote.findMany({
-      where: { studentId: student.id, lessonId: { in: ids } },
-      orderBy: { createdAt: "asc" },
-    }),
-    ctx.db.lessonQuestion.findMany({
-      where: { lessonId: { in: ids } },
-      orderBy: { createdAt: "asc" },
-    }),
-    materialsFor(ctx.db, [courseId]),
-  ])
+  const [done, views, notes, questions, materials, quizzes] = await Promise.all(
+    [
+      doneIds(ctx.db, student.id, ids),
+      ctx.db.lessonView.findMany({
+        where: { studentId: student.id, lessonId: { in: ids } },
+        select: { lessonId: true, seconds: true },
+      }),
+      ctx.db.learnerNote.findMany({
+        where: { studentId: student.id, lessonId: { in: ids } },
+        orderBy: { createdAt: "asc" },
+      }),
+      ctx.db.lessonQuestion.findMany({
+        where: { lessonId: { in: ids } },
+        orderBy: { createdAt: "asc" },
+      }),
+      materialsFor(ctx.db, [courseId]),
+      lessonQuizzes(ctx.db, student.id, lessons),
+    ],
+  )
   const names = await peopleNames(ctx, questions)
 
   const group = <T, R>(rows: T[], key: (r: T) => string, map: (r: T) => R) => {
@@ -210,6 +292,7 @@ export async function courseForStudent(
     lessons,
     done: [...done],
     seconds: Object.fromEntries(views.map((v) => [v.lessonId, v.seconds])),
+    quizzes: Object.fromEntries(quizzes),
     notes: group(
       notes,
       (n) => n.lessonId,
@@ -371,10 +454,15 @@ export function setLessonDoneFor(ctx: Context, raw: unknown) {
             `Spend ${lesson.minutes} minutes on this lesson first (${spent} so far).`,
           )
       }
-      if (lesson.completeWhen === "Quiz passed")
-        // Quizzes move to the database in B4a Task 8; until then this rule
-        // cannot be met by marking the lesson complete.
-        throw new ActionError("Pass the lesson's quiz to finish it.")
+      const quiz = (await lessonQuizzes(tx, student.id, [lesson])).get(
+        lesson.id,
+      )
+      if (quiz && !quiz.passed)
+        throw new ActionError(
+          `Pass the quiz “${quiz.titles.join("” or “")}” with ${quiz.passPercent}% or more first${
+            quiz.best === null ? "" : ` (your best is ${quiz.best}%)`
+          }.`,
+        )
       await tx.lessonProgress.upsert({
         where: key,
         create: {
@@ -432,8 +520,8 @@ export function deleteNoteFor(ctx: Context, raw: unknown) {
   )
 }
 
-export function askQuestionFor(ctx: Context, raw: unknown) {
-  return runAction(
+export async function askQuestionFor(ctx: Context, raw: unknown) {
+  const result = await runAction(
     ctx,
     {
       input: z.object({
@@ -469,6 +557,8 @@ export function askQuestionFor(ctx: Context, raw: unknown) {
     },
     raw,
   )
+  if (result.ok) await notifyQuestionAsked(ctx, result.data.id)
+  return result
 }
 
 // ---------- Trainer side ----------
@@ -520,8 +610,8 @@ export async function lessonQuestionsFor(
   })
 }
 
-export function answerQuestionFor(ctx: Context, raw: unknown) {
-  return runAction(
+export async function answerQuestionFor(ctx: Context, raw: unknown) {
+  const result = await runAction(
     ctx,
     {
       input: z.object({
@@ -554,8 +644,10 @@ export function answerQuestionFor(ctx: Context, raw: unknown) {
           answeredAt: new Date(),
         },
       })
-      return { answered: true }
+      return { id: q.id, answered: true }
     },
     raw,
   )
+  if (result.ok) await notifyQuestionAnswered(ctx, result.data.id)
+  return result
 }

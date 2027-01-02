@@ -128,11 +128,34 @@ export function tenantRewrite(
   return `/${slug}${pathname === "/" ? "" : pathname}`
 }
 
+/**
+ * The address printed on certificates: the live site when this institute is
+ * served there, so the QR code always opens; else the one in its settings.
+ */
+export function verifyBaseFor(
+  tenant: Pick<Tenant, "slug" | "settings">,
+  liveUrl = process.env.BETTER_AUTH_URL,
+): string {
+  try {
+    const url = new URL(liveUrl ?? "")
+    if (resolveTenantSlug(url.host) === tenant.slug) return url.origin
+  } catch {
+    // No valid live address: the settings decide.
+  }
+  return tenant.settings.portalUrl
+}
+
 /** What client components may know about the current institute. */
 export type ClientTenant = Pick<
   Tenant,
   "slug" | "type" | "branding" | "settings" | "campuses"
-> & { modules: ModuleId[]; terms: Terms; aiCredits: number }
+> & {
+  modules: ModuleId[]
+  terms: Terms
+  aiCredits: number
+  /** Where certificate QR codes point. */
+  verifyBase: string
+}
 
 export function toClientTenant(t: Tenant): ClientTenant {
   return {
@@ -144,6 +167,7 @@ export function toClientTenant(t: Tenant): ClientTenant {
     modules: [...enabledModules(t.modules)],
     terms: termsFor(t.type),
     aiCredits: t.limits.aiCredits,
+    verifyBase: verifyBaseFor(t),
   }
 }
 
